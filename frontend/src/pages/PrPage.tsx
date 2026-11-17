@@ -1,0 +1,132 @@
+import { useState } from "react";
+
+import { api } from "../api";
+import { Assessment } from "../components/Assessment";
+import { RunState, VerdictBadge } from "../components/Badges";
+import { DiffView, type DiffFocus } from "../components/DiffView";
+import { Markdown } from "../components/Markdown";
+import { ReviewPanel } from "../components/ReviewPanel";
+import { navigate, useResource } from "../lib/hooks";
+import type { Finding } from "../types";
+
+type Tab = "assessment" | "changes" | "review";
+
+export function PrPage({ prId, version }: { prId: number; version: number }) {
+  const detail = useResource(() => api.getPr(prId), `${prId}:${version}`);
+  const [tab, setTab] = useState<Tab>("assessment");
+  const [focus, setFocus] = useState<DiffFocus | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+
+  if (detail.error && !detail.data) return <main className="page"><p className="error">{detail.error}</p></main>;
+  if (!detail.data) return <main className="page"><p className="muted">Loading…</p></main>;
+  const data = detail.data;
+  const { pr } = data;
+  const latest = pr.run;
+  const working = latest?.status === "queued" || latest?.status === "running";
+  const openFindings = data.findings.filter((f) => f.state !== "dismissed").length;
+  const pendingDrafts = data.drafts.filter((d) => d.state !== "posted").length;
+
+  const showInDiff = (finding: Finding): void => {
+    if (finding.path && finding.end_line !== null) {
+      setFocus({ path: finding.path, side: finding.side ?? "RIGHT", line: finding.end_line, nonce: Date.now() });
+      setTab("changes");
+    }
+  };
+
+  const reanalyse = async (): Promise<void> => {
+    setActionError(null);
+    try {
+      await api.analyse(prId);
+      detail.reload();
+    } catch (err: unknown) {
+      setActionError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  return (
+    <main className="page pr-page">
+      <nav className="crumbs">
+        <a
+          href="/"
+          onClick={(e) => {
+            e.preventDefault();
+            navigate("/");
+          }}
+        >
+          ← All pull requests
+        </a>
+      </nav>
+      <header className="pr-header">
+        <h2>
+          {pr.title || "(not fetched yet)"}{" "}
+          <a className="mono small" href={pr.url} target="_blank" rel="noopener noreferrer">
+            {pr.repo}#{pr.number}
+          </a>
+        </h2>
+        <div className="pr-meta small">
+          {pr.author && <span>by {pr.author}</span>}
+          {pr.head_ref && (
+            <span className="mono">
+              {pr.head_ref} → {pr.base_ref}
+            </span>
+          )}
+          <span>
+            <span className="add">+{pr.additions}</span> <span className="del">-{pr.deletions}</span> in {pr.changed_files} files
+          </span>
+          {pr.ci_status && <span>CI: {pr.ci_status}</span>}
+          <RunState status={latest?.status} stage={latest?.stage} job={pr.job} />
+          {data.done_run && <span className="muted">cost ${data.done_run.cost_usd.toFixed(3)}</span>}
+        </div>
+        <div className="verdict-line">
+          <VerdictBadge verdict={data.done_run?.verdict ?? null} />
+          {data.done_run?.verdict_reason && <span className="verdict-reason">{data.done_run.verdict_reason}</span>}
+        </div>
+        {latest?.status === "failed" && <p className="error">Last run failed: {latest.error}</p>}
+        <div className="actions">
+          <button type="button" onClick={() => void reanalyse()} disabled={working}>
+            {working ? "Analysing…" : "Re-analyse"}
+          </button>
+          {actionError && <span className="error">{actionError}</span>}
+        </div>
+        {pr.body && (
+          <details className="pr-body">
+            <summary>Description</summary>
+            <Markdown text={pr.body} />
+          </details>
+        )}
+      </header>
+
+      <div className="tabs" role="tablist">
+        {(
+          [
+            ["assessment", `Assessment (${openFindings})`],
+            ["changes", "Changes"],
+            ["review", `Review (${pendingDrafts})`],
+          ] as const
+        ).map(([key, label]) => (
+          <button
+            key={key}
+            type="button"
+            role="tab"
+            aria-selected={tab === key}
+            className={tab === key ? "active" : ""}
+            onClick={() => {
+              setTab(key);
+            }}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+
+      {tab === "assessment" && <Assessment detail={data} onChanged={detail.reload} onShowInDiff={showInDiff} />}
+      {tab === "changes" &&
+        (data.snapshot ? (
+          <DiffView detail={data} focus={focus} onChanged={detail.reload} />
+        ) : (
+          <p className="muted">The diff appears once the PR has been fetched.</p>
+        ))}
+      {tab === "review" && <ReviewPanel detail={data} onChanged={detail.reload} />}
+    </main>
+  );
+}

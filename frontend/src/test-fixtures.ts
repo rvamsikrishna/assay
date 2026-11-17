@@ -1,0 +1,97 @@
+import type { Draft, Finding, PrDetail } from "./types";
+
+export function makeFinding(overrides: Partial<Finding> = {}): Finding {
+  return {
+    id: 1,
+    category: "security",
+    severity: "high",
+    confidence: "likely",
+    confidence_basis: "quoted code found at the anchored lines",
+    title: "SQL injection through sort",
+    why_it_matters: "Callers can inject SQL.",
+    detail: "Use an **allow-list**.",
+    path: "api.py",
+    side: "RIGHT",
+    start_line: 6,
+    end_line: 6,
+    in_diff: true,
+    anchor_status: "exact",
+    evidence: [],
+    assumptions: ["sort comes from the query string"],
+    suggested_fix: null,
+    sources: [{ agent: "general", agent_version: 1 }],
+    state: "open",
+    ...overrides,
+  };
+}
+
+export function makeDraft(overrides: Partial<Draft> = {}): Draft {
+  return {
+    id: 10,
+    source_finding_id: 1,
+    origin: "finding",
+    path: "api.py",
+    side: "RIGHT",
+    start_line: 6,
+    end_line: 6,
+    generated_body: "Use an allow-list.",
+    body: "Use an allow-list.",
+    edited: false,
+    suggestion_code: null,
+    severity: "high",
+    category: "security",
+    state: "draft",
+    ...overrides,
+  };
+}
+
+export function makeDetail(overrides: Partial<PrDetail> = {}): PrDetail {
+  return {
+    pr: {
+      id: 1,
+      repo: "acme/shop",
+      number: 1,
+      url: "https://github.com/acme/shop/pull/1",
+      title: "Sortable orders",
+      author: "alice",
+      state: "open",
+      draft: false,
+      my_status: "analysed",
+      verdict: "careful_look",
+      severity_counts: { high: 1 },
+      ci_status: "success",
+      additions: 5,
+      deletions: 1,
+      changed_files: 2,
+      updated_at: null,
+      run: null,
+      job: null,
+      body: "",
+      base_ref: "main",
+      head_ref: "feature",
+      head_sha: "a".repeat(40),
+      last_reviewed_sha: null,
+      review_body: "Two problems.",
+    },
+    done_run: {
+      id: 1,
+      status: "done",
+      stage: "verdict",
+      error: null,
+      verdict: "careful_look",
+      verdict_reason: "An unverified high finding.",
+      summary: "Adds sorting.",
+      cost_usd: 0.12,
+      created_at: null,
+      finished_at: null,
+    },
+    snapshot: null,
+    headings: [],
+    agents: [],
+    findings: [makeFinding()],
+    threads: [],
+    drafts: [],
+    posted_reviews: [],
+    ...overrides,
+  };
+}

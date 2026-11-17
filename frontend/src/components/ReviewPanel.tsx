@@ -1,0 +1,356 @@
+import { useState } from "react";
+
+import { ApiError, api } from "../api";
+import { errorMessage, locationLabel } from "../lib/format";
+import type { Draft, PrDetail, ReviewEvent, ReviewPlanResponse } from "../types";
+import { SeverityBadge } from "./Badges";
+import { Markdown } from "./Markdown";
+
+const EVENTS: { value: ReviewEvent; label: string }[] = [
+  { value: "COMMENT", label: "Comment" },
+  { value: "APPROVE", label: "Approve" },
+  { value: "REQUEST_CHANGES", label: "Request changes" },
+];
+
+function DraftEditor({ draft, onChanged }: { draft: Draft; onChanged: () => void }) {
+  const [text, setText] = useState(draft.body);
+  const [editing, setEditing] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const posted = draft.state === "posted";
+
+  const patch = async (change: Parameters<typeof api.patchDraft>[1]): Promise<void> => {
+    setError(null);
+    try {
+      await api.patchDraft(draft.id, change);
+      onChanged();
+    } catch (err: unknown) {
+      setError(errorMessage(err));
+    }
+  };
+
+  return (
+    <li className={`draft state-${draft.state}`} data-testid={`draft-${draft.id}`}>
+      <div className="draft-head">
+        <label>
+          <input
+            type="checkbox"
+            aria-label="Include in review"
+            checked={draft.state === "selected" || posted}
+            disabled={posted}
+            onChange={(e) => void patch({ state: e.target.checked ? "selected" : "draft" })}
+          />{" "}
+          <span className="mono">
+            {draft.start_line === null ? `${draft.path ?? "review"} (goes in the review body)` : locationLabel(draft.path, draft.start_line, draft.end_line)}
+          </span>
+        </label>
+        <span>
+          {draft.severity && <SeverityBadge severity={draft.severity} />}
+          {draft.origin === "manual" && <span className="badge">yours</span>}
+          {draft.edited && draft.origin !== "manual" && <span className="badge">edited</span>}
+          {posted && <span className="badge">posted</span>}
+        </span>
+      </div>
+      {editing ? (
+        <div className="draft-edit">
+          <textarea
+            aria-label="Comment text"
+            value={text}
+            rows={5}
+            onChange={(e) => {
+              setText(e.target.value);
+            }}
+          />
+          <div className="actions">
+            <button
+              type="button"
+              className="primary"
+              disabled={!text.trim()}
+              onClick={() => {
+                void patch({ body: text }).then(() => {
+                  setEditing(false);
+                });
+              }}
+            >
+              Save
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setText(draft.body);
+                setEditing(false);
+              }}
+            >
+              Cancel
+            </button>
+          </div>
+        </div>
+      ) : (
+        <Markdown text={draft.body} />
+      )}
+      {draft.suggestion_code !== null && (
+        <div className="suggestion">
+          <div className="muted small">Suggested change (applies to the commented lines)</div>
+          <pre className="code">{draft.suggestion_code}</pre>
+          {!posted && (
+            <button type="button" className="link-button small" onClick={() => void patch({ clear_suggestion: true })}>
+              Remove suggestion
+            </button>
+          )}
+        </div>
+      )}
+      {!posted && !editing && (
+        <div className="actions">
+          <button
+            type="button"
+            onClick={() => {
+              setText(draft.body);
+              setEditing(true);
+            }}
+          >
+            Edit
+          </button>
+          <button type="button" onClick={() => void patch({ state: "discarded" })}>
+            Discard
+          </button>
+        </div>
+      )}
+      {error && <p className="error">{error}</p>}
+    </li>
+  );
+}
+
+interface Props {
+  detail: PrDetail;
+  onChanged: () => void;
+}
+
+export function ReviewPanel({ detail, onChanged }: Props) {
+  const prId = detail.pr.id;
+  const [event, setEvent] = useState<ReviewEvent>("COMMENT");
+  // The user's edit of the summary; null shows the stored (possibly generated) summary.
+  const [editedBody, setEditedBody] = useState<string | null>(null);
+  const [unsaved, setUnsaved] = useState(false);
+  const [preview, setPreview] = useState<{ key: string; plan: ReviewPlanResponse } | null>(null);
+  const [allowDuplicates, setAllowDuplicates] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [posted, setPosted] = useState<string | null>(null);
+
+  const body = editedBody ?? detail.pr.review_body;
+  // A preview is valid only for what it was made from; unrelated refreshes do not invalidate it.
+  const previewKey = JSON.stringify([
+    event,
+    body,
+    detail.drafts.map((d) => [d.id, d.state, d.body, d.suggestion_code]),
+  ]);
+  const plan = preview?.key === previewKey ? preview.plan : null;
+
+  const generating = detail.pr.job === "generate_review";
+  const drafts = detail.drafts.filter((d) => d.state !== "posted");
+  const postedDrafts = detail.drafts.filter((d) => d.state === "posted");
+  const selectedCount = drafts.filter((d) => d.state === "selected").length;
+
+  const run = async (action: () => Promise<void>): Promise<void> => {
+    setBusy(true);
+    setError(null);
+    try {
+      await action();
+    } catch (err: unknown) {
+      if (err instanceof ApiError && err.problems.length > 0) setError(err.problems.join(" "));
+      else setError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const saveBody = async (): Promise<void> => {
+    if (!unsaved) return;
+    await api.setReviewBody(prId, body);
+    setUnsaved(false);
+  };
+
+  const makePreview = (): Promise<void> =>
+    run(async () => {
+      await saveBody();
+      const key = previewKey;
+      setPreview({ key, plan: await api.previewReview(prId, event, body) });
+    });
+
+  const post = (): Promise<void> =>
+    run(async () => {
+      const result = await api.postReview(prId, event, body, allowDuplicates);
+      setPosted(result.html_url);
+      setPreview(null);
+      setEditedBody(null);
+      setUnsaved(false);
+      onChanged();
+    });
+
+  const blocked = plan !== null && (plan.problems.length > 0 || (plan.duplicates.length > 0 && !allowDuplicates));
+
+  return (
+    <div className="review-panel">
+      <section>
+        <div className="toolbar">
+          <button
+            type="button"
+            disabled={busy || generating || detail.done_run === null}
+            onClick={() => void run(async () => { await api.generateReview(prId); onChanged(); })}
+          >
+            {generating ? "Writing comments…" : drafts.length > 0 ? "Regenerate unedited drafts" : "Generate review"}
+          </button>
+          <span className="muted small">
+            {drafts.length} draft{drafts.length === 1 ? "" : "s"}, {selectedCount} selected
+          </span>
+        </div>
+        {drafts.length === 0 && !generating && (
+          <p className="muted">
+            No drafts yet. Generate a review from the findings, or select lines in the Changes tab to write your own.
+          </p>
+        )}
+        <ul className="drafts">
+          {drafts.map((d) => (
+            <DraftEditor key={d.id} draft={d} onChanged={onChanged} />
+          ))}
+        </ul>
+      </section>
+
+      <section className="submit">
+        <h3>Submit</h3>
+        <label className="block">
+          Review summary
+          <textarea
+            aria-label="Review summary"
+            value={body}
+            rows={4}
+            onChange={(e) => {
+              setEditedBody(e.target.value);
+              setUnsaved(true);
+            }}
+            onBlur={() => {
+              // Saved quietly, without the busy state, so a click on Preview right after typing
+              // is not swallowed by a briefly disabled button. Preview saves again first anyway.
+              saveBody().catch((err: unknown) => {
+                setError(errorMessage(err));
+              });
+            }}
+          />
+        </label>
+        <fieldset className="events">
+          <legend>Verdict on GitHub</legend>
+          {EVENTS.map((e) => (
+            <label key={e.value}>
+              <input
+                type="radio"
+                name="event"
+                value={e.value}
+                checked={event === e.value}
+                onChange={() => {
+                  setEvent(e.value);
+                }}
+              />{" "}
+              {e.label}
+            </label>
+          ))}
+        </fieldset>
+        <div className="actions">
+          <button type="button" onClick={() => void makePreview()} disabled={busy}>
+            Preview what will be sent
+          </button>
+          <button type="button" className="primary" onClick={() => void post()} disabled={busy || plan === null || blocked}>
+            Post review to GitHub
+          </button>
+        </div>
+        {error && <p className="error" role="alert">{error}</p>}
+        {posted !== null && (
+          <p className="success" role="status">
+            Posted.{" "}
+            {posted && (
+              <a href={posted} target="_blank" rel="noopener noreferrer">
+                Open on GitHub
+              </a>
+            )}
+          </p>
+        )}
+        {plan && (
+          <div className="preview" data-testid="preview">
+            {plan.problems.length > 0 && (
+              <div className="problems" role="alert">
+                <strong>Cannot post yet:</strong>
+                <ul>
+                  {plan.problems.map((p) => (
+                    <li key={p}>{p}</li>
+                  ))}
+                </ul>
+              </div>
+            )}
+            {plan.duplicates.length > 0 && (
+              <div className="duplicates">
+                <strong>Possible repeats of comments already on the PR:</strong>
+                <ul>
+                  {plan.duplicates.map((d) => (
+                    <li key={d.draft_id}>
+                      draft {d.draft_id} resembles a comment by {d.thread_author} ({Math.round(d.similarity * 100)}%){" "}
+                      {d.thread_url && (
+                        <a href={d.thread_url} target="_blank" rel="noopener noreferrer">
+                          view
+                        </a>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={allowDuplicates}
+                    onChange={(e) => {
+                      setAllowDuplicates(e.target.checked);
+                    }}
+                  />{" "}
+                  Post them anyway
+                </label>
+              </div>
+            )}
+            <p>
+              <strong>{plan.payload.event}</strong> on commit <span className="mono">{plan.payload.commit_id.slice(0, 12)}</span> with{" "}
+              {plan.payload.comments.length} inline comment{plan.payload.comments.length === 1 ? "" : "s"}
+              {plan.moved_to_body.length > 0 && `; ${plan.moved_to_body.length} moved into the summary because they are outside the diff`}.
+            </p>
+            {plan.payload.body && (
+              <div className="preview-body">
+                <div className="muted small">Summary as sent</div>
+                <Markdown text={plan.payload.body} />
+              </div>
+            )}
+            <ol className="preview-comments">
+              {plan.payload.comments.map((c, i) => (
+                <li key={i}>
+                  <div className="mono small">
+                    {c.path}:{c.start_line !== undefined ? `${c.start_line}-` : ""}
+                    {c.line} ({c.side})
+                  </div>
+                  <Markdown text={c.body} />
+                </li>
+              ))}
+            </ol>
+            <details>
+              <summary>Exact request body</summary>
+              <pre className="code">{JSON.stringify(plan.payload, null, 2)}</pre>
+            </details>
+          </div>
+        )}
+      </section>
+
+      {postedDrafts.length > 0 && (
+        <details>
+          <summary>Posted comments ({postedDrafts.length})</summary>
+          <ul className="drafts">
+            {postedDrafts.map((d) => (
+              <DraftEditor key={d.id} draft={d} onChanged={onChanged} />
+            ))}
+          </ul>
+        </details>
+      )}
+    </div>
+  );
+}

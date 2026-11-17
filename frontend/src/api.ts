@@ -1,0 +1,109 @@
+// The backend API. Every call carries the per-session token the server put in index.html.
+
+import type {
+  DiffResponse,
+  FileContent,
+  PrDetail,
+  PrSummary,
+  ReviewEvent,
+  ReviewPlanResponse,
+  Side,
+} from "./types";
+
+export class ApiError extends Error {
+  constructor(
+    readonly status: number,
+    message: string,
+    readonly problems: string[] = [],
+  ) {
+    super(message);
+    this.name = "ApiError";
+  }
+}
+
+export function readToken(doc: Document = document): string {
+  const meta = doc.querySelector<HTMLMetaElement>('meta[name="prwb-token"]');
+  return meta?.content ?? "";
+}
+
+let token = "";
+
+export function setToken(value: string): void {
+  token = value;
+}
+
+export function getToken(): string {
+  return token;
+}
+
+function describe(detail: unknown, fallback: string): { message: string; problems: string[] } {
+  if (typeof detail === "string") return { message: detail, problems: [] };
+  if (detail && typeof detail === "object" && "problems" in detail) {
+    const problems = detail.problems;
+    if (Array.isArray(problems)) {
+      const list = problems.map(String);
+      return { message: list.join(" "), problems: list };
+    }
+  }
+  if (Array.isArray(detail)) return { message: "The request was not valid.", problems: [] };
+  return { message: fallback, problems: [] };
+}
+
+async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+  const init: RequestInit = {
+    method,
+    headers: {
+      "x-prwb-token": token,
+      ...(body === undefined ? {} : { "content-type": "application/json" }),
+    },
+  };
+  if (body !== undefined) init.body = JSON.stringify(body);
+  const response = await fetch(path, init);
+  if (!response.ok) {
+    const detail: unknown = await response.json().then(
+      (data: { detail?: unknown }) => data.detail,
+      () => null,
+    );
+    const { message, problems } = describe(detail, `${response.status} ${response.statusText}`);
+    throw new ApiError(response.status, message, problems);
+  }
+  return (await response.json()) as T;
+}
+
+export const api = {
+  listPrs: () => request<PrSummary[]>("GET", "/api/prs"),
+  addPrs: (urls: string[]) =>
+    request<{ added: { pr_id: number; run_id: number }[]; errors: { url: string; error: string }[] }>(
+      "POST",
+      "/api/prs",
+      { urls },
+    ),
+  getPr: (id: number) => request<PrDetail>("GET", `/api/prs/${id}`),
+  setStatus: (id: number, myStatus: string) => request<unknown>("PATCH", `/api/prs/${id}`, { my_status: myStatus }),
+  analyse: (id: number) => request<{ run_id: number }>("POST", `/api/prs/${id}/analyse`),
+  getDiff: (id: number) => request<DiffResponse>("GET", `/api/prs/${id}/diff`),
+  getFile: (id: number, path: string, side: Side) =>
+    request<FileContent>("GET", `/api/prs/${id}/file?path=${encodeURIComponent(path)}&side=${side}`),
+  setFindingState: (id: number, state: "open" | "dismissed") =>
+    request<unknown>("POST", `/api/findings/${id}`, { state }),
+  generateReview: (id: number) => request<unknown>("POST", `/api/prs/${id}/review/generate`),
+  addDraft: (id: number, draft: { path: string; side: Side; start_line: number; end_line: number; body: string }) =>
+    request<{ id: number }>("POST", `/api/prs/${id}/drafts`, draft),
+  patchDraft: (
+    id: number,
+    patch: { body?: string; state?: "draft" | "selected" | "discarded"; clear_suggestion?: boolean },
+  ) => request<unknown>("PATCH", `/api/drafts/${id}`, patch),
+  setReviewBody: (id: number, body: string) => request<unknown>("PUT", `/api/prs/${id}/review-body`, { body }),
+  previewReview: (id: number, event: ReviewEvent, body: string) =>
+    request<ReviewPlanResponse>("POST", `/api/prs/${id}/review/preview`, { event, body }),
+  postReview: (id: number, event: ReviewEvent, body: string, allowDuplicates: boolean) =>
+    request<{ id: number; html_url: string }>("POST", `/api/prs/${id}/review/post`, {
+      event,
+      body,
+      allow_duplicates: allowDuplicates,
+    }),
+};
+
+export function eventsUrl(since: number): string {
+  return `/api/events?token=${encodeURIComponent(token)}&since=${since}`;
+}

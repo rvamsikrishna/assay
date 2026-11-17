@@ -1,0 +1,115 @@
+import { useState } from "react";
+
+import { api } from "../api";
+import { errorMessage, locationLabel } from "../lib/format";
+import type { Finding } from "../types";
+import { ConfidenceBadge, SeverityBadge } from "./Badges";
+import { Markdown } from "./Markdown";
+
+interface Props {
+  finding: Finding;
+  onChanged: () => void;
+  onShowInDiff?: (finding: Finding) => void;
+  compact?: boolean;
+}
+
+export function FindingCard({ finding, onChanged, onShowInDiff, compact = false }: Props) {
+  const speculative = finding.confidence === "speculative";
+  const [open, setOpen] = useState(!speculative && !compact);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const dismissed = finding.state === "dismissed";
+
+  const toggleDismiss = async (): Promise<void> => {
+    setBusy(true);
+    setError(null);
+    try {
+      await api.setFindingState(finding.id, dismissed ? "open" : "dismissed");
+      onChanged();
+    } catch (err: unknown) {
+      setError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const classes = ["finding", `sev-border-${finding.severity}`];
+  if (speculative) classes.push("speculative");
+  if (dismissed) classes.push("dismissed");
+
+  return (
+    <article className={classes.join(" ")} data-testid={`finding-${finding.id}`}>
+      <header className="finding-head">
+        <button
+          type="button"
+          className="link-button finding-title"
+          aria-expanded={open}
+          onClick={() => {
+            setOpen(!open);
+          }}
+        >
+          {finding.title}
+        </button>
+        <span className="finding-badges">
+          <SeverityBadge severity={finding.severity} />
+          <ConfidenceBadge confidence={finding.confidence} />
+          {finding.sources.length > 1 && <span className="badge corroborated">corroborated</span>}
+          {dismissed && <span className="badge">dismissed</span>}
+          {finding.state === "converted" && <span className="badge">drafted</span>}
+        </span>
+      </header>
+      <div className="finding-meta">
+        {finding.anchor_status === "unanchored" ? (
+          <span className="warn" title={finding.confidence_basis}>
+            unanchored: quoted code not found in {finding.path ?? "the file"}
+          </span>
+        ) : onShowInDiff && finding.in_diff ? (
+          <button
+            type="button"
+            className="link-button mono"
+            onClick={() => {
+              onShowInDiff(finding);
+            }}
+          >
+            {locationLabel(finding.path, finding.start_line, finding.end_line)}
+          </button>
+        ) : (
+          <span className="mono">
+            {locationLabel(finding.path, finding.start_line, finding.end_line)}
+            {!finding.in_diff && " (outside the diff)"}
+          </span>
+        )}
+        <span className="muted"> · {finding.sources.map((s) => s.agent).join(", ")}</span>
+      </div>
+      {open && (
+        <div className="finding-body">
+          {finding.why_it_matters && <p className="why">{finding.why_it_matters}</p>}
+          {finding.detail && <Markdown text={finding.detail} />}
+          {finding.assumptions.length > 0 && (
+            <div className="assumptions">
+              <strong>Assumes:</strong>
+              <ul>
+                {finding.assumptions.map((a) => (
+                  <li key={a}>{a}</li>
+                ))}
+              </ul>
+            </div>
+          )}
+          {finding.suggested_fix && (
+            <div className="suggested-fix">
+              <strong>Suggested fix</strong>
+              <pre className="code">{finding.suggested_fix.code}</pre>
+            </div>
+          )}
+          <p className="basis muted">Confidence: {finding.confidence_basis}</p>
+          <div className="actions">
+            <button type="button" onClick={() => void toggleDismiss()} disabled={busy}>
+              {dismissed ? "Reopen" : "Dismiss"}
+            </button>
+            {error && <span className="error">{error}</span>}
+          </div>
+        </div>
+      )}
+    </article>
+  );
+}

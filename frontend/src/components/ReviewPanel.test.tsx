@@ -1,0 +1,152 @@
+import { render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { describe, expect, it, vi } from "vitest";
+
+import { ApiError, api } from "../api";
+import { makeDetail, makeDraft } from "../test-fixtures";
+import type { ReviewPlanResponse } from "../types";
+import { ReviewPanel } from "./ReviewPanel";
+
+const plan: ReviewPlanResponse = {
+  payload: {
+    commit_id: "a".repeat(40),
+    event: "COMMENT",
+    body: "Two problems.",
+    comments: [{ path: "api.py", body: "Use an allow-list.", line: 6, side: "RIGHT" }],
+  },
+  problems: [],
+  moved_to_body: [],
+  duplicates: [],
+};
+
+describe("ReviewPanel", () => {
+  it("cannot post before a preview, and posts exactly what was previewed", async () => {
+    const user = userEvent.setup();
+    const previewSpy = vi.spyOn(api, "previewReview").mockResolvedValue(plan);
+    const postSpy = vi.spyOn(api, "postReview").mockResolvedValue({ id: 1, html_url: "https://github.com/x" });
+    const onChanged = vi.fn();
+    render(<ReviewPanel detail={makeDetail({ drafts: [makeDraft({ state: "selected" })] })} onChanged={onChanged} />);
+
+    const postButton = screen.getByRole("button", { name: "Post review to GitHub" });
+    expect(postButton).toBeDisabled();
+
+    await user.click(screen.getByLabelText("Request changes"));
+    await user.click(screen.getByRole("button", { name: "Preview what will be sent" }));
+    expect(previewSpy).toHaveBeenCalledWith(1, "REQUEST_CHANGES", "Two problems.");
+    expect(await screen.findByTestId("preview")).toHaveTextContent("1 inline comment");
+    expect(postButton).toBeEnabled();
+
+    await user.click(postButton);
+    expect(postSpy).toHaveBeenCalledWith(1, "REQUEST_CHANGES", "Two problems.", false);
+    expect(await screen.findByRole("status")).toHaveTextContent("Posted.");
+    expect(onChanged).toHaveBeenCalled();
+  });
+
+  it("changing the verdict after a preview requires a new preview", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api, "previewReview").mockResolvedValue(plan);
+    render(<ReviewPanel detail={makeDetail({ drafts: [makeDraft({ state: "selected" })] })} onChanged={vi.fn()} />);
+    await user.click(screen.getByRole("button", { name: "Preview what will be sent" }));
+    await screen.findByTestId("preview");
+    await user.click(screen.getByLabelText("Approve"));
+    expect(screen.queryByTestId("preview")).toBeNull();
+    expect(screen.getByRole("button", { name: "Post review to GitHub" })).toBeDisabled();
+  });
+
+  it("blocks posting while there are problems", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api, "previewReview").mockResolvedValue({ ...plan, problems: ["The PR has new commits."] });
+    render(<ReviewPanel detail={makeDetail()} onChanged={vi.fn()} />);
+    await user.click(screen.getByRole("button", { name: "Preview what will be sent" }));
+    expect(await screen.findByText("The PR has new commits.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Post review to GitHub" })).toBeDisabled();
+  });
+
+  it("requires confirmation to post likely duplicates", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api, "previewReview").mockResolvedValue({
+      ...plan,
+      duplicates: [{ draft_id: 10, thread_author: "bob", thread_url: "", similarity: 0.8 }],
+    });
+    const postSpy = vi.spyOn(api, "postReview").mockResolvedValue({ id: 1, html_url: "" });
+    render(<ReviewPanel detail={makeDetail()} onChanged={vi.fn()} />);
+    await user.click(screen.getByRole("button", { name: "Preview what will be sent" }));
+    expect(await screen.findByText(/resembles a comment by bob/)).toBeInTheDocument();
+    const postButton = screen.getByRole("button", { name: "Post review to GitHub" });
+    expect(postButton).toBeDisabled();
+    await user.click(screen.getByLabelText("Post them anyway"));
+    await user.click(postButton);
+    expect(postSpy).toHaveBeenCalledWith(1, "COMMENT", "Two problems.", true);
+  });
+
+  it("shows server-side problems from a refused post", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api, "previewReview").mockResolvedValue(plan);
+    vi.spyOn(api, "postReview").mockRejectedValue(new ApiError(409, "x", ["You have a pending review."]));
+    render(<ReviewPanel detail={makeDetail()} onChanged={vi.fn()} />);
+    await user.click(screen.getByRole("button", { name: "Preview what will be sent" }));
+    await user.click(await screen.findByRole("button", { name: "Post review to GitHub" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("You have a pending review.");
+  });
+
+  it("saves an edited summary before previewing", async () => {
+    const user = userEvent.setup();
+    const saveSpy = vi.spyOn(api, "setReviewBody").mockResolvedValue({});
+    const previewSpy = vi.spyOn(api, "previewReview").mockResolvedValue(plan);
+    render(<ReviewPanel detail={makeDetail()} onChanged={vi.fn()} />);
+    const summary = screen.getByLabelText("Review summary");
+    await user.clear(summary);
+    await user.type(summary, "Looks fine.");
+    await user.click(screen.getByRole("button", { name: "Preview what will be sent" }));
+    await waitFor(() => {
+      expect(previewSpy).toHaveBeenCalledWith(1, "COMMENT", "Looks fine.");
+    });
+    expect(saveSpy).toHaveBeenCalledWith(1, "Looks fine.");
+  });
+
+  it("selects, edits and discards drafts", async () => {
+    const user = userEvent.setup();
+    const patchSpy = vi.spyOn(api, "patchDraft").mockResolvedValue({});
+    const onChanged = vi.fn();
+    render(
+      <ReviewPanel
+        detail={makeDetail({ drafts: [makeDraft({ suggestion_code: "    safe()" })] })}
+        onChanged={onChanged}
+      />,
+    );
+    await user.click(screen.getByLabelText("Include in review"));
+    expect(patchSpy).toHaveBeenLastCalledWith(10, { state: "selected" });
+
+    await user.click(screen.getByRole("button", { name: "Edit" }));
+    const text = screen.getByLabelText("Comment text");
+    await user.clear(text);
+    await user.type(text, "Better words.");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    expect(patchSpy).toHaveBeenLastCalledWith(10, { body: "Better words." });
+
+    await user.click(screen.getByRole("button", { name: "Remove suggestion" }));
+    expect(patchSpy).toHaveBeenLastCalledWith(10, { clear_suggestion: true });
+
+    await user.click(screen.getByRole("button", { name: "Discard" }));
+    expect(patchSpy).toHaveBeenLastCalledWith(10, { state: "discarded" });
+    expect(onChanged).toHaveBeenCalledTimes(4);
+  });
+
+  it("generates a review and says when a draft goes in the body", async () => {
+    const user = userEvent.setup();
+    const generateSpy = vi.spyOn(api, "generateReview").mockResolvedValue({});
+    render(
+      <ReviewPanel detail={makeDetail({ drafts: [makeDraft({ start_line: null, end_line: null })] })} onChanged={vi.fn()} />,
+    );
+    expect(screen.getByText("api.py (goes in the review body)")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Regenerate unedited drafts" }));
+    expect(generateSpy).toHaveBeenCalledWith(1);
+  });
+
+  it("disables generation while a review is being written", () => {
+    const detail = makeDetail();
+    detail.pr.job = "generate_review";
+    render(<ReviewPanel detail={detail} onChanged={vi.fn()} />);
+    expect(screen.getByRole("button", { name: "Writing comments…" })).toBeDisabled();
+  });
+});

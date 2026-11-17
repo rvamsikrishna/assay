@@ -1,0 +1,206 @@
+// Shapes returned by the backend (src/prwb/web/views.py and api.py).
+
+export type Severity = "critical" | "high" | "medium" | "low" | "nit";
+export type Confidence = "confirmed" | "likely" | "speculative";
+export type Side = "LEFT" | "RIGHT";
+export type Verdict = "needs_changes" | "careful_look" | "safe";
+export type ReviewEvent = "COMMENT" | "APPROVE" | "REQUEST_CHANGES";
+
+export interface RunView {
+  id: number;
+  status: "queued" | "running" | "done" | "failed";
+  stage: string;
+  error: string | null;
+  verdict: Verdict | null;
+  verdict_reason: string | null;
+  summary: string | null;
+  cost_usd: number;
+  created_at: string | null;
+  finished_at: string | null;
+}
+
+export interface PrSummary {
+  id: number;
+  repo: string;
+  number: number;
+  url: string;
+  title: string;
+  author: string;
+  state: string;
+  draft: boolean;
+  my_status: string;
+  verdict: Verdict | null;
+  severity_counts: Partial<Record<Severity, number>>;
+  ci_status: string | null;
+  additions: number;
+  deletions: number;
+  changed_files: number;
+  updated_at: string | null;
+  run: RunView | null;
+  job: string | null;
+}
+
+export interface Finding {
+  id: number;
+  category: string;
+  severity: Severity;
+  confidence: Confidence;
+  confidence_basis: string;
+  title: string;
+  why_it_matters: string;
+  detail: string;
+  path: string | null;
+  side: Side | null;
+  start_line: number | null;
+  end_line: number | null;
+  in_diff: boolean;
+  anchor_status: "exact" | "relocated" | "unanchored";
+  evidence: { path: string; start_line: number | null; end_line: number | null; quote: string }[];
+  assumptions: string[];
+  suggested_fix: { start_line: number; end_line: number; code: string } | null;
+  sources: { agent: string; agent_version?: number }[];
+  state: "open" | "dismissed" | "converted" | "fixed" | "outdated";
+}
+
+export interface Thread {
+  id: number;
+  in_reply_to_id: number | null;
+  author: string;
+  path: string;
+  side: Side | null;
+  line: number | null;
+  start_line: number | null;
+  original_line: number | null;
+  body: string;
+  html_url: string;
+  created_at: string | null;
+}
+
+export interface Draft {
+  id: number;
+  source_finding_id: number | null;
+  origin: "finding" | "review_generation" | "manual";
+  path: string | null;
+  side: Side | null;
+  start_line: number | null;
+  end_line: number | null;
+  generated_body: string;
+  body: string;
+  edited: boolean;
+  suggestion_code: string | null;
+  severity: Severity | null;
+  category: string | null;
+  state: "draft" | "selected" | "discarded" | "posted" | "outdated";
+}
+
+export interface Heading {
+  slug: string;
+  label: string;
+  state: "findings" | "clean" | "not_checked" | "partial";
+  reason: string;
+  finding_count: number;
+  files_examined: string[];
+}
+
+export interface AgentView {
+  slug: string;
+  status: "done" | "skipped" | "failed" | "refused" | "partial";
+  required: boolean;
+  error: string | null;
+  selection_reason: string;
+  categories_checked: string[] | null;
+  files_examined: string[];
+  files_skipped: { path: string; reason: string }[];
+  cost_usd: number;
+}
+
+export interface PrDetail {
+  pr: PrSummary & {
+    body: string;
+    base_ref: string;
+    head_ref: string;
+    head_sha: string | null;
+    last_reviewed_sha: string | null;
+    review_body: string;
+  };
+  done_run: RunView | null;
+  snapshot: {
+    id: number;
+    head_sha: string;
+    merge_base_sha: string;
+    signals: {
+      languages?: string[];
+      sensitive?: Record<string, string[]>;
+      generated?: Record<string, string>;
+      size?: string;
+      ci_status?: string | null;
+    };
+    stats: { files?: number; additions?: number; deletions?: number };
+  } | null;
+  headings: Heading[];
+  agents: AgentView[];
+  findings: Finding[];
+  threads: Thread[];
+  drafts: Draft[];
+  posted_reviews: {
+    id: number;
+    event: ReviewEvent;
+    html_url: string;
+    head_sha: string;
+    posted_at: string | null;
+    comment_count: number;
+  }[];
+}
+
+export type LineKind = "context" | "add" | "del";
+// [kind, text, old line number, new line number, no newline at end]
+export type DiffLineTuple = [LineKind, string, number | null, number | null, boolean];
+
+export interface DiffHunk {
+  old_start: number;
+  old_lines: number;
+  new_start: number;
+  new_lines: number;
+  section: string;
+  lines: DiffLineTuple[];
+}
+
+export interface DiffFileData {
+  old_path: string | null;
+  new_path: string | null;
+  status: "added" | "deleted" | "modified" | "renamed" | "copied";
+  binary: boolean;
+  similarity: number | null;
+  old_mode: string | null;
+  new_mode: string | null;
+  additions: number;
+  deletions: number;
+  hunks: DiffHunk[];
+}
+
+export interface DiffResponse {
+  snapshot_id: number;
+  head_sha: string;
+  merge_base_sha: string;
+  files: DiffFileData[];
+}
+
+export interface FileContent {
+  path: string;
+  side: Side;
+  binary: boolean;
+  lines: string[];
+  language: string | null;
+}
+
+export interface ReviewPlanResponse {
+  payload: {
+    commit_id: string;
+    event: ReviewEvent;
+    body: string;
+    comments: { path: string; body: string; line: number; side: Side; start_line?: number }[];
+  };
+  problems: string[];
+  moved_to_body: number[];
+  duplicates: { draft_id: number; thread_author: string; thread_url: string; similarity: number }[];
+}
