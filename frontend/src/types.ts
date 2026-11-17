@@ -200,6 +200,8 @@ export interface ReviewPlanResponse {
     body: string;
     comments: { path: string; body: string; line: number; side: Side; start_line?: number }[];
   };
+  /** Identity of exactly what would be sent; posting must quote it. */
+  fingerprint: string;
   problems: string[];
   moved_to_body: number[];
   duplicates: { draft_id: number; thread_author: string; thread_url: string; similarity: number }[];

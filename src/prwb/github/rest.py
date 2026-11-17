@@ -87,7 +87,9 @@ class GitHubRest:
             response = self._http.request(
                 method, url, headers=self._headers(), json=json, params=params
             )
-            wait = self._retry_wait(response)
+            # Only reads are retried. A POST that failed with a 5xx may still have taken effect
+            # (GitHub can create a review and then time out), so retrying could post twice.
+            wait = self._retry_wait(response) if method.upper() in ("GET", "HEAD") else None
             if wait is None or attempt == _MAX_ATTEMPTS:
                 break
             self._sleep(wait)

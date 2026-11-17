@@ -97,15 +97,19 @@ def generate_drafts(services: Services, run_id: int) -> None:
                 DraftComment.origin != DraftOrigin.MANUAL,
             )
         ).all()
-        covered = {
+        # Judged by fingerprint, not finding id: re-analysing the same head creates new
+        # finding rows for the same problems, and those must not get a second draft.
+        kept_ids = [
             d.source_finding_id
             for d in kept
             if d.source_finding_id is not None and not _replaceable(d)
-        }
+        ]
+        covered = set(session.scalars(select(Finding.fingerprint).where(Finding.id.in_(kept_ids))))
         inputs = [
             _finding_input(f)
             for f in run.findings
-            if f.state in (FindingState.OPEN, FindingState.CONVERTED) and f.id not in covered
+            if f.state in (FindingState.OPEN, FindingState.CONVERTED)
+            and f.fingerprint not in covered
         ]
 
     pack = context_pack_for(services, view)

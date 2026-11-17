@@ -21,6 +21,7 @@ _STABLE_CONFIG = (
     "color.ui=false",
     "diff.noprefix=false",
     "diff.mnemonicPrefix=false",
+    "diff.interHunkContext=0",
     "log.showSignature=false",
 )
 _DEFAULT_TIMEOUT = 600

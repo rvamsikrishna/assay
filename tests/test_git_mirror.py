@@ -119,6 +119,30 @@ class TestMirror:
             mirror.read_file(remote.head_sha, path)
 
 
+def test_user_inter_hunk_context_does_not_merge_hunks(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tests.gitutil import WorkRepo  # noqa: PLC0415
+
+    repo = WorkRepo(tmp_path / "r")
+    repo.write("f.txt", "".join(f"{n}\n" for n in range(1, 31)))
+    base = repo.commit()
+    lines = [f"{n}\n" for n in range(1, 31)]
+    lines[4] = "five\n"
+    lines[12] = "thirteen\n"
+    repo.write("f.txt", "".join(lines))
+    head = repo.commit()
+    # A user setting that would merge the two hunks (7 unchanged lines apart).
+    monkeypatch.setenv("GIT_CONFIG_COUNT", "1")
+    monkeypatch.setenv("GIT_CONFIG_KEY_0", "diff.interHunkContext")
+    monkeypatch.setenv("GIT_CONFIG_VALUE_0", "10")
+    mirror = Mirror(tmp_path / "m.git", str(repo.path))
+    mirror.ensure()
+    run_git(["fetch", "--quiet", str(repo.path), "+refs/heads/*:refs/heads/*"], git_dir=mirror.path)
+    (f,) = mirror.diff(base, head)
+    assert len(f.hunks) == 2
+
+
 class TestValidation:
     def test_check_sha(self) -> None:
         sha = "a" * 40

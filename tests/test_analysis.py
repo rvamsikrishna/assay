@@ -332,3 +332,51 @@ class TestSurrounding:
     def test_binary_or_empty_content(self) -> None:
         assert render_surrounding(self._file(1, 1), b"\xff\xfe\x00") is None
         assert render_surrounding(self._file(1, 1), b"") is None
+
+
+class TestSecretScanRegressions:
+    KEY_BODY = "MIIEowIBAAKCAQEAu1SU1LfVLPHCozMxH2Mo4lgOEePzNm0tRgeLezV6ffAt0gun"
+
+    def test_private_key_body_is_masked(self) -> None:
+        block = f"-----BEGIN RSA PRIVATE KEY-----\n{self.KEY_BODY}\n-----END RSA PRIVATE KEY-----"
+        masked = mask_secrets(f"before\n{block}\nafter")
+        assert self.KEY_BODY not in masked
+        assert masked == "before\n[REDACTED private key]\nafter"
+
+    def test_key_body_masked_inside_rendered_diff_lines(self) -> None:
+        text = (
+            "    3        + KEY = '''-----BEGIN PRIVATE KEY-----\n"
+            f"    4        + {self.KEY_BODY}\n"
+            "    5        + -----END PRIVATE KEY-----'''\n"
+            "    6        + other = 1"
+        )
+        masked = mask_secrets(text)
+        assert self.KEY_BODY not in masked
+        assert masked.endswith("other = 1")
+
+    def test_truncated_key_masks_following_key_lines(self) -> None:
+        masked = mask_secrets(
+            f"-----BEGIN EC PRIVATE KEY-----\n{self.KEY_BODY}\n{self.KEY_BODY}\nplain line"
+        )
+        assert self.KEY_BODY not in masked
+        assert masked.endswith("\nplain line")
+
+    @pytest.mark.parametrize(
+        "line",
+        [
+            'DB_PASSWORD = "s3cr3tValue99"',
+            "JWT_SECRET: 'abcdefgh12345'",
+            'GITHUB_CLIENT_SECRET="0123456789abcdef"',
+            '"db_password": "hunter2hunter2"',
+        ],
+    )
+    def test_prefixed_credential_names(self, line: str) -> None:
+        (hit,) = scan_text(line)
+        assert hit.kind == "hard-coded credential"
+        assert mask_secrets(line).count("[REDACTED hard-coded credential]") == 1
+
+    @pytest.mark.parametrize(
+        "line", ['PASSWORD_HASH = "abcdefgh12345"', 'secretary = "Jane Doe Smith"']
+    )
+    def test_lookalike_names_are_not_credentials(self, line: str) -> None:
+        assert scan_text(line) == []

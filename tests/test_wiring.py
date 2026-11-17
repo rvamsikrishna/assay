@@ -99,6 +99,20 @@ class TestLogging:
         RedactingFilter().filter(record)
         assert record.getMessage() == "AUTHORIZATION: basic [redacted]"
 
+    def test_session_token_in_access_log_is_redacted(self) -> None:
+        record = logging.LogRecord(
+            "uvicorn.access",
+            logging.INFO,
+            __file__,
+            1,
+            '%s - "%s %s HTTP/%s" %d',
+            ("127.0.0.1:1", "GET", "/api/events?token=SeCrEt123&since=4", "1.1", 200),
+            None,
+        )
+        RedactingFilter().filter(record)
+        assert "SeCrEt123" not in record.getMessage()
+        assert "/api/events?token=[redacted]&since=4" in record.getMessage()
+
     def test_configure_writes_redacted_file(self, tmp_path: Path) -> None:
         root = logging.getLogger()
         saved = list(root.handlers), root.level

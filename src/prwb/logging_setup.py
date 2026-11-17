@@ -4,10 +4,17 @@ from __future__ import annotations
 
 import logging
 import logging.handlers
+import re
 from pathlib import Path
 
 from prwb.analysis.secret_scan import mask_secrets
 from prwb.git.runner import redact
+
+_TOKEN_PARAM = re.compile(r"([?&]token=)[^&\s\"']+")
+
+
+def _redact(text: str) -> str:
+    return _TOKEN_PARAM.sub(r"\1[redacted]", redact(mask_secrets(text)))
 
 
 class RedactingFilter(logging.Filter):
@@ -16,8 +23,8 @@ class RedactingFilter(logging.Filter):
         if record.exc_info and not record.exc_text:
             record.exc_text = logging.Formatter().formatException(record.exc_info)
         if record.exc_text:
-            record.exc_text = redact(mask_secrets(record.exc_text))
-        record.msg = redact(mask_secrets(message))
+            record.exc_text = _redact(record.exc_text)
+        record.msg = _redact(message)
         record.args = None
         return True
 

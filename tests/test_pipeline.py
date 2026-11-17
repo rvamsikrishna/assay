@@ -34,6 +34,7 @@ from prwb.db.models import (
     Side,
     Verdict,
 )
+from prwb.github import posting as posting_module
 from prwb.github.posting import (
     PostingBlockedError,
     find_duplicates,
@@ -395,6 +396,21 @@ class TestDrafts:
         assert suggestion_allowed(code, side=side, in_diff=in_diff, current=current) == expected
 
 
+def _post(
+    h: Harness, pr_id: int, event: ReviewEvent, body: str, *, allow_duplicates: bool = False
+) -> PostedReview:
+    """Post what a fresh preview shows, as the UI does."""
+    fingerprint = plan_review(h.services, pr_id, event, body).fingerprint
+    return post_review(
+        h.services,
+        pr_id,
+        event,
+        body,
+        expected_fingerprint=fingerprint,
+        allow_duplicates=allow_duplicates,
+    )
+
+
 def _select_all(h: Harness) -> list[int]:
     with session_scope(h.sessions) as session:
         drafts = list(session.scalars(select(DraftComment)))
@@ -429,7 +445,7 @@ class TestPosting:
         assert len(plan.moved_to_body) == 1
 
         before = len(h.github.requests)
-        posted = post_review(h.services, pr_id, ReviewEvent.REQUEST_CHANGES, "Summary.")
+        posted = _post(h, pr_id, ReviewEvent.REQUEST_CHANGES, "Summary.")
         posts = [r for r in h.github.requests[before:] if r.method == "POST"]
         assert len(posts) == 1
         assert posts[0].token == WRITE_TOKEN
@@ -457,7 +473,7 @@ class TestPosting:
         pr_id = self._ready(h)
         h.push_new_commit()
         with pytest.raises(PostingBlockedError, match="new commits"):
-            post_review(h.services, pr_id, ReviewEvent.COMMENT, "x")
+            _post(h, pr_id, ReviewEvent.COMMENT, "x")
         assert not [r for r in h.github.requests if r.method == "POST"]
 
     def test_pending_review_blocks(self, h: Harness) -> None:
@@ -466,13 +482,13 @@ class TestPosting:
             {"id": 1, "user": {"login": "reviewer"}, "state": "PENDING", "commit_id": None}
         )
         with pytest.raises(PostingBlockedError, match="pending review"):
-            post_review(h.services, pr_id, ReviewEvent.COMMENT, "x")
+            _post(h, pr_id, ReviewEvent.COMMENT, "x")
 
     def test_own_pr_cannot_be_approved(self, h: Harness) -> None:
         pr_id = self._ready(h)
         h.github.login = "alice"
         with pytest.raises(PostingBlockedError, match="your own PR"):
-            post_review(h.services, pr_id, ReviewEvent.APPROVE, "")
+            _post(h, pr_id, ReviewEvent.APPROVE, "")
 
     def test_duplicates_need_confirmation(self, tmp_path: Path) -> None:
         comment = {
@@ -489,8 +505,8 @@ class TestPosting:
         plan = plan_review(h.services, pr_id, ReviewEvent.COMMENT, "x")
         assert [(d.thread_author, d.thread_url) for d in plan.duplicates] == [("bob", "u77")]
         with pytest.raises(PostingBlockedError, match="look like comments already on the PR"):
-            post_review(h.services, pr_id, ReviewEvent.COMMENT, "x")
-        post_review(h.services, pr_id, ReviewEvent.COMMENT, "x", allow_duplicates=True)
+            _post(h, pr_id, ReviewEvent.COMMENT, "x")
+        _post(h, pr_id, ReviewEvent.COMMENT, "x", allow_duplicates=True)
 
     def test_nothing_selected(self, h: Harness) -> None:
         pr_id, _ = _analyse(h)
@@ -518,6 +534,116 @@ class TestPosting:
         plan = plan_review(h.services, pr_id, ReviewEvent.COMMENT, "x", check_remote=False)
         item = next(c for c in plan.payload["comments"] if c["line"] == 6)
         assert (item["start_line"], item["start_side"], item["side"]) == (5, "RIGHT", "RIGHT")
+
+
+class TestPostingSafety:
+    def _ready(self, h: Harness) -> int:
+        pr_id, run_id = _analyse(h)
+        generate_drafts(h.services, run_id)
+        _select_all(h)
+        return pr_id
+
+    def test_post_must_match_the_preview(self, h: Harness) -> None:
+        pr_id = self._ready(h)
+        previewed = plan_review(h.services, pr_id, ReviewEvent.COMMENT, "x").fingerprint
+        with session_scope(h.sessions) as session:
+            draft = session.scalar(select(DraftComment).where(DraftComment.start_line == 6))
+            assert draft is not None
+            draft.current_body = "Changed after the preview."
+        with pytest.raises(PostingBlockedError, match="changed since the preview"):
+            post_review(h.services, pr_id, ReviewEvent.COMMENT, "x", expected_fingerprint=previewed)
+        with pytest.raises(PostingBlockedError, match="changed since the preview"):
+            post_review(h.services, pr_id, ReviewEvent.APPROVE, "x", expected_fingerprint=previewed)
+        assert not [r for r in h.github.requests if r.method == "POST"]
+
+    def test_the_same_preview_cannot_post_twice(self, h: Harness) -> None:
+        pr_id, _ = _analyse(h)
+        fingerprint = plan_review(h.services, pr_id, ReviewEvent.COMMENT, "Body only.").fingerprint
+        post_review(
+            h.services, pr_id, ReviewEvent.COMMENT, "Body only.", expected_fingerprint=fingerprint
+        )
+        with pytest.raises(PostingBlockedError, match="changed since the preview"):
+            post_review(
+                h.services,
+                pr_id,
+                ReviewEvent.COMMENT,
+                "Body only.",
+                expected_fingerprint=fingerprint,
+            )
+        assert len([r for r in h.github.requests if r.method == "POST"]) == 1
+
+    def test_concurrent_post_is_refused(self, h: Harness) -> None:
+        pr_id = self._ready(h)
+        fingerprint = plan_review(h.services, pr_id, ReviewEvent.COMMENT, "x").fingerprint
+        lock = posting_module._post_lock(pr_id)
+        with lock, pytest.raises(PostingBlockedError, match="already being posted"):
+            post_review(
+                h.services, pr_id, ReviewEvent.COMMENT, "x", expected_fingerprint=fingerprint
+            )
+        assert not lock.locked()
+
+    def test_snapshot_of_unfinished_run_is_not_used(self, h: Harness) -> None:
+        pr_id = self._ready(h)
+        h.push_new_commit()
+        with session_scope(h.sessions) as session:
+            pr = session.get(PullRequest, pr_id)
+            assert pr is not None
+            new_run = queue_analysis(session, h.services, pr).id
+        stage_ingest(h.services, new_run)  # new snapshot exists, run not finished
+        plan = plan_review(h.services, pr_id, ReviewEvent.APPROVE, "")
+        assert plan.commit_id == h.head_sha
+        assert plan.comments
+        assert any("new commits" in p for p in plan.problems)
+
+    def test_changed_base_branch_blocks(self, h: Harness) -> None:
+        pr_id = self._ready(h)
+        h.pull.base_ref = "release"
+        plan = plan_review(h.services, pr_id, ReviewEvent.COMMENT, "x")
+        assert any("base branch changed from main to release" in p for p in plan.problems)
+
+
+class TestReanalysisRegressions:
+    def test_retargeted_base_gets_its_own_snapshot(self, h: Harness) -> None:
+        pr_id, _ = _analyse(h)
+        # Same head, different base: main moved on, and the PR now targets it.
+        h.remote.write("other.txt", "x\n")
+        new_base = h.remote.commit("main moves")
+        h.pull.base_sha = new_base
+        h.remote.git("checkout", "--quiet", "feature")
+        h.remote.git("merge", "--quiet", "--no-edit", "main")
+        merged_head = h.remote.git("rev-parse", "HEAD")
+        h.remote.git("checkout", "--quiet", "main")
+        h.remote.git("update-ref", "refs/pull/1/head", merged_head)
+        h.pull.head_sha = merged_head
+        with session_scope(h.sessions) as session:
+            pr = session.get(PullRequest, pr_id)
+            assert pr is not None
+            run_id = queue_analysis(session, h.services, pr).id
+        run_analysis(h.services, run_id)
+        with h.sessions() as session:
+            bases = list(
+                session.scalars(
+                    select(PrSnapshot.merge_base_sha)
+                    .where(PrSnapshot.pr_id == pr_id)
+                    .order_by(PrSnapshot.id)
+                )
+            )
+        assert len(bases) == 2
+        assert bases[0] != bases[1]
+
+    def test_reanalysing_same_head_does_not_duplicate_kept_drafts(self, h: Harness) -> None:
+        pr_id, first_run = _analyse(h)
+        generate_drafts(h.services, first_run)
+        _select_all(h)
+        with session_scope(h.sessions) as session:
+            pr = session.get(PullRequest, pr_id)
+            assert pr is not None
+            second_run = queue_analysis(session, h.services, pr).id
+        run_analysis(h.services, second_run)
+        generate_drafts(h.services, second_run)
+        with h.sessions() as session:
+            bodies = [d.current_body for d in session.scalars(select(DraftComment))]
+        assert bodies.count("Comment: SQL injection through sort") == 1
 
 
 class TestPostingHelpers:

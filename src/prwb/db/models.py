@@ -205,7 +205,9 @@ class PrSnapshot(Base):
     """One analysed head SHA. A local ref in the mirror pins the commits (see git.mirror)."""
 
     __tablename__ = "pr_snapshots"
-    __table_args__ = (UniqueConstraint("pr_id", "head_sha"),)
+    # Head and merge base together: a PR retargeted to another base keeps its head but gets a
+    # different diff, and drafts anchored to the old diff must not move onto the new one.
+    __table_args__ = (UniqueConstraint("pr_id", "head_sha", "merge_base_sha"),)
 
     id: Mapped[int] = mapped_column(primary_key=True)
     pr_id: Mapped[int] = mapped_column(ForeignKey("pull_requests.id"))

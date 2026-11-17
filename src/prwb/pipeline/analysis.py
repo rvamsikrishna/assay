@@ -211,14 +211,15 @@ def stage_ingest(services: Services, run_id: int) -> None:
         _update_pr(pr, info, ci_status)
         snapshot = session.scalar(
             select(PrSnapshot).where(
-                PrSnapshot.pr_id == pr.id, PrSnapshot.head_sha == info.head_sha
+                PrSnapshot.pr_id == pr.id,
+                PrSnapshot.head_sha == info.head_sha,
+                PrSnapshot.merge_base_sha == merge_base,
             )
         )
         if snapshot is None:
-            snapshot = PrSnapshot(pr_id=pr.id, head_sha=info.head_sha)
+            snapshot = PrSnapshot(pr_id=pr.id, head_sha=info.head_sha, merge_base_sha=merge_base)
             session.add(snapshot)
         snapshot.base_sha = info.base_sha
-        snapshot.merge_base_sha = merge_base
         snapshot.files = [f.to_json() for f in files]
         snapshot.signals = signals
         snapshot.stats = {

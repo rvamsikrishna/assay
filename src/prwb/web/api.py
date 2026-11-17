@@ -98,6 +98,11 @@ class ReviewBodyBody(BaseModel):
 class ReviewRequestBody(BaseModel):
     event: Literal["COMMENT", "APPROVE", "REQUEST_CHANGES"] = "COMMENT"
     body: str = Field(default="", max_length=65000)
+
+
+class PostRequestBody(ReviewRequestBody):
+    # The fingerprint of the preview the user saw; posting anything else is refused.
+    expected_plan: str = Field(min_length=64, max_length=64)
     allow_duplicates: bool = False
 
 
@@ -309,6 +314,7 @@ def put_review_body(pr_id: int, body: ReviewBodyBody, session: SessionDep) -> di
 def _plan_response(plan: ReviewPlan) -> dict[str, Any]:
     return {
         "payload": plan.payload,
+        "fingerprint": plan.fingerprint,
         "problems": plan.problems,
         "moved_to_body": plan.moved_to_body,
         "duplicates": [
@@ -335,13 +341,14 @@ def preview(pr_id: int, body: ReviewRequestBody, services: ServicesDep) -> dict[
 
 
 @router.post("/prs/{pr_id}/review/post")
-def post(pr_id: int, body: ReviewRequestBody, services: ServicesDep) -> dict[str, Any]:
+def post(pr_id: int, body: PostRequestBody, services: ServicesDep) -> dict[str, Any]:
     try:
         posted = post_review(
             services,
             pr_id,
             ReviewEvent(body.event),
             body.body,
+            expected_fingerprint=body.expected_plan,
             allow_duplicates=body.allow_duplicates,
         )
     except PostingBlockedError as exc:

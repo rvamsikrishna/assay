@@ -10,14 +10,18 @@ One call to GitHub's create-review endpoint, after these checks:
 from __future__ import annotations
 
 import difflib
+import hashlib
+import json
+import threading
 from dataclasses import dataclass, field
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from prwb import secrets
 from prwb.db.engine import session_scope
 from prwb.db.models import (
+    AnalysisRun,
     DraftComment,
     DraftState,
     MyStatus,
@@ -27,6 +31,7 @@ from prwb.db.models import (
     PrThread,
     PullRequest,
     ReviewEvent,
+    RunStatus,
     Side,
 )
 from prwb.git.diff_parse import DiffFile, DiffSide
@@ -36,6 +41,15 @@ from prwb.github.urls import PrRef
 from prwb.services import Services
 
 DUPLICATE_SIMILARITY = 0.6
+
+# One post at a time per PR: a double click must not create two reviews.
+_locks_guard = threading.Lock()
+_post_locks: dict[int, threading.Lock] = {}
+
+
+def _post_lock(pr_id: int) -> threading.Lock:
+    with _locks_guard:
+        return _post_locks.setdefault(pr_id, threading.Lock())
 
 
 def default_writer(owner: str) -> GitHubRest:
@@ -90,6 +104,17 @@ class ReviewPlan:
     moved_to_body: list[int] = field(default_factory=list)
     duplicates: list[Duplicate] = field(default_factory=list)
     problems: list[str] = field(default_factory=list)
+    reviews_posted: int = 0
+
+    @property
+    def fingerprint(self) -> str:
+        """Identity of what would be sent. Posting requires the one the user previewed."""
+        material = {
+            "payload": self.payload,
+            "snapshot": self.snapshot_id,
+            "reviews_posted": self.reviews_posted,
+        }
+        return hashlib.sha256(json.dumps(material, sort_keys=True).encode()).hexdigest()
 
     @property
     def payload(self) -> dict[str, Any]:
@@ -161,11 +186,18 @@ def plan_review(
         pr = session.get(PullRequest, pr_id)
         if pr is None:
             raise PostingBlockedError(["pull request not found"])
-        snapshot = session.scalar(
-            select(PrSnapshot)
-            .where(PrSnapshot.pr_id == pr_id)
-            .order_by(PrSnapshot.id.desc())
+        # Only an analysed snapshot: a newer one from a run still in progress, or from a
+        # failed run, was never assessed or previewed.
+        run = session.scalar(
+            select(AnalysisRun)
+            .where(AnalysisRun.pr_id == pr_id, AnalysisRun.status == RunStatus.DONE)
+            .order_by(AnalysisRun.id.desc())
             .limit(1)
+        )
+        snapshot = (
+            session.get(PrSnapshot, run.snapshot_id)
+            if run is not None and run.snapshot_id is not None
+            else None
         )
         if snapshot is None:
             raise PostingBlockedError(["the PR has not been analysed yet"])
@@ -183,9 +215,37 @@ def plan_review(
         files = {f.path: f for f in (DiffFile.from_json(item) for item in snapshot.files)}
         ref = PrRef(pr.repo.owner, pr.repo.name, pr.number)
         author = pr.author
+        base_ref = pr.base_ref
         stale_threads = list(session.scalars(select(PrThread).where(PrThread.pr_id == pr_id)))
+        reviews_posted = int(
+            session.scalar(
+                select(func.count()).select_from(PostedReview).where(PostedReview.pr_id == pr_id)
+            )
+            or 0
+        )
 
     plan = ReviewPlan(pr_id, snapshot.id, snapshot.head_sha, event, body.strip())
+    plan.reviews_posted = reviews_posted
+    _place_drafts(plan, drafts, files)
+
+    if not plan.comments and not plan.body and event is not ReviewEvent.APPROVE:
+        plan.problems.append("Nothing to post: select at least one comment or write a summary.")
+    if (
+        event in (ReviewEvent.COMMENT, ReviewEvent.REQUEST_CHANGES)
+        and not plan.body
+        and not plan.comments
+    ):
+        plan.problems.append("A Comment or Request changes review needs a summary or comments.")
+
+    threads: list[ReviewComment] | list[PrThread] = stale_threads
+    if check_remote:
+        threads = _check_remote(services, ref, plan, base_ref=base_ref, author=author)
+    plan.duplicates = find_duplicates(drafts, threads)
+    return plan
+
+
+def _place_drafts(plan: ReviewPlan, drafts: list[DraftComment], files: dict[str, DiffFile]) -> None:
+    """Inline comments where GitHub will accept them; everything else goes into the body."""
     moved: list[str] = []
     for draft in drafts:
         text = with_suggestion(draft.current_body.strip(), draft.suggestion_code)
@@ -213,45 +273,70 @@ def plan_review(
     if moved:
         plan.body = "\n\n".join(p for p in (plan.body, "\n".join(moved)) if p)
 
-    if not plan.comments and not plan.body and event is not ReviewEvent.APPROVE:
-        plan.problems.append("Nothing to post: select at least one comment or write a summary.")
-    if (
-        event in (ReviewEvent.COMMENT, ReviewEvent.REQUEST_CHANGES)
-        and not plan.body
-        and not plan.comments
-    ):
-        plan.problems.append("A Comment or Request changes review needs a summary or comments.")
 
-    threads: list[ReviewComment] | list[PrThread] = stale_threads
-    if check_remote:
-        with services.github(ref.owner) as rest:
-            reader = GitHubReader(rest)
-            current = reader.pull(ref)
-            if current.head_sha != plan.commit_id:
-                plan.problems.append(
-                    f"The PR has new commits (head is now {current.head_sha[:12]}, analysed "
-                    f"{plan.commit_id[:12]}). Re-analyse before posting."
-                )
-            threads = reader.review_comments(ref)
-            login = reader.current_login()
-            if any(r.state == "PENDING" and r.author == login for r in reader.reviews(ref)):
-                plan.problems.append(
-                    "You have a pending review on this PR on GitHub. "
-                    "Submit or delete it there first."
-                )
-            if login and login.lower() == author.lower() and event is not ReviewEvent.COMMENT:
-                plan.problems.append(
-                    "GitHub does not allow approving or requesting changes on your own PR."
-                )
-    plan.duplicates = find_duplicates(drafts, threads)
-    return plan
+def _check_remote(
+    services: Services, ref: PrRef, plan: ReviewPlan, *, base_ref: str, author: str
+) -> list[ReviewComment]:
+    """Checks against GitHub's current state. Returns the comments already on the PR."""
+    with services.github(ref.owner) as rest:
+        reader = GitHubReader(rest)
+        current = reader.pull(ref)
+        if current.head_sha != plan.commit_id:
+            plan.problems.append(
+                f"The PR has new commits (head is now {current.head_sha[:12]}, analysed "
+                f"{plan.commit_id[:12]}). Re-analyse before posting."
+            )
+        if base_ref and current.base_ref != base_ref:
+            plan.problems.append(
+                f"The base branch changed from {base_ref} to {current.base_ref}, so "
+                "line numbers may have moved. Re-analyse before posting."
+            )
+        threads = reader.review_comments(ref)
+        login = reader.current_login()
+        if any(r.state == "PENDING" and r.author == login for r in reader.reviews(ref)):
+            plan.problems.append(
+                "You have a pending review on this PR on GitHub. Submit or delete it there first."
+            )
+        if login and login.lower() == author.lower() and plan.event is not ReviewEvent.COMMENT:
+            plan.problems.append(
+                "GitHub does not allow approving or requesting changes on your own PR."
+            )
+    return threads
 
 
 def post_review(
-    services: Services, pr_id: int, event: ReviewEvent, body: str, *, allow_duplicates: bool = False
+    services: Services,
+    pr_id: int,
+    event: ReviewEvent,
+    body: str,
+    *,
+    expected_fingerprint: str,
+    allow_duplicates: bool = False,
+) -> PostedReview:
+    lock = _post_lock(pr_id)
+    if not lock.acquire(blocking=False):
+        raise PostingBlockedError(["A review for this PR is already being posted."])
+    try:
+        return _post_locked(
+            services, pr_id, event, body, expected_fingerprint, allow_duplicates=allow_duplicates
+        )
+    finally:
+        lock.release()
+
+
+def _post_locked(
+    services: Services,
+    pr_id: int,
+    event: ReviewEvent,
+    body: str,
+    expected_fingerprint: str,
+    *,
+    allow_duplicates: bool,
 ) -> PostedReview:
     plan = plan_review(services, pr_id, event, body)
     problems = list(plan.problems)
+    if plan.fingerprint != expected_fingerprint:
+        problems.append("What would be sent has changed since the preview. Preview again.")
     if plan.duplicates and not allow_duplicates:
         problems.append(
             f"{len(plan.duplicates)} comment(s) look like comments already on the PR. "
@@ -272,7 +357,7 @@ def post_review(
         ).json()
     review_id = int(response["id"])
 
-    comment_ids: dict[tuple[str, int], tuple[int, str]] = {}
+    comment_ids: dict[tuple[str, int, str], tuple[int, str]] = {}
     try:
         with services.github(ref.owner) as rest:
             for item in rest.paginate(
@@ -280,7 +365,8 @@ def post_review(
             ):
                 line = item.get("line") or item.get("original_line")
                 if isinstance(line, int):
-                    comment_ids[(str(item.get("path")), line)] = (
+                    key = (str(item.get("path")), line, str(item.get("side") or "RIGHT"))
+                    comment_ids[key] = (
                         int(item["id"]),
                         str(item.get("html_url", "")),
                     )
@@ -299,7 +385,9 @@ def post_review(
         session.add(posted)
         session.flush()
         for comment in plan.comments:
-            github_id, url = comment_ids.get((comment.path, comment.end_line), (None, ""))
+            github_id, url = comment_ids.get(
+                (comment.path, comment.end_line, comment.side.value), (None, "")
+            )
             session.add(
                 PostedComment(
                     posted_review_id=posted.id,

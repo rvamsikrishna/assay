@@ -250,8 +250,15 @@ class TestApi:
         manual_comment = next(c for c in plan["payload"]["comments"] if c["body"] == "Manual.")
         assert manual_comment["start_line"] == 6
 
+        missing = client.post(f"/api/prs/{pr_id}/review/post", json={"event": "COMMENT"})
+        assert missing.status_code == 422
         posted = client.post(
-            f"/api/prs/{pr_id}/review/post", json={"event": "COMMENT", "body": "Overall fine."}
+            f"/api/prs/{pr_id}/review/post",
+            json={
+                "event": "COMMENT",
+                "body": "Overall fine.",
+                "expected_plan": plan["fingerprint"],
+            },
         )
         assert posted.status_code == 200
         assert posted.json()["github_review_id"] == 1000
@@ -267,7 +274,8 @@ class TestApi:
     def test_post_blocked_and_github_errors(self, client: TestClient, h: Harness) -> None:
         pr_id = _add_and_analyse(client, h)
         blocked = client.post(
-            f"/api/prs/{pr_id}/review/post", json={"event": "COMMENT", "body": ""}
+            f"/api/prs/{pr_id}/review/post",
+            json={"event": "COMMENT", "body": "", "expected_plan": "0" * 64},
         )
         assert blocked.status_code == 409
         assert "Nothing to post" in blocked.json()["detail"]["problems"][0]
@@ -280,7 +288,8 @@ class TestApi:
         assert failed.status_code == 502
         h.github.fail_next = [httpx2.Response(500)] * 3
         failed_post = client.post(
-            f"/api/prs/{pr_id}/review/post", json={"event": "COMMENT", "body": "x"}
+            f"/api/prs/{pr_id}/review/post",
+            json={"event": "COMMENT", "body": "x", "expected_plan": "0" * 64},
         )
         assert failed_post.status_code == 502
 

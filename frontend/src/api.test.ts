@@ -56,7 +56,7 @@ describe("token handling", () => {
 describe("errors", () => {
   it("surfaces posting problems", async () => {
     mockFetch(409, { detail: { problems: ["The PR has new commits.", "Pending review."] } });
-    const error = await api.postReview(1, "COMMENT", "", false).catch((e: unknown) => e);
+    const error = await api.postReview(1, "COMMENT", "", "0".repeat(64), false).catch((e: unknown) => e);
     expect(error).toBeInstanceOf(ApiError);
     expect((error as ApiError).status).toBe(409);
     expect((error as ApiError).problems).toEqual(["The PR has new commits.", "Pending review."]);

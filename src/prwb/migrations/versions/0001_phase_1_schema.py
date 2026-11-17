@@ -2,7 +2,7 @@
 
 Revision ID: 0001
 Revises:
-Create Date: 2026-11-17 18:20:56.113230
+Create Date: 2026-11-17 19:11:35.617957
 """
 
 from __future__ import annotations
@@ -168,7 +168,7 @@ def upgrade() -> None:
             ["pull_requests.id"],
         ),
         sa.PrimaryKeyConstraint("id"),
-        sa.UniqueConstraint("pr_id", "head_sha"),
+        sa.UniqueConstraint("pr_id", "head_sha", "merge_base_sha"),
     )
     op.create_table(
         "pr_threads",

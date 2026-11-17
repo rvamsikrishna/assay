@@ -188,7 +188,9 @@ export function ReviewPanel({ detail, onChanged }: Props) {
 
   const post = (): Promise<void> =>
     run(async () => {
-      const result = await api.postReview(prId, event, body, allowDuplicates);
+      if (plan === null) return;
+      // The server refuses unless what it would send still matches this preview.
+      const result = await api.postReview(prId, event, body, plan.fingerprint, allowDuplicates);
       setPosted(result.html_url);
       setPreview(null);
       setEditedBody(null);

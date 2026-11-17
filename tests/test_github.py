@@ -102,6 +102,16 @@ class TestRest:
         assert _rest(fake, sleeps).get_json("/user") == {"login": "me"}
         assert sleeps == [2.0, 2.0]
 
+    def test_writes_are_never_retried(self, fake: FakeGitHub) -> None:
+        # A create-review POST that returns 502 may still have created the review.
+        fake.fail_next = [httpx2.Response(502), httpx2.Response(200, json={"id": 1})]
+        sleeps: list[float] = []
+        with pytest.raises(GitHubError) as exc_info:
+            _rest(fake, sleeps).request("POST", "/repos/o/r/pulls/1/reviews", json={})
+        assert exc_info.value.status == 502
+        assert sleeps == []
+        assert [r.method for r in fake.requests] == ["POST"]
+
     def test_gives_up_after_three_attempts(self, fake: FakeGitHub) -> None:
         fake.fail_next = [httpx2.Response(502)] * 3
         with pytest.raises(GitHubError) as exc_info:

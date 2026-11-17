@@ -96,10 +96,11 @@ export const api = {
   setReviewBody: (id: number, body: string) => request<unknown>("PUT", `/api/prs/${id}/review-body`, { body }),
   previewReview: (id: number, event: ReviewEvent, body: string) =>
     request<ReviewPlanResponse>("POST", `/api/prs/${id}/review/preview`, { event, body }),
-  postReview: (id: number, event: ReviewEvent, body: string, allowDuplicates: boolean) =>
+  postReview: (id: number, event: ReviewEvent, body: string, expectedPlan: string, allowDuplicates: boolean) =>
     request<{ id: number; html_url: string }>("POST", `/api/prs/${id}/review/post`, {
       event,
       body,
+      expected_plan: expectedPlan,
       allow_duplicates: allowDuplicates,
     }),
 };

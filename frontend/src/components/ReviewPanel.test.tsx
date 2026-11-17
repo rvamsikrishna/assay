@@ -17,6 +17,7 @@ const plan: ReviewPlanResponse = {
   problems: [],
   moved_to_body: [],
   duplicates: [],
+  fingerprint: "f".repeat(64),
 };
 
 describe("ReviewPanel", () => {
@@ -37,7 +38,7 @@ describe("ReviewPanel", () => {
     expect(postButton).toBeEnabled();
 
     await user.click(postButton);
-    expect(postSpy).toHaveBeenCalledWith(1, "REQUEST_CHANGES", "Two problems.", false);
+    expect(postSpy).toHaveBeenCalledWith(1, "REQUEST_CHANGES", "Two problems.", "f".repeat(64), false);
     expect(await screen.findByRole("status")).toHaveTextContent("Posted.");
     expect(onChanged).toHaveBeenCalled();
   });
@@ -76,7 +77,7 @@ describe("ReviewPanel", () => {
     expect(postButton).toBeDisabled();
     await user.click(screen.getByLabelText("Post them anyway"));
     await user.click(postButton);
-    expect(postSpy).toHaveBeenCalledWith(1, "COMMENT", "Two problems.", true);
+    expect(postSpy).toHaveBeenCalledWith(1, "COMMENT", "Two problems.", "f".repeat(64), true);
   });
 
   it("shows server-side problems from a refused post", async () => {

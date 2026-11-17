@@ -11,7 +11,24 @@ from dataclasses import dataclass
 
 # (kind, pattern, group holding the secret: 0 for the whole match)
 _PATTERNS: tuple[tuple[str, re.Pattern[str], int], ...] = (
-    ("private key", re.compile(r"-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----"), 0),
+    # The whole block, not just the BEGIN line: the base64 body is the secret.
+    (
+        "private key",
+        re.compile(
+            r"-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----[\s\S]{0,20000}?"
+            r"-----END (?:[A-Z0-9]+ )*PRIVATE KEY-----"
+        ),
+        0,
+    ),
+    # A BEGIN line without its END (a truncated diff hunk): the line and any key-like lines after.
+    (
+        "private key",
+        re.compile(
+            r"-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----"
+            r"(?:\n[^\n]*?[A-Za-z0-9+/=]{40,}[^\n]*)*"
+        ),
+        0,
+    ),
     ("AWS access key", re.compile(r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b"), 0),
     (
         "AWS secret key",
@@ -38,8 +55,9 @@ _PATTERNS: tuple[tuple[str, re.Pattern[str], int], ...] = (
     (
         "hard-coded credential",
         re.compile(
-            r"(?i)\b(?:password|passwd|pwd|secret|api_?key|access_?token|auth_?token|"
-            r"client_?secret|private_?key)\b['\"]?\s*[:=]\s*['\"]([^'\"\s]{8,})['\"]"
+            # Prefixed names count too (DB_PASSWORD, JWT_SECRET, GITHUB_CLIENT_SECRET).
+            r"(?i)\b(?:[a-z0-9]+_)*(?:password|passwd|pwd|secret|api_?key|access_?token|"
+            r"auth_?token|client_?secret|private_?key)\b['\"]?\s*[:=]\s*['\"]([^'\"\s]{8,})['\"]"
         ),
         1,
     ),
