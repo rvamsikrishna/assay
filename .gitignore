@@ -21,3 +21,4 @@ data/
 .env.*
 *.pem
 *.key
+dev-autogen.sqlite3

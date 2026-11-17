@@ -5,9 +5,14 @@ description = "PR Review Workbench: a local, single-user pull request review ass
 readme = "README.md"
 requires-python = ">=3.12,<3.13"
 dependencies = [
+    "alembic>=1.16",
     "anthropic>=2.9,<3",
+    "fastapi>=0.120",
     "httpx2>=2.16,<3",
     "keyring>=25.6,<26",
+    "pydantic>=2.11",
+    "sqlalchemy>=2.0.40",
+    "uvicorn>=0.38",
 ]
 
 [project.scripts]
@@ -15,6 +20,7 @@ prwb = "prwb.cli:main"
 
 [dependency-groups]
 dev = [
+    "httpx>=0.28",
     "mypy>=1.15",
     "pytest>=8.3",
     "pytest-cov>=6.0",
