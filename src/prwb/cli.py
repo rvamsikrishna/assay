@@ -63,7 +63,46 @@ def _build_parser() -> argparse.ArgumentParser:
     check.add_argument("--owner", help="only this GitHub owner (default: all stored owners)")
     check.set_defaults(handler=_cmd_check)
 
+    serve = commands.add_parser("serve", help="start the local web app")
+    serve.add_argument("--port", type=int, default=8765)
+    serve.add_argument("--no-browser", action="store_true", help="do not open a browser tab")
+    serve.set_defaults(handler=_cmd_serve)
+
     return parser
+
+
+def _cmd_serve(args: argparse.Namespace) -> int:  # pragma: no cover - starts a server; e2e tested
+    import secrets as token_source  # noqa: PLC0415
+    import threading  # noqa: PLC0415
+    import webbrowser  # noqa: PLC0415
+
+    import uvicorn  # noqa: PLC0415
+
+    from prwb.config import Settings, default_static_dir  # noqa: PLC0415
+    from prwb.jobs import Worker  # noqa: PLC0415
+    from prwb.logging_setup import configure_logging  # noqa: PLC0415
+    from prwb.services import build_services  # noqa: PLC0415
+    from prwb.web.app import create_app  # noqa: PLC0415
+    from prwb.web.security import SecurityConfig  # noqa: PLC0415
+
+    settings = Settings(port=args.port)
+    configure_logging(settings.logs_dir)
+    services = build_services(settings)
+    worker = Worker(services)
+    token = token_source.token_urlsafe(32)
+    app = create_app(
+        services,
+        SecurityConfig.for_port(token, settings.port),
+        static_dir=default_static_dir(),
+        on_job_queued=worker.wake,
+        lifespan_hooks=(worker.start, worker.stop),
+    )
+    url = f"http://127.0.0.1:{settings.port}/"
+    print(f"PR Review Workbench: {url}  (data in {settings.data_dir})")
+    if not args.no_browser:
+        threading.Timer(1.5, webbrowser.open, args=(url,)).start()
+    uvicorn.run(app, host=settings.host, port=settings.port, log_config=None)
+    return 0
 
 
 def _cmd_setup(args: argparse.Namespace) -> int:

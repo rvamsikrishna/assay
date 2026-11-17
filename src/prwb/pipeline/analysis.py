@@ -551,9 +551,9 @@ def stage_verdict(services: Services, run_id: int) -> None:
             FindingFacts(f.category, f.severity, f.confidence_tier, f.state, f.title)
             for f in run.findings
         ]
-        agent_facts = [_agent_facts(a) for a in run.agent_runs]
+        agents = [agent_facts(a) for a in run.agent_runs]
 
-    verdict, reasons = compute_verdict(finding_facts, agent_facts)
+    verdict, reasons = compute_verdict(finding_facts, agents)
     reason = _verdict_sentence(services, run_id, verdict, reasons, finding_facts)
 
     with session_scope(services.sessions) as session:
@@ -581,7 +581,8 @@ def stage_verdict(services: Services, run_id: int) -> None:
             pr.my_status = MyStatus.ANALYSED
 
 
-def _agent_facts(agent: AgentRun) -> AgentFacts:
+def agent_facts(agent: AgentRun) -> AgentFacts:
+    """Verdict inputs for an agent run. Only over-budget skips reduce coverage."""
     over_budget = {
         s["path"]: s["reason"] for s in agent.files_skipped if s.get("reason") == OVER_BUDGET
     }

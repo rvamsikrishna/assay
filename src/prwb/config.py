@@ -19,6 +19,11 @@ DEFAULT_MODELS: Final[dict[str, str]] = {
 }
 
 
+def default_static_dir() -> Path:
+    """The built frontend, next to the source tree (frontend/dist)."""
+    return Path(__file__).resolve().parents[2] / "frontend" / "dist"
+
+
 def default_data_dir() -> Path:
     override = os.environ.get("PRWB_DATA_DIR")
     if override:

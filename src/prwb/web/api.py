@@ -1,0 +1,374 @@
+"""JSON API routes. Services come from `app.state`, set by `web.app.create_app`."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from collections.abc import AsyncIterator, Callable, Iterator
+from typing import Annotated, Any, Literal
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi.responses import StreamingResponse
+from pydantic import BaseModel, Field
+from sqlalchemy.orm import Session
+
+from prwb.analysis.paths import is_secret_path, language
+from prwb.db.engine import session_scope
+from prwb.db.models import (
+    DraftComment,
+    DraftOrigin,
+    DraftState,
+    Finding,
+    FindingState,
+    Job,
+    MyStatus,
+    PullRequest,
+    ReviewEvent,
+    Side,
+)
+from prwb.git.diff_parse import DiffFile, DiffSide
+from prwb.github.posting import PostingBlockedError, ReviewPlan, plan_review, post_review
+from prwb.github.rest import GitHubError
+from prwb.github.urls import PrUrlError, parse_pr_ref
+from prwb.pipeline.analysis import get_or_create_pr, queue_analysis
+from prwb.pipeline.common import load_snapshot_view, local_mirror
+from prwb.pipeline.drafts import GENERATE_JOB
+from prwb.review.anchor import split_lines
+from prwb.secrets import SecretMissingError
+from prwb.services import Services
+from prwb.web.views import latest_run, latest_snapshot, list_prs, pr_detail
+
+SSE_HEARTBEAT_SECONDS = 15.0
+MAX_FILE_BYTES = 2_000_000
+
+router = APIRouter(prefix="/api")
+
+
+def get_services(request: Request) -> Services:
+    services: Services = request.app.state.services
+    return services
+
+
+def get_notify(request: Request) -> Callable[[], None]:
+    notify: Callable[[], None] = request.app.state.notify
+    return notify
+
+
+def get_session(services: Annotated[Services, Depends(get_services)]) -> Iterator[Session]:
+    with session_scope(services.sessions) as session:
+        yield session
+
+
+ServicesDep = Annotated[Services, Depends(get_services)]
+SessionDep = Annotated[Session, Depends(get_session)]
+NotifyDep = Annotated[Callable[[], None], Depends(get_notify)]
+
+
+class AddPrsBody(BaseModel):
+    urls: list[str] = Field(min_length=1, max_length=50)
+
+
+class FindingStateBody(BaseModel):
+    state: Literal["open", "dismissed"]
+
+
+class StatusBody(BaseModel):
+    my_status: Literal["new", "analysed", "in_review", "ignored"]
+
+
+class NewDraftBody(BaseModel):
+    path: str = Field(min_length=1)
+    side: Literal["LEFT", "RIGHT"] = "RIGHT"
+    start_line: int = Field(ge=1)
+    end_line: int = Field(ge=1)
+    body: str = Field(min_length=1, max_length=65000)
+
+
+class DraftPatchBody(BaseModel):
+    body: str | None = Field(default=None, min_length=1, max_length=65000)
+    state: Literal["draft", "selected", "discarded"] | None = None
+    suggestion_code: str | None = None
+    clear_suggestion: bool = False
+
+
+class ReviewBodyBody(BaseModel):
+    body: str = Field(max_length=65000)
+
+
+class ReviewRequestBody(BaseModel):
+    event: Literal["COMMENT", "APPROVE", "REQUEST_CHANGES"] = "COMMENT"
+    body: str = Field(default="", max_length=65000)
+    allow_duplicates: bool = False
+
+
+def _get_pr(session: Session, pr_id: int) -> PullRequest:
+    pr = session.get(PullRequest, pr_id)
+    if pr is None:
+        raise HTTPException(404, "pull request not found")
+    return pr
+
+
+def _changed(services: Services, notify: Callable[[], None] | None = None) -> None:
+    if notify is not None:
+        notify()
+    services.events.bump()
+
+
+@router.get("/session")
+def session_info(services: ServicesDep) -> dict[str, Any]:
+    return {"version": services.events.version}
+
+
+@router.get("/prs")
+def prs(session: SessionDep) -> list[dict[str, Any]]:
+    return list_prs(session)
+
+
+@router.post("/prs")
+def add_prs(
+    body: AddPrsBody, session: SessionDep, services: ServicesDep, notify: NotifyDep
+) -> dict[str, Any]:
+    added, errors = [], []
+    for url in body.urls:
+        try:
+            ref = parse_pr_ref(url)
+        except PrUrlError as exc:
+            errors.append({"url": url, "error": str(exc)})
+            continue
+        pr = get_or_create_pr(session, services, ref)
+        run = queue_analysis(session, services, pr)
+        added.append({"pr_id": pr.id, "run_id": run.id})
+    session.commit()
+    if added:
+        _changed(services, notify)
+    return {"added": added, "errors": errors}
+
+
+@router.get("/prs/{pr_id}")
+def detail(pr_id: int, session: SessionDep) -> dict[str, Any]:
+    return pr_detail(session, _get_pr(session, pr_id))
+
+
+@router.patch("/prs/{pr_id}")
+def set_status(
+    pr_id: int, body: StatusBody, session: SessionDep, services: ServicesDep
+) -> dict[str, Any]:
+    pr = _get_pr(session, pr_id)
+    pr.my_status = MyStatus(body.my_status)
+    session.commit()
+    _changed(services)
+    return {"my_status": pr.my_status.value}
+
+
+@router.post("/prs/{pr_id}/analyse")
+def analyse(
+    pr_id: int, session: SessionDep, services: ServicesDep, notify: NotifyDep
+) -> dict[str, Any]:
+    run = queue_analysis(session, services, _get_pr(session, pr_id))
+    session.commit()
+    _changed(services, notify)
+    return {"run_id": run.id}
+
+
+@router.get("/prs/{pr_id}/diff")
+def diff(pr_id: int, session: SessionDep) -> dict[str, Any]:
+    _get_pr(session, pr_id)
+    snapshot = latest_snapshot(session, pr_id)
+    if snapshot is None:
+        raise HTTPException(404, "not analysed yet")
+    return {
+        "snapshot_id": snapshot.id,
+        "head_sha": snapshot.head_sha,
+        "merge_base_sha": snapshot.merge_base_sha,
+        "files": snapshot.files,
+    }
+
+
+@router.get("/prs/{pr_id}/file")
+def file_content(
+    pr_id: int,
+    session: SessionDep,
+    services: ServicesDep,
+    path: Annotated[str, Query(min_length=1)],
+    side: Annotated[Literal["LEFT", "RIGHT"], Query()] = "RIGHT",
+) -> dict[str, Any]:
+    _get_pr(session, pr_id)
+    snapshot = latest_snapshot(session, pr_id)
+    if snapshot is None:
+        raise HTTPException(404, "not analysed yet")
+    # Only files in this PR's diff can be read, and never secret-bearing ones.
+    files = [DiffFile.from_json(f) for f in snapshot.files]
+    allowed = {f.old_path if side == "LEFT" else f.new_path for f in files} - {None}
+    if path not in allowed:
+        raise HTTPException(404, "file is not part of this PR on that side")
+    if is_secret_path(path):
+        raise HTTPException(403, "secret-bearing file")
+    view = load_snapshot_view(session, snapshot.id)
+    sha = view.head_sha if side == "RIGHT" else view.merge_base_sha
+    content = local_mirror(services, view).read_file(sha, path, max_bytes=MAX_FILE_BYTES)
+    if content is None:
+        raise HTTPException(404, "file not available")
+    binary = b"\x00" in content[:8000]
+    return {
+        "path": path,
+        "side": side,
+        "binary": binary,
+        "lines": [] if binary else split_lines(content),
+        "language": None if binary else language(path),
+    }
+
+
+@router.post("/findings/{finding_id}")
+def set_finding_state(
+    finding_id: int, body: FindingStateBody, session: SessionDep, services: ServicesDep
+) -> dict[str, Any]:
+    finding = session.get(Finding, finding_id)
+    if finding is None:
+        raise HTTPException(404, "finding not found")
+    finding.state = FindingState(body.state)
+    session.commit()
+    _changed(services)
+    return {"state": finding.state.value}
+
+
+@router.post("/prs/{pr_id}/review/generate")
+def generate(
+    pr_id: int, session: SessionDep, services: ServicesDep, notify: NotifyDep
+) -> dict[str, Any]:
+    _get_pr(session, pr_id)
+    run = latest_run(session, pr_id, done_only=True)
+    if run is None:
+        raise HTTPException(409, "analyse the PR before generating a review")
+    session.add(Job(type=GENERATE_JOB, payload={"run_id": run.id, "pr_id": pr_id}))
+    session.commit()
+    _changed(services, notify)
+    return {"queued": True}
+
+
+@router.post("/prs/{pr_id}/drafts")
+def add_draft(
+    pr_id: int, body: NewDraftBody, session: SessionDep, services: ServicesDep
+) -> dict[str, Any]:
+    _get_pr(session, pr_id)
+    snapshot = latest_snapshot(session, pr_id)
+    if snapshot is None:
+        raise HTTPException(409, "not analysed yet")
+    start, end = sorted((body.start_line, body.end_line))
+    files = {f.path: f for f in (DiffFile.from_json(item) for item in snapshot.files)}
+    target = files.get(body.path)
+    if target is None or target.hunk_containing(DiffSide(body.side), start, end) is None:
+        raise HTTPException(422, "those lines are not inside one hunk of the diff")
+    draft = DraftComment(
+        pr_id=pr_id,
+        snapshot_id=snapshot.id,
+        origin=DraftOrigin.MANUAL,
+        path=body.path,
+        side=Side(body.side),
+        start_line=start,
+        end_line=end,
+        generated_body="",
+        current_body=body.body,
+        state=DraftState.SELECTED,
+    )
+    session.add(draft)
+    session.commit()
+    _changed(services)
+    return {"id": draft.id}
+
+
+@router.patch("/drafts/{draft_id}")
+def patch_draft(
+    draft_id: int, body: DraftPatchBody, session: SessionDep, services: ServicesDep
+) -> dict[str, Any]:
+    draft = session.get(DraftComment, draft_id)
+    if draft is None:
+        raise HTTPException(404, "draft not found")
+    if draft.state is DraftState.POSTED:
+        raise HTTPException(409, "already posted")
+    if body.body is not None:
+        draft.current_body = body.body
+    if body.state is not None:
+        draft.state = DraftState(body.state)
+    if body.clear_suggestion:
+        draft.suggestion_code = None
+    elif body.suggestion_code is not None:
+        draft.suggestion_code = body.suggestion_code
+    session.commit()
+    _changed(services)
+    return {"id": draft.id, "state": draft.state.value}
+
+
+@router.put("/prs/{pr_id}/review-body")
+def put_review_body(pr_id: int, body: ReviewBodyBody, session: SessionDep) -> dict[str, Any]:
+    pr = _get_pr(session, pr_id)
+    pr.review_body = body.body
+    session.commit()
+    return {"ok": True}
+
+
+def _plan_response(plan: ReviewPlan) -> dict[str, Any]:
+    return {
+        "payload": plan.payload,
+        "problems": plan.problems,
+        "moved_to_body": plan.moved_to_body,
+        "duplicates": [
+            {
+                "draft_id": d.draft_id,
+                "thread_author": d.thread_author,
+                "thread_url": d.thread_url,
+                "similarity": d.similarity,
+            }
+            for d in plan.duplicates
+        ],
+    }
+
+
+@router.post("/prs/{pr_id}/review/preview")
+def preview(pr_id: int, body: ReviewRequestBody, services: ServicesDep) -> dict[str, Any]:
+    try:
+        plan = plan_review(services, pr_id, ReviewEvent(body.event), body.body)
+    except PostingBlockedError as exc:
+        raise HTTPException(409, {"problems": exc.problems}) from exc
+    except (GitHubError, SecretMissingError) as exc:
+        raise HTTPException(502, str(exc)) from exc
+    return _plan_response(plan)
+
+
+@router.post("/prs/{pr_id}/review/post")
+def post(pr_id: int, body: ReviewRequestBody, services: ServicesDep) -> dict[str, Any]:
+    try:
+        posted = post_review(
+            services,
+            pr_id,
+            ReviewEvent(body.event),
+            body.body,
+            allow_duplicates=body.allow_duplicates,
+        )
+    except PostingBlockedError as exc:
+        raise HTTPException(409, {"problems": exc.problems}) from exc
+    except (GitHubError, SecretMissingError) as exc:
+        raise HTTPException(502, str(exc)) from exc
+    return {
+        "id": posted.id,
+        "html_url": posted.html_url,
+        "github_review_id": posted.github_review_id,
+    }
+
+
+@router.get("/events")
+async def events(services: ServicesDep, since: int = -1) -> StreamingResponse:
+    async def stream() -> AsyncIterator[str]:
+        version = since
+        while True:
+            current = await asyncio.to_thread(
+                services.events.wait_for_change, version, SSE_HEARTBEAT_SECONDS
+            )
+            if current != version:
+                version = current
+                yield f"data: {json.dumps({'version': version})}\n\n"
+            else:
+                yield ": ping\n\n"
+
+    return StreamingResponse(
+        stream(), media_type="text/event-stream", headers={"X-Accel-Buffering": "no"}
+    )
