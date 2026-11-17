@@ -16,16 +16,26 @@ function DraftEditor({ draft, onChanged }: { draft: Draft; onChanged: () => void
   const [text, setText] = useState(draft.body);
   const [editing, setEditing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Optimistic selection: shown at once, and dropped as soon as the server's state moves on.
+  const [pending, setPending] = useState<{ from: Draft["state"]; selected: boolean } | null>(null);
   const posted = draft.state === "posted";
+  const selected = pending?.from === draft.state ? pending.selected : draft.state === "selected";
 
-  const patch = async (change: Parameters<typeof api.patchDraft>[1]): Promise<void> => {
+  const patch = async (change: Parameters<typeof api.patchDraft>[1]): Promise<boolean> => {
     setError(null);
     try {
       await api.patchDraft(draft.id, change);
       onChanged();
+      return true;
     } catch (err: unknown) {
       setError(errorMessage(err));
+      return false;
     }
+  };
+
+  const toggle = async (value: boolean): Promise<void> => {
+    setPending({ from: draft.state, selected: value });
+    if (!(await patch({ state: value ? "selected" : "draft" }))) setPending(null);
   };
 
   return (
@@ -35,9 +45,9 @@ function DraftEditor({ draft, onChanged }: { draft: Draft; onChanged: () => void
           <input
             type="checkbox"
             aria-label="Include in review"
-            checked={draft.state === "selected" || posted}
+            checked={selected || posted}
             disabled={posted}
-            onChange={(e) => void patch({ state: e.target.checked ? "selected" : "draft" })}
+            onChange={(e) => void toggle(e.target.checked)}
           />{" "}
           <span className="mono">
             {draft.start_line === null ? `${draft.path ?? "review"} (goes in the review body)` : locationLabel(draft.path, draft.start_line, draft.end_line)}

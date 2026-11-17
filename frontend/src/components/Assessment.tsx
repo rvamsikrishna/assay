@@ -63,7 +63,9 @@ export function Assessment({ detail, onChanged, onShowInDiff }: Props) {
                 {heading.finding_count > 0 && ` (${heading.finding_count})`}
               </span>
             </h3>
-            {heading.reason && heading.state !== "findings" && <p className="muted small">{heading.reason}</p>}
+            {heading.reason && (heading.state === "not_checked" || heading.state === "partial") && (
+              <p className="muted small">{heading.reason}</p>
+            )}
             {heading.state === "clean" && heading.files_examined.length > 0 && (
               <p className="muted small">Files covered: {heading.files_examined.join(", ")}</p>
             )}

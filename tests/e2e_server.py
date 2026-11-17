@@ -1,0 +1,73 @@
+"""Runs the real app against the fake world in tests/harness.py, for the browser tests.
+
+    uv run python -m tests.e2e_server --port 8790 --data <empty directory>
+
+Everything is real except GitHub and Anthropic: git, SQLite, the worker, the API, the security
+checks and the built frontend. A test-only route, /e2e/github-requests, exposes what the fake
+GitHub received so the browser tests can check exactly what was posted.
+"""
+
+from __future__ import annotations
+
+import argparse
+import secrets
+from pathlib import Path
+from typing import Any
+
+import uvicorn
+from fastapi.routing import APIRoute
+
+from prwb.config import default_static_dir
+from prwb.jobs import Worker
+from prwb.web.app import create_app
+from prwb.web.security import SecurityConfig
+from tests.harness import Harness, Scenario
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--port", type=int, default=8790)
+    parser.add_argument("--data", type=Path, required=True)
+    args = parser.parse_args()
+    args.data.mkdir(parents=True, exist_ok=True)
+
+    harness = Harness(args.data, Scenario())
+    harness.pull.body = (
+        "Adds sorting.\n\n![tracking pixel](https://evil.example.com/pixel.png?leak=1)\n\n"
+        "<script>window.__pwned = true</script>"
+    )
+    harness.pull.comments = [
+        {
+            "id": 77,
+            "user": {"login": "bob"},
+            "path": "api.py",
+            "side": "RIGHT",
+            "line": 5,
+            "body": "Validate the sort parameter against an allow-list.",
+            "html_url": "https://github.com/acme/shop/pull/1#discussion_r77",
+        }
+    ]
+    services = harness.services
+    worker = Worker(services, poll_seconds=0.2)
+    token = secrets.token_urlsafe(24)
+    app = create_app(
+        services,
+        SecurityConfig.for_port(token, args.port),
+        static_dir=default_static_dir(),
+        on_job_queued=worker.wake,
+        lifespan_hooks=(worker.start, worker.stop),
+    )
+
+    def github_requests() -> list[dict[str, Any]]:
+        return [
+            {"method": r.method, "path": r.path, "token": r.token, "body": r.body}
+            for r in harness.github.requests
+        ]
+
+    # Ahead of the frontend's catch-all route.
+    app.router.routes.insert(0, APIRoute("/e2e/github-requests", github_requests, methods=["GET"]))
+    uvicorn.run(app, host="127.0.0.1", port=args.port, log_level="warning")
+
+
+if __name__ == "__main__":
+    main()

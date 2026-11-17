@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# Runs every quality gate. Exits non-zero on the first failure.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+NODE_DIR="${PRWB_NODE_DIR:-/c/ProgramData/nvm/v22.23.5}"
+[ -d "$NODE_DIR" ] && export PATH="$NODE_DIR:$PATH"
+
+echo "== backend: ruff, mypy, pytest"
+uv run ruff check
+uv run ruff format --check
+uv run mypy
+uv run pytest -q --cov
+
+echo "== frontend: types, lint, unit tests, build"
+cd frontend
+npm run typecheck
+npm run lint
+npm test
+npm run build
+
+echo "== end to end (Edge)"
+npm run e2e
+echo "All checks passed."

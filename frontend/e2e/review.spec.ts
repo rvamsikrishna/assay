@@ -1,0 +1,195 @@
+import { expect, test, type Page } from "@playwright/test";
+
+const PR_URL = "https://github.com/acme/shop/pull/1";
+
+interface RecordedRequest {
+  method: string;
+  path: string;
+  token: string;
+  body: {
+    commit_id?: string;
+    event?: string;
+    body?: string;
+    comments?: { path: string; line: number; side: string; body: string; start_line?: number }[];
+  } | null;
+}
+
+async function githubRequests(page: Page): Promise<RecordedRequest[]> {
+  const response = await page.request.get("/e2e/github-requests");
+  return (await response.json()) as RecordedRequest[];
+}
+
+test.describe.serial("review a pull request end to end", () => {
+  const externalRequests: string[] = [];
+  const pageErrors: string[] = [];
+
+  test.beforeEach(({ page }) => {
+    page.on("request", (request) => {
+      const url = new URL(request.url());
+      if (url.hostname !== "127.0.0.1") externalRequests.push(request.url());
+    });
+    page.on("pageerror", (error) => pageErrors.push(error.message));
+  });
+
+  test.afterAll(() => {
+    // Nothing may leave the machine from the browser: no image beacons, no CDNs.
+    expect(externalRequests).toEqual([]);
+    expect(pageErrors).toEqual([]);
+  });
+
+  test("adds a PR and shows the assessment", async ({ page }) => {
+    await page.goto("/");
+    await page.getByLabel("Pull request URLs").fill(PR_URL);
+    await page.getByRole("button", { name: "Analyse" }).click();
+
+    const row = page.getByRole("row", { name: /acme\/shop#1/ });
+    await expect(row.getByText("Needs changes")).toBeVisible();
+    await expect(row.locator(".state.done")).toHaveText("analysed");
+
+    await row.getByRole("link").click();
+    await expect(page).toHaveURL(/\/prs\/\d+$/);
+    await expect(page.getByRole("heading", { name: /Sortable orders/ })).toBeVisible();
+    await expect(page.getByText("A committed token and an injectable sort parameter.")).toBeVisible();
+
+    const security = page.getByTestId("heading-security");
+    await expect(security.getByText("Findings (2)")).toBeVisible();
+    await expect(security.getByText("SQL injection through sort")).toBeVisible();
+    await expect(security.getByText("GitHub token committed in config.py")).toBeVisible();
+    await expect(page.getByTestId("heading-design").getByText("Checked, nothing found")).toBeVisible();
+    await expect(page.getByTestId("heading-tests").getByText("Not checked")).toBeVisible();
+
+    // The unanchored finding is speculative and hidden until asked for.
+    await expect(page.getByText("Invented problem")).toBeHidden();
+    await page.getByLabel(/Show speculative findings/).check();
+    await expect(page.getByText("Invented problem")).toBeVisible();
+  });
+
+  test("renders untrusted PR text safely", async ({ page }) => {
+    await page.goto("/");
+    await page.getByRole("row", { name: /acme\/shop#1/ }).getByRole("link").click();
+    await page.getByText("Description").click();
+    await expect(page.getByText("[image: tracking pixel]")).toBeVisible();
+    expect(await page.locator(".pr-body img").count()).toBe(0);
+    expect(await page.evaluate(() => (window as unknown as { __pwned?: boolean }).__pwned)).toBeUndefined();
+  });
+
+  test("dismisses and reopens a finding", async ({ page }) => {
+    await page.goto("/");
+    await page.getByRole("row", { name: /acme\/shop#1/ }).getByRole("link").click();
+    const correctness = page.getByTestId("heading-correctness");
+    await correctness.getByRole("button", { name: "Dismiss" }).click();
+    await expect(correctness.getByText("Missing sort parameter raises KeyError")).toBeHidden();
+    await page.getByText(/^Dismissed \(1\)/).click();
+    await page.locator(".dismissed-list").getByRole("button", { name: "Missing sort parameter raises KeyError" }).click();
+    await page.locator(".dismissed-list").getByRole("button", { name: "Reopen" }).click();
+    await expect(correctness.getByText("Missing sort parameter raises KeyError")).toBeVisible();
+  });
+
+  test("shows the diff with highlighting, inline findings and existing comments", async ({ page }) => {
+    await page.goto("/");
+    await page.getByRole("row", { name: /acme\/shop#1/ }).getByRole("link").click();
+    await page.getByRole("tab", { name: "Changes" }).click();
+
+    const tree = page.getByRole("complementary", { name: "Changed files" });
+    await expect(tree.getByText("api.py")).toBeVisible();
+    await expect(tree.getByText("(generated)")).toBeVisible();
+
+    const apiFile = page.locator('[data-path="api.py"]');
+    await expect(apiFile.locator(".hljs-keyword").first()).toBeVisible();
+    await expect(apiFile.getByText("SQL injection through sort")).toBeVisible();
+    await expect(apiFile.getByText("bob commented on GitHub")).toBeVisible();
+
+    // The lock file is collapsed: it is never reviewed.
+    await expect(page.locator('[data-path="package-lock.json"] table')).toHaveCount(0);
+
+    await page.getByRole("button", { name: "Split" }).click();
+    await expect(apiFile.locator("table.split")).toBeVisible();
+    await page.getByRole("button", { name: "Unified" }).click();
+
+    // Select new lines 10-11 and write a comment.
+    await apiFile.locator("#L-RIGHT-10-api\\.py").click();
+    await apiFile.locator("#L-RIGHT-11-api\\.py").click({ modifiers: ["Shift"] });
+    await page.getByLabel("New comment").fill("Should count_orders be cached?");
+    await page.getByRole("button", { name: "Add to review" }).click();
+    await expect(apiFile.getByText("Should count_orders be cached?")).toBeVisible();
+  });
+
+  test("generates, previews and posts a review", async ({ page }) => {
+    await page.goto("/");
+    await page.getByRole("row", { name: /acme\/shop#1/ }).getByRole("link").click();
+    await page.getByRole("tab", { name: /Review/ }).click();
+
+    await page.getByRole("button", { name: /Generate review|Regenerate/ }).click();
+    const sqlDraft = page.locator(".draft").filter({ hasText: "Comment: SQL injection through sort" });
+    await expect(sqlDraft).toBeVisible();
+    await expect(sqlDraft.getByText("Suggested change")).toBeVisible();
+    await expect(page.getByLabel("Review summary")).toHaveValue("Two problems to fix.");
+
+    await sqlDraft.getByLabel("Include in review").check();
+    await expect(sqlDraft.getByLabel("Include in review")).toBeChecked();
+    const keyErrorDraft = page.locator(".draft").filter({ hasText: "Validate the sort parameter" });
+    await keyErrorDraft.getByLabel("Include in review").check();
+    await expect(keyErrorDraft.getByLabel("Include in review")).toBeChecked();
+
+    await page.getByLabel("Request changes").check();
+    await page.getByRole("button", { name: "Preview what will be sent" }).click();
+    const preview = page.getByTestId("preview");
+    await expect(preview.getByText(/resembles a comment by bob/)).toBeVisible();
+    await expect(preview).toContainText("REQUEST_CHANGES");
+    await expect(preview).toContainText("3 inline comments");
+    const post = page.getByRole("button", { name: "Post review to GitHub" });
+    await expect(post).toBeDisabled();
+
+    await preview.getByLabel("Post them anyway").check();
+    await post.click();
+    await expect(page.getByRole("status")).toContainText("Posted.");
+
+    const posts = (await githubRequests(page)).filter((r) => r.method === "POST");
+    expect(posts).toHaveLength(1);
+    const [request] = posts;
+    expect(request?.token).toBe("github_pat_WRITABLE");
+    expect(request?.path).toBe("/repos/acme/shop/pulls/1/reviews");
+    expect(request?.body?.event).toBe("REQUEST_CHANGES");
+    expect(request?.body?.body).toBe("Two problems to fix.");
+    const comments = request?.body?.comments ?? [];
+    expect(comments.map((c) => [c.path, c.line, c.side])).toEqual([
+      ["api.py", 5, "RIGHT"],
+      ["api.py", 6, "RIGHT"],
+      ["api.py", 11, "RIGHT"],
+    ]);
+    expect(comments.find((c) => c.line === 6)?.body).toContain("```suggestion\n");
+    expect(comments.find((c) => c.line === 11)).toMatchObject({ start_line: 10 });
+
+    // Every GitHub read used the read-only token.
+    const reads = (await githubRequests(page)).filter((r) => r.method === "GET");
+    expect(new Set(reads.map((r) => r.token))).toEqual(new Set(["github_pat_READONLY"]));
+  });
+
+  test("refuses API calls without the session token or from another origin", async ({ page }) => {
+    await page.goto("/");
+    const results = await page.evaluate(async () => {
+      const noToken = await fetch("/api/prs");
+      const token = document.querySelector<HTMLMetaElement>('meta[name="prwb-token"]')?.content ?? "";
+      const withToken = await fetch("/api/prs", { headers: { "x-prwb-token": token } });
+      return { noToken: noToken.status, withToken: withToken.status };
+    });
+    expect(results).toEqual({ noToken: 401, withToken: 200 });
+
+    // Even with the right token, a state change from another origin is refused.
+    const token = await page.evaluate(
+      () => document.querySelector<HTMLMetaElement>('meta[name="prwb-token"]')?.content ?? "",
+    );
+    const crossOrigin = await page.request.post("/api/prs", {
+      headers: { "x-prwb-token": token, origin: "https://evil.example.com" },
+      data: { urls: [PR_URL] },
+    });
+    expect(crossOrigin.status()).toBe(403);
+    const sameOrigin = await page.request.post("/api/prs", {
+      headers: { "x-prwb-token": token, origin: "http://127.0.0.1:8790" },
+      data: { urls: ["not a url"] },
+    });
+    expect(sameOrigin.status()).toBe(200);
+    const response = await page.request.get("/");
+    expect(response.headers()["content-security-policy"]).toContain("img-src 'self' data:");
+  });
+});
