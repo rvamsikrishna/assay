@@ -189,6 +189,8 @@ class PullRequest(Base):
     risk_score: Mapped[float | None]
     severity_counts: Mapped[dict[str, Any]] = mapped_column(default=dict)
     verdict: Mapped[Verdict | None] = mapped_column(_enum(Verdict))
+    # Draft summary for the next posted review; written by "generate review", edited by the user.
+    review_body: Mapped[str] = mapped_column(Text, default="")
     created_at: Mapped[datetime] = mapped_column(default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(default=utcnow, onupdate=utcnow)
 
@@ -280,6 +282,8 @@ class AgentRun(Base):
     selection_reason: Mapped[str] = mapped_column(Text, default="")
     selected_by: Mapped[str] = mapped_column(String(16), default="rule")
     categories: Mapped[list[Any]] = mapped_column(default=list)
+    # Headings the agent reported assessing; None when it does not report them.
+    categories_checked: Mapped[list[Any] | None] = mapped_column(JSON)
     files_examined: Mapped[list[Any]] = mapped_column(default=list)
     files_skipped: Mapped[list[Any]] = mapped_column(default=list)
     error: Mapped[str | None] = mapped_column(Text)

@@ -4,6 +4,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+import anthropic
 import pytest
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -20,6 +21,7 @@ from prwb.llm.gateway import (
     supports_server_fallback,
 )
 from prwb.llm.pricing import UNKNOWN_PRICE, cost_usd, price_for
+from prwb.secrets import SecretMissingError
 from tests.llm_fake import FakeAnthropic, Reply
 
 SCHEMA = {
@@ -210,6 +212,32 @@ class TestGateway:
         fake = FakeAnthropic(responder=lambda _body: Reply.json({"answer": "x"}))
         LlmGateway(fake.client(), sessions).complete_json(_request(purpose="summary"))
         assert _calls(sessions)[0].purpose == "summary"
+
+    def test_lazy_client_factory(self, sessions: sessionmaker[Session]) -> None:
+        fake = FakeAnthropic(responder=lambda _body: Reply.json({"answer": "x"}))
+        made: list[int] = []
+
+        def factory() -> anthropic.Anthropic:
+            made.append(1)
+            return fake.client()
+
+        gateway = LlmGateway(factory, sessions)
+        assert made == []
+        gateway.complete_json(_request())
+        gateway.complete_json(_request())
+        assert made == [1]
+
+    def test_missing_key_becomes_llm_error(self, sessions: sessionmaker[Session]) -> None:
+        def factory() -> anthropic.Anthropic:
+            raise SecretMissingError("Anthropic API key is not set")
+
+        with pytest.raises(LlmError, match="not set"):
+            LlmGateway(factory, sessions).complete_json(_request())
+
+    def test_result_carries_call_id(self, sessions: sessionmaker[Session]) -> None:
+        fake = FakeAnthropic(responder=lambda _body: Reply.json({"answer": "x"}))
+        result = LlmGateway(fake.client(), sessions).complete_json(_request())
+        assert result.call_id == _calls(sessions)[0].id
 
     def test_default_client(self) -> None:
         client = make_anthropic_client("sk-ant-x")

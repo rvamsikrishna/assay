@@ -1,0 +1,99 @@
+"""Everything the pipeline and the web app need, in one place, so tests can swap any part."""
+
+from __future__ import annotations
+
+import threading
+from collections.abc import Callable
+from dataclasses import dataclass
+from pathlib import Path
+
+from sqlalchemy.orm import Session, sessionmaker
+
+from prwb import secrets
+from prwb.config import GITHUB_WEB_URL, Settings
+from prwb.db.engine import make_engine, make_session_factory, migrate
+from prwb.git.mirror import Mirror
+from prwb.git.runner import token_auth_env
+from prwb.github.rest import GitHubRest
+from prwb.llm.gateway import LlmGateway, make_anthropic_client
+
+
+class ChangeFeed:
+    """A version counter that waiters can block on; drives server-sent events."""
+
+    def __init__(self) -> None:
+        self._version = 0
+        self._condition = threading.Condition()
+
+    @property
+    def version(self) -> int:
+        with self._condition:
+            return self._version
+
+    def bump(self) -> None:
+        with self._condition:
+            self._version += 1
+            self._condition.notify_all()
+
+    def wait_for_change(self, since: int, timeout: float) -> int:
+        with self._condition:
+            self._condition.wait_for(lambda: self._version != since, timeout=timeout)
+            return self._version
+
+
+@dataclass
+class Services:
+    settings: Settings
+    sessions: sessionmaker[Session]
+    llm: LlmGateway
+    # Read-only GitHub client for an owner. The write client lives in github.posting.
+    github: Callable[[str], GitHubRest]
+    github_writer: Callable[[str], GitHubRest]
+    remote_url: Callable[[str, str], str]
+    git_env: Callable[[str], dict[str, str]]
+    events: ChangeFeed
+
+    def mirror_path(self, owner: str, repo: str) -> Path:
+        return self.settings.mirrors_dir / owner.lower() / f"{repo.lower()}.git"
+
+    def mirror(self, owner: str, repo: str, remote_url: str, *, network: bool = False) -> Mirror:
+        """A mirror handle. `network=True` adds credentials for fetching."""
+        env = self.git_env(owner) if network else {}
+        return Mirror(self.mirror_path(owner, repo), remote_url, env=env)
+
+
+def default_remote_url(owner: str, repo: str) -> str:
+    return f"{GITHUB_WEB_URL}/{owner}/{repo}.git"
+
+
+def default_git_env(owner: str) -> dict[str, str]:
+    """Fetch with the read-only token, passed through the environment and never stored."""
+    return token_auth_env(secrets.get_github_read_token(owner))
+
+
+def default_github(owner: str) -> GitHubRest:
+    return GitHubRest(secrets.get_github_read_token(owner))
+
+
+def build_services(settings: Settings) -> Services:
+    from prwb.github.posting import default_writer  # noqa: PLC0415 - avoids an import cycle
+
+    settings.ensure_dirs()
+    engine = make_engine(settings.db_path)
+    migrate(engine)
+    sessions = make_session_factory(engine)
+    llm = LlmGateway(
+        lambda: make_anthropic_client(secrets.get_anthropic_api_key()),
+        sessions,
+        max_concurrent=settings.max_concurrent_llm_calls,
+    )
+    return Services(
+        settings=settings,
+        sessions=sessions,
+        llm=llm,
+        github=default_github,
+        github_writer=default_writer,
+        remote_url=default_remote_url,
+        git_env=default_git_env,
+        events=ChangeFeed(),
+    )

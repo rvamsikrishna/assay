@@ -2,7 +2,7 @@
 
 Revision ID: 0001
 Revises:
-Create Date: 2026-11-17 18:00:43.888913
+Create Date: 2026-11-17 18:20:56.113230
 """
 
 from __future__ import annotations
@@ -115,6 +115,7 @@ def upgrade() -> None:
             ),
             nullable=True,
         ),
+        sa.Column("review_body", sa.Text(), nullable=False),
         sa.Column("created_at", UTCDateTime(), nullable=False),
         sa.Column("updated_at", UTCDateTime(), nullable=False),
         sa.ForeignKeyConstraint(
@@ -271,6 +272,7 @@ def upgrade() -> None:
         sa.Column("selection_reason", sa.Text(), nullable=False),
         sa.Column("selected_by", sa.String(length=16), nullable=False),
         sa.Column("categories", sa.JSON(), nullable=False),
+        sa.Column("categories_checked", sa.JSON(), nullable=True),
         sa.Column("files_examined", sa.JSON(), nullable=False),
         sa.Column("files_skipped", sa.JSON(), nullable=False),
         sa.Column("error", sa.Text(), nullable=True),

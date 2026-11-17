@@ -12,7 +12,8 @@ from tests.conftest import ANTHROPIC_KEY, CLASSIC_TOKEN, READ_TOKEN, WRITE_TOKEN
 SRC = Path(__file__).resolve().parents[1] / "src" / "prwb"
 
 # Modules allowed to read the GitHub write token. Keep this list short; see secrets.py.
-WRITE_TOKEN_READERS = {"secrets.py", "secrets_check.py"}
+# posting.py is the post-review handler; secrets_check.py only calls GET /user with it.
+WRITE_TOKEN_READERS = {"secrets.py", "secrets_check.py", "posting.py"}
 
 
 class TestSecretRef:

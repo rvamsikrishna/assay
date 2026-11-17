@@ -14,7 +14,7 @@ import json
 import threading
 import time
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Any
 
 import anthropic
@@ -24,6 +24,7 @@ from prwb.analysis.secret_scan import mask_secrets
 from prwb.db.engine import session_scope
 from prwb.db.models import LlmCall
 from prwb.llm.pricing import cost_usd
+from prwb.secrets import SecretError
 
 FALLBACK_BETA = "server-side-fallback-2026-07-01"
 # Models that accept `fallbacks: "default"` on the Claude API. Haiku has no server-side fallback.
@@ -77,7 +78,7 @@ class LlmResult:
     cost_usd: float
     request_id: str | None = None
     refusal_category: str | None = None
-    extra: dict[str, Any] = field(default_factory=dict)
+    call_id: int | None = None
 
 
 def supports_server_fallback(model: str) -> bool:
@@ -122,23 +123,40 @@ def _final_text(content: list[Any]) -> str:
 class LlmGateway:
     def __init__(
         self,
-        client: anthropic.Anthropic,
+        client: anthropic.Anthropic | Callable[[], anthropic.Anthropic],
         session_factory: sessionmaker[Session],
         *,
         max_concurrent: int = 4,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
-        self._client = client
+        """`client` may be a factory, called on first use, so the app can start without a key."""
+        self._client: anthropic.Anthropic | None = (
+            client if isinstance(client, anthropic.Anthropic) else None
+        )
+        self._client_factory = None if isinstance(client, anthropic.Anthropic) else client
+        self._client_lock = threading.Lock()
         self._sessions = session_factory
         self._slots = threading.BoundedSemaphore(max_concurrent)
         self._clock = clock
 
+    def _get_client(self) -> anthropic.Anthropic:
+        with self._client_lock:
+            if self._client is None:
+                if self._client_factory is None:  # pragma: no cover - set in __init__
+                    raise LlmError("no Anthropic client configured")
+                try:
+                    self._client = self._client_factory()
+                except SecretError as exc:
+                    raise LlmError(str(exc)) from exc
+            return self._client
+
     def complete_json(self, request: LlmRequest) -> LlmResult:
         params = build_params(request)
+        client = self._get_client()
         started = self._clock()
         with self._slots:
             try:
-                with self._client.beta.messages.stream(**params) as stream:
+                with client.beta.messages.stream(**params) as stream:
                     message = stream.get_final_message()
                     request_id = stream.request_id
             except anthropic.APIError as exc:
@@ -161,12 +179,14 @@ class LlmGateway:
             cache_write=counted.cache_write,
         )
         stop = message.stop_reason
-        self._log(request, served_by, counted, cost, started, stop, request_id)
+        call_id = self._log(request, served_by, counted, cost, started, stop, request_id)
 
         if stop == "refusal":
             details = getattr(message, "stop_details", None)
             category = getattr(details, "category", None) if details is not None else None
-            return LlmResult(None, True, stop, served_by, counted, cost, request_id, category)
+            return LlmResult(
+                None, True, stop, served_by, counted, cost, request_id, category, call_id=call_id
+            )
         if stop == "max_tokens":
             raise LlmError(f"{request.purpose}: output was cut off at max_tokens")
         text = _final_text(list(message.content))
@@ -176,7 +196,7 @@ class LlmGateway:
             raise LlmError(f"{request.purpose}: response was not valid JSON") from exc
         if not isinstance(data, dict):
             raise LlmError(f"{request.purpose}: expected a JSON object")
-        return LlmResult(data, False, stop, served_by, counted, cost, request_id)
+        return LlmResult(data, False, stop, served_by, counted, cost, request_id, call_id=call_id)
 
     def _log(  # noqa: PLR0913 - one row, many columns
         self,
@@ -189,25 +209,26 @@ class LlmGateway:
         request_id: str | None,
         *,
         error: str | None = None,
-    ) -> None:
+    ) -> int:
         with session_scope(self._sessions) as session:
-            session.add(
-                LlmCall(
-                    run_id=request.run_id,
-                    agent_run_id=request.agent_run_id,
-                    purpose=request.purpose,
-                    model=model,
-                    input_tokens=usage.input_tokens,
-                    output_tokens=usage.output_tokens,
-                    cache_read_tokens=usage.cache_read,
-                    cache_write_tokens=usage.cache_write,
-                    cost_usd=cost,
-                    duration_ms=int((self._clock() - started) * 1000),
-                    stop_reason=stop_reason,
-                    request_id=request_id,
-                    error=error[:2000] if error else None,
-                )
+            call = LlmCall(
+                run_id=request.run_id,
+                agent_run_id=request.agent_run_id,
+                purpose=request.purpose,
+                model=model,
+                input_tokens=usage.input_tokens,
+                output_tokens=usage.output_tokens,
+                cache_read_tokens=usage.cache_read,
+                cache_write_tokens=usage.cache_write,
+                cost_usd=cost,
+                duration_ms=int((self._clock() - started) * 1000),
+                stop_reason=stop_reason,
+                request_id=request_id,
+                error=error[:2000] if error else None,
             )
+            session.add(call)
+            session.flush()
+            return call.id
 
 
 def make_anthropic_client(api_key: str) -> anthropic.Anthropic:

@@ -97,7 +97,13 @@ VERDICT_REASON_SCHEMA = _strict_object({"reason": _STRING})
 
 
 class _Model(BaseModel):
-    model_config = ConfigDict(extra="ignore", str_strip_whitespace=True)
+    # No global whitespace stripping: code (quotes, suggestions) must keep its indentation.
+    model_config = ConfigDict(extra="ignore")
+
+
+def _strip(value: object) -> object:
+    """Runs before validation, so a whitespace-only value fails min_length."""
+    return value.strip() if isinstance(value, str) else value
 
 
 def _known_category(value: str) -> str:
@@ -108,6 +114,7 @@ def _known_category(value: str) -> str:
 
 class AnchorFields(_Model):
     path: str = Field(min_length=1)
+    _path = field_validator("path", mode="before")(_strip)
     side: SideName = "RIGHT"
     start_line: int = Field(ge=1)
     end_line: int = Field(ge=1)
@@ -129,6 +136,7 @@ class RawFindingModel(AnchorFields):
     severity: SeverityName
     title: str = Field(min_length=1)
     why_it_matters: str = ""
+    _title = field_validator("title", mode="before")(_strip)
     detail: str = ""
     suggested_fix: SuggestedFix | None = None
     assumptions: list[str] = Field(default_factory=list)
@@ -151,6 +159,7 @@ class ReviewOutput(_Model):
 class WriterComment(_Model):
     finding_id: int
     body: str = Field(min_length=1)
+    _body = field_validator("body", mode="before")(_strip)
     suggestion_code: str | None = None
 
 
@@ -158,6 +167,7 @@ class ExtraRemark(AnchorFields):
     category: str
     severity: Literal["low", "nit"]
     body: str = Field(min_length=1)
+    _body = field_validator("body", mode="before")(_strip)
     suggestion_code: str | None = None
 
     _category = field_validator("category")(_known_category)

@@ -331,3 +331,24 @@ class TestHeadingStates:
         dismissed = _finding(Severity.LOW, ConfidenceTier.LIKELY, state=FindingState.DISMISSED)
         states = heading_states([dismissed], [_agent(categories_checked=None)])
         assert states["security"].state == "clean"
+
+
+class TestWhitespace:
+    def test_code_keeps_indentation_and_blank_titles_fail(self) -> None:
+        base = {
+            "category": "security",
+            "severity": "high",
+            "title": "  t  ",
+            "path": " a.py ",
+            "side": "RIGHT",
+            "start_line": 1,
+            "end_line": 1,
+            "quote": "    x = 1",
+            "suggested_fix": {"code": "    x = 2\n"},
+        }
+        (finding,), _ = parse_items(RawFindingModel, [base])
+        assert finding.suggested_fix is not None
+        assert finding.suggested_fix.code == "    x = 2\n"
+        assert finding.quote == "    x = 1"
+        assert (finding.title, finding.path) == ("t", "a.py")
+        assert parse_items(RawFindingModel, [{**base, "title": "   "}])[1] == 1
