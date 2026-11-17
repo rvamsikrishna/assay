@@ -1,0 +1,181 @@
+"""In-memory stand-ins for GitHub, used through httpx2.MockTransport."""
+
+from __future__ import annotations
+
+import json
+import re
+from dataclasses import dataclass, field
+from typing import Any
+
+import httpx2
+
+API = "https://api.github.com"
+
+
+@dataclass
+class RecordedRequest:
+    method: str
+    path: str
+    token: str
+    body: Any
+
+
+@dataclass
+class FakePull:
+    owner: str
+    repo: str
+    number: int
+    head_sha: str
+    base_sha: str
+    base_ref: str = "main"
+    head_ref: str = "feature"
+    title: str = "Add feature"
+    body: str = "Description"
+    author: str = "alice"
+    state: str = "open"
+    merged: bool = False
+    comments: list[dict[str, Any]] = field(default_factory=list)
+    reviews: list[dict[str, Any]] = field(default_factory=list)
+
+    def to_json(self) -> dict[str, Any]:
+        return {
+            "number": self.number,
+            "title": self.title,
+            "body": self.body,
+            "user": {"login": self.author},
+            "state": "closed" if self.merged else self.state,
+            "merged_at": "2026-01-01T00:00:00Z" if self.merged else None,
+            "draft": False,
+            "base": {"ref": self.base_ref, "sha": self.base_sha},
+            "head": {
+                "ref": self.head_ref,
+                "sha": self.head_sha,
+                "repo": {"full_name": f"{self.owner}/{self.repo}"},
+            },
+            "additions": 1,
+            "deletions": 1,
+            "changed_files": 1,
+            "html_url": f"https://github.com/{self.owner}/{self.repo}/pull/{self.number}",
+        }
+
+
+class FakeGitHub:
+    def __init__(self, login: str = "reviewer") -> None:
+        self.login = login
+        self.pulls: dict[tuple[str, str, int], FakePull] = {}
+        self.requests: list[RecordedRequest] = []
+        self.check_runs: dict[str, list[dict[str, Any]]] = {}
+        self.statuses: dict[str, dict[str, Any]] = {}
+        self.page_size = 100
+        self.fail_next: list[httpx2.Response] = []
+        self.next_review_id = 1000
+        self.next_comment_id = 5000
+
+    def add_pull(self, pull: FakePull) -> FakePull:
+        self.pulls[(pull.owner.lower(), pull.repo.lower(), pull.number)] = pull
+        return pull
+
+    def transport(self) -> httpx2.MockTransport:
+        return httpx2.MockTransport(self.handle)
+
+    def client(self) -> httpx2.Client:
+        return httpx2.Client(transport=self.transport())
+
+    def handle(self, request: httpx2.Request) -> httpx2.Response:
+        body = json.loads(request.content) if request.content else None
+        token = request.headers.get("authorization", "").removeprefix("Bearer ")
+        self.requests.append(RecordedRequest(request.method, request.url.path, token, body))
+        if self.fail_next:
+            return self.fail_next.pop(0)
+        path = request.url.path
+        if path == "/user":
+            return httpx2.Response(200, json={"login": self.login})
+
+        match = re.fullmatch(r"/repos/([^/]+)/([^/]+)/pulls/(\d+)(/.*)?", path)
+        if match:
+            pull = self.pulls.get((match[1].lower(), match[2].lower(), int(match[3])))
+            if pull is None:
+                return httpx2.Response(404, json={"message": "Not Found"})
+            return self._pull_route(request, pull, match[4] or "", body)
+
+        match = re.fullmatch(r"/repos/[^/]+/[^/]+/commits/([0-9a-f]+)/(check-runs|status)", path)
+        if match:
+            sha = match[1]
+            if match[2] == "check-runs":
+                runs = self.check_runs.get(sha, [])
+                return httpx2.Response(200, json={"total_count": len(runs), "check_runs": runs})
+            return httpx2.Response(
+                200, json=self.statuses.get(sha, {"state": "pending", "total_count": 0})
+            )
+        return httpx2.Response(404, json={"message": "Not Found"})
+
+    def _pull_route(
+        self,
+        request: httpx2.Request,
+        pull: FakePull,
+        rest: str,
+        body: Any,
+    ) -> httpx2.Response:
+        if rest == "" and request.method == "GET":
+            return httpx2.Response(200, json=pull.to_json())
+        if rest == "/comments" and request.method == "GET":
+            return self._page(request, pull.comments)
+        if rest == "/reviews" and request.method == "GET":
+            return self._page(request, pull.reviews)
+        if rest == "/reviews" and request.method == "POST":
+            return self._create_review(pull, body)
+        return httpx2.Response(404, json={"message": "Not Found"})
+
+    def _create_review(self, pull: FakePull, body: dict[str, Any]) -> httpx2.Response:
+        if body.get("commit_id") != pull.head_sha:
+            return httpx2.Response(422, json={"message": "commit_id is not the head"})
+        if any(r["state"] == "PENDING" and r["user"]["login"] == self.login for r in pull.reviews):
+            return httpx2.Response(
+                422, json={"message": "User can only have one pending review per pull request"}
+            )
+        review_id = self.next_review_id
+        self.next_review_id += 1
+        state = {"APPROVE": "APPROVED", "REQUEST_CHANGES": "CHANGES_REQUESTED"}.get(
+            body.get("event", ""), "COMMENTED"
+        )
+        pull.reviews.append(
+            {
+                "id": review_id,
+                "user": {"login": self.login},
+                "state": state,
+                "commit_id": pull.head_sha,
+            }
+        )
+        for comment in body.get("comments", []):
+            comment_id = self.next_comment_id
+            self.next_comment_id += 1
+            pull.comments.append(
+                {
+                    "id": comment_id,
+                    "pull_request_review_id": review_id,
+                    "user": {"login": self.login},
+                    "commit_id": pull.head_sha,
+                    "html_url": f"{pull.to_json()['html_url']}#discussion_r{comment_id}",
+                    **comment,
+                }
+            )
+        return httpx2.Response(
+            200,
+            json={
+                "id": review_id,
+                "state": state,
+                "html_url": f"{pull.to_json()['html_url']}#pullrequestreview-{review_id}",
+            },
+        )
+
+    def _page(self, request: httpx2.Request, items: list[dict[str, Any]]) -> httpx2.Response:
+        page = int(request.url.params.get("page", "1"))
+        size = min(int(request.url.params.get("per_page", "30")), self.page_size)
+        chunk = items[(page - 1) * size : page * size]
+        headers = {}
+        if page * size < len(items):
+            next_url = request.url.copy_set_param("page", str(page + 1)).copy_set_param(
+                "per_page", str(size)
+            )
+            headers["link"] = f'<{next_url}>; rel="next"'
+        return httpx2.Response(200, json=chunk, headers=headers)

@@ -56,7 +56,7 @@ ignore = [
 max-args = 7
 
 [tool.ruff.lint.per-file-ignores]
-"tests/**" = ["S101", "S105", "S106", "ANN", "PLR0913"]
+"tests/**" = ["S101", "S105", "S106", "ANN", "PLR0911", "PLR0913"]
 "src/prwb/cli.py" = ["T201"]
 
 [tool.mypy]
