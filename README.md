@@ -1,37 +1,47 @@
 # PR Review Workbench
 
-A local, single-user pull request review assistant. See [PLAN.md](PLAN.md) for the design.
+A local, single-user pull request review assistant. See [PLAN.md](PLAN.md) for the design and
+[docs/PHASE0.md](docs/PHASE0.md) for what was verified against real GitHub.
 
-## Setup
+Phase 1 is built: add a PR, get an assessment under nine headings with a rule-based verdict,
+read the diff with findings inline, generate draft comments, edit and select them, preview
+exactly what will be sent, and post one batched review.
 
-Requires Python 3.12 and [uv](https://docs.astral.sh/uv/).
+## Requirements
+
+- Python 3.12 and [uv](https://docs.astral.sh/uv/)
+- Node 22 for building the frontend. On this machine it is installed with nvm-windows at
+  `C:\ProgramData\nvm\v22.23.5` and used by path, so the global Node version is unchanged.
+- git 2.31 or newer
+- Microsoft Edge, for the browser tests only
+
+## First run
 
 ```powershell
 uv sync
-```
-
-### Secrets
-
-Secrets live in Windows Credential Manager (service name `prwb`), never in a file. Run the setup
-command in a terminal and paste each value when asked; input is hidden.
-
-```powershell
+$env:PATH = "C:\ProgramData\nvm\v22.23.5;$env:PATH"
+cd frontend; npm ci; npm run build; cd ..
 uv run prwb secrets setup --owner rvamsikrishna
 uv run prwb secrets check
+uv run prwb serve
 ```
 
-`setup` asks for three values:
+`serve` opens `http://127.0.0.1:8765/`. Data (database, git mirrors, logs) lives in
+`%LOCALAPPDATA%\prwb`; set `PRWB_DATA_DIR` to use another folder.
+
+## Secrets
+
+Secrets live in Windows Credential Manager (service name `prwb`), never in a file. `setup`
+asks for each value with hidden input:
 
 | Secret | What to create |
 |---|---|
 | GitHub read-only token | Fine-grained token. Resource owner: the owner given with `--owner`. Repository access: only the repos to review. Repository permissions, all **read-only**: Contents, Pull requests, Issues, Checks, Commit statuses, Metadata. |
-| GitHub write token | A **second** fine-grained token, same owner and repos. Repository permissions: Pull requests **read and write**, Metadata read. Used only when you press "post review". |
-| Anthropic API key | From console.anthropic.com. Use a workspace with a spend limit. |
+| GitHub write token | A **second** fine-grained token, same owner and repos. Repository permissions: Pull requests **read and write**, Metadata read. Used only when you press "Post review". |
+| Anthropic API key | From console.anthropic.com, in a workspace with a spend limit. |
 
-A fine-grained token covers one owner. Repos under another user or organisation need their own
-pair: run `setup` again with that `--owner`.
-
-Other commands:
+A fine-grained token covers one owner. Repos under another user or organisation need their
+own pair: run `setup` again with that `--owner`.
 
 ```powershell
 uv run prwb secrets status                              # what is stored, masked
@@ -39,11 +49,34 @@ uv run prwb secrets set github-read --owner <owner>     # set or replace one val
 uv run prwb secrets delete github-write --owner <owner>
 ```
 
-## Development checks
+## Live checks with the sandbox
+
+`rvamsikrishna/prwb-sandbox` has four fixture PRs (created by `scripts/seed_sandbox.py`):
+
+| PR | What it exercises |
+|---|---|
+| #1 Sort orders by a query parameter | SQL injection and a hard-coded password |
+| #2 Add customer to orders | An unsafe migration and an N+1 query |
+| #3 Rename helpers module | A rename-only change |
+| #4 Add reporting metrics | A 12-file change |
+
+After `secrets check` passes:
+
+1. Paste `https://github.com/rvamsikrishna/prwb-sandbox/pull/1` on the dashboard and wait for
+   the verdict. Confirm on GitHub that nothing appeared on the PR.
+2. Open the PR, read the assessment, open Changes, generate a review, select comments,
+   preview, and post. Confirm the review on GitHub matches the preview.
+3. Push a commit to `fixture/sql-injection`, then try to post again without re-analysing: the
+   app must refuse because the PR has new commits.
+
+## Quality checks
+
+One command runs everything: ruff, mypy (strict), pytest with coverage, TypeScript,
+ESLint (strict, no warnings), Vitest, the production build, and Playwright in Edge.
 
 ```powershell
-uv run ruff check
-uv run ruff format --check
-uv run mypy
-uv run pytest --cov
+.\scripts\check.ps1
 ```
+
+The browser tests start the real app against a fake GitHub and a fake Anthropic API
+(`tests/e2e_server.py`); nothing leaves the machine.

@@ -58,12 +58,13 @@ max-args = 7
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = ["S101", "S105", "S106", "ANN", "PLR0911", "PLR0913"]
 "src/prwb/cli.py" = ["T201"]
+"scripts/**" = ["T201"]
 
 [tool.mypy]
 strict = true
 python_version = "3.12"
 mypy_path = "src"
-files = ["src", "tests"]
+files = ["src", "tests", "scripts"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
