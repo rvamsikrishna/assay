@@ -1,0 +1,181 @@
+"""JSON schemas sent as structured-output formats, and the models that validate responses.
+
+The API enforces the schema; the pydantic models re-check it, because a response can still be
+cut short or come from a fallback model.
+"""
+
+from __future__ import annotations
+
+from typing import Any, Literal
+
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
+
+from prwb.review.categories import CATEGORY_SLUGS
+
+SeverityName = Literal["critical", "high", "medium", "low", "nit"]
+SideName = Literal["RIGHT", "LEFT"]
+
+
+def _strict_object(properties: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "type": "object",
+        "properties": properties,
+        "required": list(properties),
+        "additionalProperties": False,
+    }
+
+
+_STRING = {"type": "string"}
+_INTEGER = {"type": "integer"}
+_STRINGS = {"type": "array", "items": _STRING}
+_NULLABLE_FIX = {
+    "anyOf": [{"type": "null"}, _strict_object({"code": _STRING})],
+}
+
+_ANCHOR_PROPERTIES: dict[str, Any] = {
+    "path": _STRING,
+    "side": {"type": "string", "enum": ["RIGHT", "LEFT"]},
+    "start_line": _INTEGER,
+    "end_line": _INTEGER,
+    "quote": _STRING,
+}
+
+FINDING_SCHEMA = _strict_object(
+    {
+        "category": {"type": "string", "enum": list(CATEGORY_SLUGS)},
+        "severity": {"type": "string", "enum": ["critical", "high", "medium", "low", "nit"]},
+        "title": _STRING,
+        "why_it_matters": _STRING,
+        "detail": _STRING,
+        **_ANCHOR_PROPERTIES,
+        "suggested_fix": _NULLABLE_FIX,
+        "assumptions": _STRINGS,
+    }
+)
+
+REVIEW_SCHEMA = _strict_object(
+    {
+        "summary": _STRING,
+        "findings": {"type": "array", "items": FINDING_SCHEMA},
+        "files_examined": _STRINGS,
+        "categories_checked": {
+            "type": "array",
+            "items": {"type": "string", "enum": list(CATEGORY_SLUGS)},
+        },
+    }
+)
+
+WRITER_SCHEMA = _strict_object(
+    {
+        "comments": {
+            "type": "array",
+            "items": _strict_object(
+                {
+                    "finding_id": _INTEGER,
+                    "body": _STRING,
+                    "suggestion_code": {"anyOf": [{"type": "null"}, _STRING]},
+                }
+            ),
+        },
+        "extra_remarks": {
+            "type": "array",
+            "items": _strict_object(
+                {
+                    "category": {"type": "string", "enum": list(CATEGORY_SLUGS)},
+                    "severity": {"type": "string", "enum": ["low", "nit"]},
+                    **_ANCHOR_PROPERTIES,
+                    "body": _STRING,
+                    "suggestion_code": {"anyOf": [{"type": "null"}, _STRING]},
+                }
+            ),
+        },
+        "summary": _STRING,
+    }
+)
+
+VERDICT_REASON_SCHEMA = _strict_object({"reason": _STRING})
+
+
+class _Model(BaseModel):
+    model_config = ConfigDict(extra="ignore", str_strip_whitespace=True)
+
+
+def _known_category(value: str) -> str:
+    if value not in CATEGORY_SLUGS:
+        raise ValueError(f"unknown category {value!r}")
+    return value
+
+
+class AnchorFields(_Model):
+    path: str = Field(min_length=1)
+    side: SideName = "RIGHT"
+    start_line: int = Field(ge=1)
+    end_line: int = Field(ge=1)
+    quote: str = ""
+
+    @model_validator(mode="after")
+    def _order_lines(self) -> AnchorFields:
+        if self.end_line < self.start_line:
+            self.start_line, self.end_line = self.end_line, self.start_line
+        return self
+
+
+class SuggestedFix(_Model):
+    code: str
+
+
+class RawFindingModel(AnchorFields):
+    category: str
+    severity: SeverityName
+    title: str = Field(min_length=1)
+    why_it_matters: str = ""
+    detail: str = ""
+    suggested_fix: SuggestedFix | None = None
+    assumptions: list[str] = Field(default_factory=list)
+
+    _category = field_validator("category")(_known_category)
+
+    @field_validator("assumptions")
+    @classmethod
+    def _drop_empty(cls, value: list[str]) -> list[str]:
+        return [item.strip() for item in value if item.strip()]
+
+
+class ReviewOutput(_Model):
+    summary: str = ""
+    findings: list[dict[str, Any]] = Field(default_factory=list)
+    files_examined: list[str] = Field(default_factory=list)
+    categories_checked: list[str] = Field(default_factory=list)
+
+
+class WriterComment(_Model):
+    finding_id: int
+    body: str = Field(min_length=1)
+    suggestion_code: str | None = None
+
+
+class ExtraRemark(AnchorFields):
+    category: str
+    severity: Literal["low", "nit"]
+    body: str = Field(min_length=1)
+    suggestion_code: str | None = None
+
+    _category = field_validator("category")(_known_category)
+
+
+class WriterOutput(_Model):
+    comments: list[dict[str, Any]] = Field(default_factory=list)
+    extra_remarks: list[dict[str, Any]] = Field(default_factory=list)
+    summary: str = ""
+
+
+def parse_items[T: BaseModel](model: type[T], items: list[dict[str, Any]]) -> tuple[list[T], int]:
+    """Validate items one by one. Returns the valid ones and how many were dropped."""
+    valid: list[T] = []
+    dropped = 0
+    for item in items:
+        try:
+            valid.append(model.model_validate(item))
+        except ValidationError:
+            dropped += 1
+    return valid, dropped
