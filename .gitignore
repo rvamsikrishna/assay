@@ -1,0 +1,23 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.mypy_cache/
+.ruff_cache/
+.pytest_cache/
+.coverage
+htmlcov/
+dist/
+
+# Frontend
+node_modules/
+frontend/dist/
+
+# Local app data (database, git mirrors, logs). Holds private code; never commit.
+data/
+
+# Secrets never live in files, but guard against accidents anyway.
+.env
+.env.*
+*.pem
+*.key
