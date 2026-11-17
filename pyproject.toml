@@ -39,6 +39,9 @@ line-length = 100
 target-version = "py312"
 src = ["src", "tests"]
 
+[tool.ruff.format]
+line-ending = "lf"
+
 [tool.ruff.lint]
 select = [
     "E", "W", "F", "I", "B", "UP", "N", "S", "SIM", "RUF", "PL", "PT", "RET", "ARG", "C4",
@@ -48,6 +51,9 @@ ignore = [
     "TRY003",  # long messages on exception construction are fine
     "PLR2004", # magic values in comparisons are fine in this codebase's tests and checks
 ]
+
+[tool.ruff.lint.pylint]
+max-args = 7
 
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = ["S101", "S105", "S106", "ANN", "PLR0913"]
