@@ -358,6 +358,11 @@ test.describe.serial("review a pull request end to end", () => {
     expect(text).toContain("**`api.py:6`** (posted)");
     expect(text).toContain("## Posted to GitHub\n\n- [request changes]");
     await expect(page.getByRole("status").filter({ hasText: "Saved acme-shop-1-review.md." })).toBeVisible();
+
+    // What it all cost, per PR and per kind of call.
+    await page.getByRole("link", { name: "Costs" }).click();
+    await expect(page.getByTestId("cost-by-pr")).toContainText("acme/shop#1");
+    await expect(page.getByTestId("cost-by-purpose")).toContainText("Specialist reviews");
   });
 
   test("refuses API calls without the session token or from another origin", async ({ page }) => {

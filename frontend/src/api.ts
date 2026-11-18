@@ -4,6 +4,7 @@ import type {
   AgentChanges,
   AgentDetail,
   AgentList,
+  CostReport,
   NewAgent,
   Trial,
   TrialList,
@@ -187,6 +188,7 @@ export const agentsApi = {
   reset: (slug: string) => request<AgentDetail>("POST", `/api/agents/${encodeURIComponent(slug)}/reset`),
   create: (agent: NewAgent) => request<AgentDetail>("POST", "/api/agents", agent),
   remove: (slug: string) => request<unknown>("DELETE", `/api/agents/${encodeURIComponent(slug)}`),
+  costs: () => request<CostReport>("GET", "/api/costs"),
   trials: (slug: string) => request<TrialList>("GET", `/api/agents/${encodeURIComponent(slug)}/trials`),
   startTrial: (slug: string, prId: number, prompt: string) =>
     request<Trial>("POST", `/api/agents/${encodeURIComponent(slug)}/trials`, { pr_id: prId, prompt }),

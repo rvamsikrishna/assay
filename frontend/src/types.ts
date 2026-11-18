@@ -218,6 +218,25 @@ export interface TrialList {
   prs: { id: number; label: string }[];
 }
 
+export interface CostReport {
+  totals: { today: number; last_7_days: number; last_30_days: number; all_time: number };
+  by_pr: {
+    pr_id: number;
+    label: string;
+    title: string;
+    runs: number;
+    analyses: number;
+    chat: number;
+    trials: number;
+    total: number;
+  }[];
+  by_agent: { agent: string; runs: number; reviews: number; trials: number; average: number | null; total: number }[];
+  by_purpose: { purpose: string; cost: number; calls: number }[];
+  by_model: { model: string; cost: number; calls: number }[];
+  /** The last 30 days, oldest first, in UTC. */
+  daily: { day: string; cost: number }[];
+}
+
 export interface AgentChanges {
   name?: string;
   when_relevant?: string;

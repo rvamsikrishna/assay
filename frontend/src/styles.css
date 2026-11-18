@@ -306,3 +306,9 @@ button.danger { color: var(--high); }
 .trial-appeared { background: var(--add-bg); }
 .trial-disappeared { background: var(--del-bg); }
 .strictness-options { display: flex; flex-direction: column; gap: 0.3rem; }
+.cost-totals { display: flex; gap: 1.5rem; flex-wrap: wrap; }
+.cost-totals dt { color: var(--fg-muted); font-size: 0.85em; }
+.cost-totals dd { margin: 0; font-size: 1.4em; font-variant-numeric: tabular-nums; }
+.cost-table { border-collapse: collapse; }
+.cost-table th, .cost-table td { text-align: left; padding: 0.25rem 0.6rem; border-bottom: 1px solid var(--border); font-variant-numeric: tabular-nums; }
+.cost-columns { display: flex; gap: 2rem; flex-wrap: wrap; align-items: flex-start; }
