@@ -160,6 +160,30 @@ export function RepoSettings({ repoId, version }: { repoId: number; version: num
         </div>
       </section>
       <section>
+        <h3>Strictness</h3>
+        <p className="muted small">
+          What the assessment shows and the review drafts. Every agent still runs and the verdict is unchanged; hidden
+          findings are one click away.
+        </p>
+        <div className="strictness-options" role="radiogroup" aria-label="Strictness">
+          {data.strictness_levels.map((level) => (
+            <label key={level.name}>
+              <input
+                type="radio"
+                name="strictness"
+                checked={data.strictness === level.name}
+                onChange={() => {
+                  contextApi.setStrictness(repoId, level.name).then(repo.reload, (err: unknown) => {
+                    setStatus(errorMessage(err));
+                  });
+                }}
+              />{" "}
+              <strong>{level.label}</strong> <span className="muted small">{level.description}</span>
+            </label>
+          ))}
+        </div>
+      </section>
+      <section>
         <h3>Notes for this repository</h3>
         <NotesEditor notes={data.notes} repoId={repoId} onChanged={repo.reload} />
       </section>

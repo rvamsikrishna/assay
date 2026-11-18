@@ -10,7 +10,7 @@ import { Markdown } from "../components/Markdown";
 import { Overview } from "../components/Overview";
 import { Related } from "../components/Related";
 import { ReviewPanel } from "../components/ReviewPanel";
-import { isSetAside } from "../lib/format";
+import { inView } from "../lib/format";
 import { navigate, useResource } from "../lib/hooks";
 import { useKeys } from "../lib/keys";
 import type { ChatContext, Finding } from "../types";
@@ -48,7 +48,7 @@ export function PrPage({ prId, version }: { prId: number; version: number }) {
   const { pr } = data;
   const latest = pr.run;
   const working = latest?.status === "queued" || latest?.status === "running";
-  const openFindings = data.findings.filter((f) => !isSetAside(f)).length;
+  const openFindings = data.findings.filter(inView).length;
   const pendingDrafts = data.drafts.filter((d) => d.state !== "posted").length;
 
   const showInDiff = (finding: Finding): void => {

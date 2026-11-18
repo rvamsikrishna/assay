@@ -62,6 +62,7 @@ from prwb.pipeline.common import (
 from prwb.pipeline.drafts import GENERATE_JOB
 from prwb.review.anchor import split_lines
 from prwb.review.categories import CATEGORY_SLUGS
+from prwb.review.strictness import LEVELS, strictness
 from prwb.secrets import SecretMissingError
 from prwb.services import Services
 from prwb.web.views import chat_view, list_prs, pr_detail
@@ -534,7 +535,8 @@ def post_chat(
 
 
 class RepoBody(BaseModel):
-    instructions: str = Field(max_length=20000)
+    instructions: str | None = Field(default=None, max_length=20000)
+    strictness: str | None = None
 
 
 class NewNoteBody(BaseModel):
@@ -593,6 +595,8 @@ def repo_detail(repo_id: int, session: SessionDep) -> dict[str, Any]:
         "id": repo.id,
         "full_name": repo.full_name,
         "instructions": repo.instructions,
+        "strictness": strictness(repo.strictness).name,
+        "strictness_levels": [level.to_json() for level in LEVELS.values()],
         "notes": [_note_view(n) for n in notes],
     }
 
@@ -602,10 +606,19 @@ def update_repo(
     repo_id: int, body: RepoBody, session: SessionDep, services: ServicesDep
 ) -> dict[str, Any]:
     repo = _get_repo(session, repo_id)
-    repo.instructions = body.instructions
+    if body.strictness is not None:
+        if body.strictness not in LEVELS:
+            raise HTTPException(422, f"unknown strictness {body.strictness!r}")
+        repo.strictness = body.strictness
+    if body.instructions is not None:
+        repo.instructions = body.instructions
     session.commit()
     _changed(services)
-    return {"id": repo.id, "instructions": repo.instructions}
+    return {
+        "id": repo.id,
+        "instructions": repo.instructions,
+        "strictness": strictness(repo.strictness).name,
+    }
 
 
 @router.get("/notes")

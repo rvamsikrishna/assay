@@ -73,6 +73,8 @@ export interface Finding {
     evidence?: { path: string; version: "head" | "base"; start_line: number; end_line: number; quote: string }[];
   };
   state: "open" | "dismissed" | "rejected" | "converted" | "fixed" | "outdated";
+  /** Below the repository's strictness: hidden unless asked for. */
+  below_strictness: boolean;
 }
 
 export interface Thread {
@@ -307,6 +309,8 @@ export interface PrDetail {
   } | null;
   headings: Heading[];
   agents: AgentView[];
+  /** The repository's strictness: what is shown and drafted. */
+  strictness: StrictnessLevel;
   /** How overlapping findings from different checks were merged; null before Phase 3 runs. */
   merge: { same_code: number; groups: number; merged: number; error: string | null } | null;
   findings: Finding[];
@@ -392,10 +396,21 @@ export interface RepoSummary {
   pr_count: number;
 }
 
+export interface StrictnessLevel {
+  name: "strict" | "standard" | "relaxed";
+  label: string;
+  description: string;
+  min_severity: Severity;
+  min_confidence: Confidence;
+  draft_nits: boolean;
+}
+
 export interface RepoDetail {
   id: number;
   full_name: string;
   instructions: string;
+  strictness: StrictnessLevel["name"];
+  strictness_levels: StrictnessLevel[];
   notes: Note[];
 }
 

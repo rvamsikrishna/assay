@@ -30,6 +30,7 @@ from prwb.pipeline.analysis import SECRET_AGENT, agent_facts
 from prwb.pipeline.common import latest_run, review_snapshot
 from prwb.review.agents import REQUIRED_SLUGS
 from prwb.review.categories import CATEGORIES
+from prwb.review.strictness import Strictness, strictness
 from prwb.review.verdict import FindingFacts, heading_states
 
 
@@ -112,8 +113,11 @@ def list_prs(session: Session) -> list[dict[str, Any]]:
     return result
 
 
-def finding_view(finding: Finding) -> dict[str, Any]:
+def finding_view(finding: Finding, level: Strictness | None = None) -> dict[str, Any]:
     return {
+        # Hidden by the repository's strictness unless the reviewer asks to see it.
+        "below_strictness": level is not None
+        and not level.shows(finding.severity, finding.confidence_tier),
         "id": finding.id,
         "category": finding.category,
         "severity": finding.severity.value,
@@ -273,6 +277,7 @@ def pr_detail(session: Session, pr: PullRequest) -> dict[str, Any]:
     snapshot = review_snapshot(session, pr.id)
     findings = list(done.findings) if done else []
     agents = list(done.agent_runs) if done else []
+    level = strictness(pr.repo.strictness)
     names = agent_names(session)
     states = heading_states(
         [
@@ -351,7 +356,8 @@ def pr_detail(session: Session, pr: PullRequest) -> dict[str, Any]:
         ],
         "agents": [agent_view(a, names) for a in agents],
         "merge": (done.config or {}).get("merge") if done else None,
-        "findings": [finding_view(f) for f in findings],
+        "findings": [finding_view(f, level) for f in findings],
+        "strictness": level.to_json(),
         "threads": [thread_view(t) for t in pr.threads],
         "drafts": [draft_view(d) for d in drafts],
         "posted_reviews": [

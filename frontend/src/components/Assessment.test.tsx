@@ -67,6 +67,19 @@ describe("Assessment", () => {
     expect(await screen.findByText(/Unknown agent: design\./)).toBeInTheDocument();
   });
 
+  it("hides findings below the repository's strictness until asked", async () => {
+    const user = userEvent.setup();
+    const detail = makeDetail({
+      headings: [{ slug: "security", label: "Security risks", state: "findings", reason: "", finding_count: 2, files_examined: [] }],
+      strictness: { ...makeDetail().strictness, name: "relaxed", label: "Relaxed" },
+      findings: [makeFinding({ id: 1, title: "Kept" }), makeFinding({ id: 2, title: "Minor", severity: "low", below_strictness: true })],
+    });
+    render(<Assessment detail={detail} onChanged={vi.fn()} onShowInDiff={vi.fn()} />);
+    expect(screen.queryByText("Minor")).toBeNull();
+    await user.click(screen.getByLabelText("Show 1 hidden by this repository's strictness (Relaxed)"));
+    expect(screen.getByText("Minor")).toBeInTheDocument();
+  });
+
   it("keeps findings rejected by verification in their own collapsed list", () => {
     const detail = makeDetail({
       headings: [{ slug: "security", label: "Security risks", state: "findings", reason: "", finding_count: 1, files_examined: [] }],

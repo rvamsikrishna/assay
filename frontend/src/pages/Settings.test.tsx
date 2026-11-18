@@ -1,13 +1,27 @@
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 
 import { chatApi, contextApi } from "../api";
 import { ChatPanel } from "../components/ChatPanel";
-import type { Note } from "../types";
+import type { Note, RepoDetail } from "../types";
 import { RepoSettings, Settings } from "./Settings";
 
+const LEVEL = { min_severity: "nit", min_confidence: "speculative", draft_nits: true } as const;
+
 const note: Note = { id: 4, repo_id: 7, text: "Orders are archived, never deleted.", origin: "chat", updated_at: "" };
+
+const REPO: RepoDetail = {
+  id: 7,
+  full_name: "acme/shop",
+  instructions: "",
+  strictness: "strict",
+  strictness_levels: [
+    { ...LEVEL, name: "strict", label: "Strict", description: "Everything." },
+    { ...LEVEL, name: "relaxed", label: "Relaxed", description: "Medium and above.", min_severity: "medium" },
+  ],
+  notes: [note],
+};
 
 describe("Settings", () => {
   it("adds, edits and deletes workspace notes and lists repositories", async () => {
@@ -40,7 +54,7 @@ describe("Settings", () => {
 
   it("saves repository instructions", async () => {
     const user = userEvent.setup();
-    vi.spyOn(contextApi, "repo").mockResolvedValue({ id: 7, full_name: "acme/shop", instructions: "", notes: [note] });
+    vi.spyOn(contextApi, "repo").mockResolvedValue(REPO);
     const save = vi.spyOn(contextApi, "setInstructions").mockResolvedValue({});
     render(<RepoSettings repoId={7} version={0} />);
     expect(await screen.findByRole("heading", { name: "acme/shop" })).toBeInTheDocument();
@@ -51,6 +65,17 @@ describe("Settings", () => {
     await user.click(button);
     expect(save).toHaveBeenCalledWith(7, "Flag raw SQL.");
     expect(await screen.findByText("Saved. The next analysis uses it.")).toBeInTheDocument();
+  });
+
+  it("changes the repository's strictness", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(contextApi, "repo").mockResolvedValue(REPO);
+    const set = vi.spyOn(contextApi, "setStrictness").mockResolvedValue({});
+    render(<RepoSettings repoId={7} version={0} />);
+    const group = await screen.findByRole("radiogroup", { name: "Strictness" });
+    expect(within(group).getByRole("radio", { name: /Strict/ })).toBeChecked();
+    await user.click(within(group).getByRole("radio", { name: /Relaxed/ }));
+    expect(set).toHaveBeenCalledWith(7, "relaxed");
   });
 });
 

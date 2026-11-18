@@ -39,6 +39,7 @@ from prwb.pipeline.common import (
 from prwb.review.anchor import check_anchor
 from prwb.review.prompts import SHARED_PREAMBLE, WRITER, WRITER_TASK_INTRO
 from prwb.review.schema import WRITER_SCHEMA, ExtraRemark, WriterComment, WriterOutput, parse_items
+from prwb.review.strictness import strictness, writer_note
 from prwb.services import Services
 
 GENERATE_JOB = "generate_review"
@@ -90,6 +91,8 @@ def generate_drafts(services: Services, run_id: int) -> None:
         if run is None or run.status is not RunStatus.DONE or run.snapshot_id is None:
             raise PipelineError("review generation needs a finished analysis")
         view = load_snapshot_view(session, run.snapshot_id)
+        pr_row = session.get(PullRequest, view.pr_id)
+        level = strictness(pr_row.repo.strictness if pr_row is not None else None)
         kept = session.scalars(
             select(DraftComment).where(
                 DraftComment.pr_id == view.pr_id,
@@ -110,6 +113,7 @@ def generate_drafts(services: Services, run_id: int) -> None:
             for f in run.findings
             if f.state in (FindingState.OPEN, FindingState.CONVERTED)
             and f.fingerprint not in covered
+            and level.drafts(f.severity, f.confidence_tier)
         ]
 
     pack = context_pack_for(services, view)
@@ -134,7 +138,11 @@ def generate_drafts(services: Services, run_id: int) -> None:
         purpose="write_review",
         model=services.settings.specialist_model,
         system=[SystemBlock(SHARED_PREAMBLE + "\n" + pack.text, cache=True), SystemBlock(WRITER)],
-        user=f"{WRITER_TASK_INTRO}\n{json.dumps(payload, indent=1)}",
+        user="\n".join(
+            part
+            for part in (writer_note(level), WRITER_TASK_INTRO, json.dumps(payload, indent=1))
+            if part
+        ),
         schema=WRITER_SCHEMA,
         max_tokens=32000,
         effort="medium",
@@ -197,7 +205,9 @@ def generate_drafts(services: Services, run_id: int) -> None:
             db_finding = session.get(Finding, finding.id)
             if db_finding is not None and db_finding.state is FindingState.OPEN:
                 db_finding.state = FindingState.CONVERTED
-        for remark in remarks[:MAX_EXTRA_REMARKS]:
+        # Extra remarks have no confidence of their own; they are anchored, like likely findings.
+        allowed = [r for r in remarks if level.drafts(Severity(r.severity), ConfidenceTier.LIKELY)]
+        for remark in allowed[:MAX_EXTRA_REMARKS]:
             _add_remark(session, view, remark, read_lines)
         pr = session.get(PullRequest, view.pr_id)
         if pr is not None and output.summary and not pr.review_body.strip():

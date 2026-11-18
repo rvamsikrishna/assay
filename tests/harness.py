@@ -237,7 +237,8 @@ class Harness:
             if self.scenario.writer_reply is not None:
                 return self.scenario.writer_reply
             text = body["messages"][0]["content"]
-            findings = json.loads(text[text.index("\n") + 1 :])
+            # The findings follow the intro line, after any strictness note.
+            findings = json.loads(text[text.index("\n[") + 1 :])
             comments = []
             for item in findings:
                 code = SQL_FIX if "SQL" in item["title"] else None

@@ -67,8 +67,11 @@ interface Props {
 export function Assessment({ detail, onChanged, onShowInDiff }: Props) {
   const [showSpeculative, setShowSpeculative] = useState(false);
   const findings = detail.findings;
-  const visible = findings.filter((f) => !isSetAside(f) && (showSpeculative || f.confidence !== "speculative"));
-  const hiddenSpeculative = findings.filter((f) => f.confidence === "speculative" && !isSetAside(f)).length;
+  const [showBelow, setShowBelow] = useState(false);
+  const allowed = findings.filter((f) => !isSetAside(f) && (showBelow || !f.below_strictness));
+  const visible = allowed.filter((f) => showSpeculative || f.confidence !== "speculative");
+  const hiddenSpeculative = allowed.filter((f) => f.confidence === "speculative").length;
+  const belowCount = findings.filter((f) => !isSetAside(f) && f.below_strictness).length;
   const dismissed = findings.filter((f) => f.state === "dismissed");
   const rejected = findings.filter((f) => f.state === "rejected");
   const [overrides, setOverridesState] = useState(detail.pr.agent_overrides);
@@ -122,6 +125,18 @@ export function Assessment({ detail, onChanged, onShowInDiff }: Props) {
           />{" "}
           Show speculative findings ({hiddenSpeculative})
         </label>
+        {belowCount > 0 && (
+          <label title={detail.strictness.description}>
+            <input
+              type="checkbox"
+              checked={showBelow}
+              onChange={(e) => {
+                setShowBelow(e.target.checked);
+              }}
+            />{" "}
+            Show {belowCount} hidden by this repository&apos;s strictness ({detail.strictness.label})
+          </label>
+        )}
       </div>
       {detail.headings.map((heading) => {
         const items = visible.filter((f) => f.category === heading.slug).sort(bySeverity);

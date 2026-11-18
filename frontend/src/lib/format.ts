@@ -30,6 +30,11 @@ export function isSetAside(finding: { state: string }): boolean {
   return finding.state === "dismissed" || finding.state === "rejected";
 }
 
+/** Shown in the diff and counted: not set aside, and not below the repository's strictness. */
+export function inView(finding: { state: string; below_strictness: boolean }): boolean {
+  return !isSetAside(finding) && !finding.below_strictness;
+}
+
 export function errorMessage(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }

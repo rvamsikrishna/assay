@@ -158,6 +158,7 @@ export const contextApi = {
   repo: (id: number) => request<RepoDetail>("GET", `/api/repos/${id}`),
   setInstructions: (id: number, instructions: string) =>
     request<unknown>("PUT", `/api/repos/${id}`, { instructions }),
+  setStrictness: (id: number, strictness: string) => request<unknown>("PUT", `/api/repos/${id}`, { strictness }),
   workspaceNotes: () => request<Note[]>("GET", "/api/notes"),
   addNote: (repoId: number | null, text: string, origin: "written" | "chat" = "written") =>
     request<Note>("POST", "/api/notes", { repo_id: repoId, text, origin }),

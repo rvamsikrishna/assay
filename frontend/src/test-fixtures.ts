@@ -21,6 +21,7 @@ export function makeFinding(overrides: Partial<Finding> = {}): Finding {
     suggested_fix: null,
     sources: [{ agent: "security", agent_version: 1 }],
     verification: { status: "not_run" },
+    below_strictness: false,
     state: "open",
     ...overrides,
   };
@@ -123,6 +124,14 @@ export function makeDetail(overrides: Partial<PrDetail> = {}): PrDetail {
     snapshot: null,
     headings: [],
     agents: [],
+    strictness: {
+      name: "strict",
+      label: "Strict",
+      description: "Everything, nits included, and nits are drafted.",
+      min_severity: "nit",
+      min_confidence: "speculative",
+      draft_nits: true,
+    },
     merge: null,
     findings: [makeFinding()],
     threads: [],

@@ -154,7 +154,8 @@ class Repo(Base):
     mirror_path: Mapped[str] = mapped_column(String(1000))
     local_clone_path: Mapped[str | None] = mapped_column(String(1000))
     instructions: Mapped[str] = mapped_column(Text, default="")
-    strictness: Mapped[str] = mapped_column(String(32), default="normal")
+    # A display threshold (review.strictness); never stops an agent running.
+    strictness: Mapped[str] = mapped_column(String(32), default="strict")
     # Learned from GitHub when the repository is first read outside a PR (service map reads).
     default_branch: Mapped[str | None] = mapped_column(String(255))
     created_at: Mapped[datetime] = mapped_column(default=utcnow)
