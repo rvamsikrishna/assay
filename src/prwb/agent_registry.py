@@ -178,7 +178,7 @@ def slug_for(session: Session, name: str) -> str:
     return slug
 
 
-def _check_prompt(prompt: str) -> str:
+def check_prompt(prompt: str) -> str:
     text = prompt.strip()
     if not text:
         raise AgentError("The prompt cannot be empty.")
@@ -233,7 +233,7 @@ def _check_model(model: str) -> str:
 
 def save_prompt(session: Session, agent: Agent, prompt: str, origin: str = "edited") -> int:
     """Store the prompt as a new version, unless it is the current text. Returns the version."""
-    text = _check_prompt(prompt)
+    text = check_prompt(prompt)
     if text == current_prompt(session, agent).strip():
         return agent.current_version
     latest = session.scalar(
@@ -313,7 +313,7 @@ def create_agent(
         repo_ids=[],
         current_version=1,
     )
-    text = _check_prompt(prompt)
+    text = check_prompt(prompt)
     session.add(agent)
     session.flush()
     update_agent(session, agent, settings)

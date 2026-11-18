@@ -390,7 +390,7 @@ def stage_anchor(services: Services, run_id: int) -> None:
     findings: list[Finding] = []
     dropped: dict[int, int] = {}
     for agent_run_id, (source, payloads) in raws.items():
-        anchored, dropped[agent_run_id] = _anchor_agent_findings(view, payloads, read_lines, source)
+        anchored, dropped[agent_run_id] = anchor_agent_findings(view, payloads, read_lines, source)
         findings += anchored
     findings += _secret_findings(view, committed)
 
@@ -422,7 +422,7 @@ def stage_anchor(services: Services, run_id: int) -> None:
             session.add(finding)
 
 
-def _anchor_agent_findings(
+def anchor_agent_findings(
     view: SnapshotView,
     raws: list[dict[str, Any]],
     read_lines: LineReader,

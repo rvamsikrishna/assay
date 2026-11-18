@@ -329,6 +329,10 @@ test.describe.serial("review a pull request end to end", () => {
     await editor.fill("Look for missing tests only.");
     await page.getByLabel("Compare with default").check();
     await expect(page.getByTestId("prompt-diff")).toContainText("+ Look for missing tests only.");
+    // Try the unsaved text on the PR already assessed; the worker runs it and the page updates.
+    await page.getByRole("button", { name: "Try this text" }).click();
+    await expect(page.getByTestId("trial-result")).toContainText("compared with version 1 in its last assessment");
+    await expect(page.getByTestId("trial-result")).toContainText("No difference");
     await page.getByRole("button", { name: "Save as new version" }).click();
     await expect(page.getByRole("heading", { name: /Prompt\s+version 2/ })).toBeVisible();
     await page.getByRole("button", { name: "Reset to default" }).click();

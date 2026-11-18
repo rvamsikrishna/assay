@@ -302,3 +302,6 @@ code.citation.outside { color: var(--fg-muted); }
 .prompt-diff .pd-removed { background: var(--del-bg); }
 .versions { list-style: none; padding: 0; }
 button.danger { color: var(--high); }
+.trial { border-top: 1px dashed var(--border); margin-top: 0.8rem; padding-top: 0.4rem; }
+.trial-appeared { background: var(--add-bg); }
+.trial-disappeared { background: var(--del-bg); }

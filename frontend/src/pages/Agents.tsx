@@ -1,10 +1,18 @@
 import { useState } from "react";
 
 import { agentsApi, contextApi } from "../api";
-import { errorMessage, percent } from "../lib/format";
+import { errorMessage, locationLabel, percent } from "../lib/format";
 import { navigate, useResource } from "../lib/hooks";
 import { lineDiff } from "../lib/lineDiff";
-import type { AgentChanges, AgentDetail, AgentList, AgentSummary, RepoSummary } from "../types";
+import type {
+  AgentChanges,
+  AgentDetail,
+  AgentList,
+  AgentSummary,
+  RepoSummary,
+  Trial,
+  TrialItem,
+} from "../types";
 
 function Back() {
   return (
@@ -375,7 +383,143 @@ function SettingsForm({
   );
 }
 
-function PromptEditor({ agent, onSaved }: { agent: AgentDetail; onSaved: (agent: AgentDetail) => void }) {
+function itemLabel(item: TrialItem): string {
+  const where = item.anchored ? locationLabel(item.path, item.start_line, item.end_line) : `${item.path ?? "no file"} (unanchored)`;
+  return `[${item.severity}] ${item.title} — ${where}`;
+}
+
+function TrialOutcome({ trial }: { trial: Trial }) {
+  if (trial.status === "queued" || trial.status === "running") {
+    return <p className="muted small">Running on {trial.pr}…</p>;
+  }
+  if (trial.status === "failed") return <p className="error small">The trial failed: {trial.error}</p>;
+  const result = trial.result;
+  const changed = result.changed ?? [];
+  const appeared = result.appeared ?? [];
+  const disappeared = result.disappeared ?? [];
+  const unchanged = result.unchanged ?? [];
+  return (
+    <div className="trial-result" data-testid="trial-result">
+      <p className="small">
+        On {trial.pr}, compared with{" "}
+        {result.baseline_ran ? `version ${String(result.baseline_version)} in its last assessment` : "nothing: the agent did not run in its last assessment"}
+        . Cost ${trial.cost_usd.toFixed(3)}.
+      </p>
+      {appeared.length + disappeared.length + changed.length === 0 && (
+        <p className="small">No difference: the same {unchanged.length} finding(s).</p>
+      )}
+      {appeared.length > 0 && (
+        <>
+          <h5>Appeared ({appeared.length})</h5>
+          <ul>
+            {appeared.map((item, n) => (
+              <li key={n} className="trial-appeared">
+                {itemLabel(item)}
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+      {disappeared.length > 0 && (
+        <>
+          <h5>Disappeared ({disappeared.length})</h5>
+          <ul>
+            {disappeared.map((item, n) => (
+              <li key={n} className="trial-disappeared">
+                {itemLabel(item)}
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+      {changed.length > 0 && (
+        <>
+          <h5>Changed ({changed.length})</h5>
+          <ul>
+            {changed.map((pair, n) => (
+              <li key={n}>
+                {itemLabel(pair.after)} <span className="muted">({pair.differences.join("; ")})</span>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+      {unchanged.length > 0 && <p className="muted small">Unchanged: {unchanged.length}</p>}
+      {(result.dropped ?? 0) > 0 && <p className="muted small">{result.dropped} malformed finding(s) dropped.</p>}
+    </div>
+  );
+}
+
+function TrialPanel({ slug, text, version }: { slug: string; text: string; version: number }) {
+  const trials = useResource(() => agentsApi.trials(slug), `${slug}:${version}`);
+  const [prId, setPrId] = useState<number | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const prs = trials.data?.prs ?? [];
+  const chosen = prId ?? prs[0]?.id ?? null;
+  const [latest, ...earlier] = trials.data?.trials ?? [];
+
+  return (
+    <section className="trial">
+      <h4>Try on a past PR</h4>
+      <p className="muted small">
+        Runs this agent with the text in the editor, saved or not, on a PR already assessed, and shows which of its
+        findings would appear, disappear or change. Nothing is saved or posted.
+      </p>
+      {prs.length === 0 ? (
+        <p className="muted small">Analyse a PR first.</p>
+      ) : (
+        <div className="actions">
+          <select
+            aria-label="Past PR"
+            value={chosen ?? ""}
+            onChange={(e) => {
+              setPrId(Number(e.target.value));
+            }}
+          >
+            {prs.map((pr) => (
+              <option key={pr.id} value={pr.id}>
+                {pr.label}
+              </option>
+            ))}
+          </select>
+          <button
+            type="button"
+            disabled={chosen === null || !text.trim()}
+            onClick={() => {
+              if (chosen === null) return;
+              setError(null);
+              agentsApi.startTrial(slug, chosen, text).then(trials.reload, (err: unknown) => {
+                setError(errorMessage(err));
+              });
+            }}
+          >
+            Try this text
+          </button>
+          {error && <span className="error small">{error}</span>}
+        </div>
+      )}
+      {latest && <TrialOutcome trial={latest} />}
+      {earlier.length > 0 && (
+        <details>
+          <summary>Earlier trials ({earlier.length})</summary>
+          {earlier.map((trial) => (
+            <TrialOutcome key={trial.id} trial={trial} />
+          ))}
+        </details>
+      )}
+    </section>
+  );
+}
+
+function PromptEditor({
+  agent,
+  version,
+  onSaved,
+}: {
+  agent: AgentDetail;
+  version: number;
+  onSaved: (agent: AgentDetail) => void;
+}) {
   const [draft, setDraft] = useState<string | null>(null);
   const [compare, setCompare] = useState(false);
   const [viewing, setViewing] = useState<number | null>(null);
@@ -463,6 +607,7 @@ function PromptEditor({ agent, onSaved }: { agent: AgentDetail; onSaved: (agent:
         {status && <span className="small">{status}</span>}
       </div>
       {compare && agent.default_prompt !== null && <PromptCompare before={agent.default_prompt} after={text} />}
+      <TrialPanel slug={agent.slug} text={text} version={version} />
       <h4>Versions</h4>
       <ul className="versions">
         {agent.versions.map((v) => (
@@ -526,7 +671,7 @@ export function AgentPage({ slug, version }: { slug: string; version: number }) 
         {data.name} {!data.built_in && <span className="badge">custom</span>}
       </h2>
       <StatsSection agent={data} categories={list.data.categories} />
-      <PromptEditor key={data.version} agent={data} onSaved={agent.reload} />
+      <PromptEditor key={data.version} agent={data} version={version} onSaved={agent.reload} />
       <SettingsForm key={`${data.slug}:${data.version}`} agent={data} list={list.data} repos={repos.data ?? []} onSaved={agent.reload} />
       {!data.built_in && (
         <section>

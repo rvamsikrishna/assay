@@ -378,12 +378,7 @@ def stage_review(services: Services, run_id: int) -> None:
         if agent is None:
             _record(services, run_id, selection, None, pack, error="the agent no longer exists")
             continue
-        extra = (
-            database_context(mirror, view, signals)
-            if DATABASE_SCHEMA in agent.extra_context
-            else None
-        )
-        jobs.append(_AgentJob(selection, agent, extra))
+        jobs.append(_AgentJob(selection, agent, extra_context_for(agent, mirror, view, signals)))
 
     with session_scope(services.sessions) as session:
         run = _get_run(session, run_id)
@@ -417,22 +412,25 @@ def run_in_parallel(tasks: list[Callable[[Callable[[], None]], None]]) -> None:
             raise error
 
 
-def _run_agent(
+def agent_request(
     services: Services,
-    run_id: int,
-    job: _AgentJob,
+    agent: AgentConfig,
     pack: ContextPack,
-    on_start: Callable[[], None],
-) -> None:
-    agent = job.agent
+    extra: str | None,
+    *,
+    run_id: int | None,
+    on_start: Callable[[], None] | None = None,
+    purpose: str | None = None,
+) -> LlmRequest:
+    """What an agent is sent: the cached shared pack, its own prompt, and any extra context."""
     system = [
         SystemBlock(SHARED_PREAMBLE + "\n" + pack.text, cache=True),
         SystemBlock(agent_system(agent)),
     ]
-    if job.extra:
-        system.append(SystemBlock(job.extra))
-    request = LlmRequest(
-        purpose=f"review:{agent.slug}",
+    if extra:
+        system.append(SystemBlock(extra))
+    return LlmRequest(
+        purpose=purpose or f"review:{agent.slug}",
         model=agent.model_override or services.settings.specialist_model,
         system=system,
         user=REVIEW_TASK,
@@ -442,6 +440,25 @@ def _run_agent(
         run_id=run_id,
         on_stream_start=on_start,
     )
+
+
+def extra_context_for(
+    agent: AgentConfig, mirror: Mirror, view: SnapshotView, signals: dict[str, Any]
+) -> str | None:
+    if DATABASE_SCHEMA in agent.extra_context:
+        return database_context(mirror, view, signals)
+    return None
+
+
+def _run_agent(
+    services: Services,
+    run_id: int,
+    job: _AgentJob,
+    pack: ContextPack,
+    on_start: Callable[[], None],
+) -> None:
+    agent = job.agent
+    request = agent_request(services, agent, pack, job.extra, run_id=run_id, on_start=on_start)
     output: ReviewOutput | None = None
     error: str | None = None
     status = AgentRunStatus.DONE

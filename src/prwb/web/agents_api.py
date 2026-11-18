@@ -25,12 +25,15 @@ from prwb.agent_registry import (
     update_agent,
 )
 from prwb.agent_stats import AgentStats, Report, build_report
-from prwb.db.models import Agent, AgentVersion, PullRequest
+from prwb.db.models import Agent, AgentTrial, AgentVersion, PullRequest
+from prwb.pipeline.common import latest_run
+from prwb.pipeline.trial import TrialError, start_trial
 from prwb.review.agents import AGENT_TEMPLATE, REQUIRED_SLUGS, describe_rule
 from prwb.review.categories import CATEGORIES
-from prwb.web.api import ServicesDep, SessionDep
+from prwb.web.api import NotifyDep, ServicesDep, SessionDep
 
 router = APIRouter(prefix="/api")
+TRIALS_SHOWN = 5
 
 
 class AgentPatchBody(BaseModel):
@@ -56,6 +59,11 @@ class NewAgentBody(BaseModel):
 
 
 class PromptBody(BaseModel):
+    prompt: str = Field(max_length=MAX_PROMPT_CHARS * 2)
+
+
+class TrialBody(BaseModel):
+    pr_id: int
     prompt: str = Field(max_length=MAX_PROMPT_CHARS * 2)
 
 
@@ -211,6 +219,61 @@ def new_agent(body: NewAgentBody, session: SessionDep, services: ServicesDep) ->
     session.commit()
     services.events.bump()
     return agent_detail(session, created)
+
+
+def trial_view(trial: AgentTrial, pr: PullRequest | None) -> dict[str, Any]:
+    return {
+        "id": trial.id,
+        "pr_id": trial.pr_id,
+        "pr": f"{pr.repo.full_name}#{pr.number} {pr.title}" if pr is not None else "",
+        "status": trial.status,
+        "error": trial.error,
+        "prompt": trial.prompt,
+        "result": trial.result,
+        "cost_usd": round(trial.cost_usd, 4),
+        "created_at": trial.created_at.isoformat(),
+    }
+
+
+@router.get("/agents/{slug}/trials")
+def trials(slug: str, session: SessionDep) -> dict[str, Any]:
+    """Recent trials of this agent, and the PRs it can be tried on."""
+    _agent_or_404(session, slug)
+    rows = session.scalars(
+        select(AgentTrial)
+        .where(AgentTrial.agent_slug == slug)
+        .order_by(AgentTrial.id.desc())
+        .limit(TRIALS_SHOWN)
+    )
+    prs = []
+    for pr in session.scalars(select(PullRequest).order_by(PullRequest.updated_at.desc())):
+        if latest_run(session, pr.id, done_only=True) is not None:
+            prs.append({"id": pr.id, "label": f"{pr.repo.full_name}#{pr.number} {pr.title}"})
+    return {
+        "trials": [trial_view(t, session.get(PullRequest, t.pr_id)) for t in rows],
+        "prs": prs,
+    }
+
+
+@router.post("/agents/{slug}/trials")
+def new_trial(
+    slug: str,
+    body: TrialBody,
+    session: SessionDep,
+    services: ServicesDep,
+    notify: NotifyDep,
+) -> dict[str, Any]:
+    _agent_or_404(session, slug)
+    if session.get(PullRequest, body.pr_id) is None:
+        raise HTTPException(404, "pull request not found")
+    try:
+        trial = start_trial(session, slug, body.pr_id, body.prompt)
+    except TrialError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    session.commit()
+    notify()
+    services.events.bump()
+    return trial_view(trial, session.get(PullRequest, body.pr_id))
 
 
 @router.put("/prs/{pr_id}/agents")

@@ -174,6 +174,48 @@ export interface AgentList {
   categories: Record<string, string>;
 }
 
+export interface TrialItem {
+  title: string;
+  category: string;
+  severity: Severity;
+  path: string | null;
+  side: Side | null;
+  start_line: number | null;
+  end_line: number | null;
+  anchored: boolean;
+  why_it_matters: string;
+}
+
+export interface TrialResult {
+  appeared: TrialItem[];
+  disappeared: TrialItem[];
+  changed: { before: TrialItem; after: TrialItem; differences: string[] }[];
+  unchanged: TrialItem[];
+  /** Whether the agent ran in the assessment compared with. */
+  baseline_ran: boolean;
+  baseline_version: number | null;
+  dropped: number;
+}
+
+export interface Trial {
+  id: number;
+  pr_id: number;
+  pr: string;
+  status: "queued" | "running" | "done" | "failed";
+  error: string | null;
+  prompt: string;
+  /** Empty until the trial is done. */
+  result: Partial<TrialResult>;
+  cost_usd: number;
+  created_at: string;
+}
+
+export interface TrialList {
+  trials: Trial[];
+  /** PRs with a finished assessment to compare with. */
+  prs: { id: number; label: string }[];
+}
+
 export interface AgentChanges {
   name?: string;
   when_relevant?: string;

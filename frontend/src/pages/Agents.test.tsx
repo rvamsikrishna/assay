@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { agentsApi, contextApi } from "../api";
 import * as hooks from "../lib/hooks";
-import type { AgentDetail, AgentList, AgentSummary } from "../types";
+import type { AgentDetail, AgentList, AgentSummary, Trial, TrialItem, TrialList } from "../types";
 import { AgentPage, Agents, NewAgentPage } from "./Agents";
 
 const CATEGORIES = { security: "Security risks", tests: "Tests", correctness: "Correctness" };
@@ -61,8 +61,43 @@ const LIST: AgentList = {
   categories: CATEGORIES,
 };
 
+const NO_TRIALS: TrialList = { trials: [], prs: [{ id: 3, label: "acme/shop#1 Sortable orders" }] };
+
+const ITEM: TrialItem = {
+  title: "SQL injection",
+  category: "security",
+  severity: "medium",
+  path: "api.py",
+  side: "RIGHT",
+  start_line: 6,
+  end_line: 6,
+  anchored: true,
+  why_it_matters: "",
+};
+
+const DONE_TRIAL: Trial = {
+  id: 1,
+  pr_id: 3,
+  pr: "acme/shop#1 Sortable orders",
+  status: "done",
+  error: null,
+  prompt: "x",
+  result: {
+    appeared: [{ ...ITEM, title: "Unbounded count", severity: "low", start_line: 11, end_line: 11 }],
+    disappeared: [{ ...ITEM, title: "Token in config", path: "config.py", start_line: 1, end_line: 1 }],
+    changed: [{ before: { ...ITEM, severity: "high" }, after: ITEM, differences: ["severity: high → medium"] }],
+    unchanged: [],
+    baseline_ran: true,
+    baseline_version: 1,
+    dropped: 0,
+  },
+  cost_usd: 0.021,
+  created_at: "2026-11-18T12:00:00+00:00",
+};
+
 beforeEach(() => {
   vi.spyOn(agentsApi, "list").mockResolvedValue(LIST);
+  vi.spyOn(agentsApi, "trials").mockResolvedValue(NO_TRIALS);
   vi.spyOn(contextApi, "repos").mockResolvedValue([
     { id: 7, full_name: "acme/shop", has_instructions: false, note_count: 0, pr_count: 1 },
   ]);
@@ -179,6 +214,46 @@ describe("AgentPage", () => {
     const stats = await screen.findByTestId("agent-stats");
     expect(stats).toHaveTextContent("Kept1 (25%), 1 posted");
     expect(stats).toHaveTextContent("Missed2 under Tests");
+  });
+
+  it("tries the editor's text on a past PR and shows what changed", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(agentsApi, "get").mockResolvedValue(detail());
+    const trials = vi
+      .spyOn(agentsApi, "trials")
+      .mockResolvedValueOnce(NO_TRIALS)
+      .mockResolvedValue({ ...NO_TRIALS, trials: [{ ...DONE_TRIAL, status: "running", result: {} }] });
+    const start = vi.spyOn(agentsApi, "startTrial").mockResolvedValue({ ...DONE_TRIAL, status: "queued", result: {} });
+    const { rerender } = render(<AgentPage slug="testing" version={0} />);
+    await user.type(await screen.findByLabelText("Prompt"), "\nRate lower.");
+    expect(screen.getByLabelText("Past PR")).toHaveValue("3");
+    await user.click(screen.getByRole("button", { name: "Try this text" }));
+    expect(start).toHaveBeenCalledWith("testing", 3, "Look for tests.\nIgnore style.\nRate lower.");
+    expect(await screen.findByText("Running on acme/shop#1 Sortable orders…")).toBeInTheDocument();
+
+    // The server says it finished; the page refetches on the change event.
+    trials.mockResolvedValue({ ...NO_TRIALS, trials: [DONE_TRIAL] });
+    rerender(<AgentPage slug="testing" version={1} />);
+    const result = await screen.findByTestId("trial-result");
+    expect(result).toHaveTextContent("compared with version 1 in its last assessment");
+    expect(result).toHaveTextContent("Appeared (1)[low] Unbounded count — api.py:11");
+    expect(result).toHaveTextContent("Disappeared (1)[medium] Token in config — config.py:1");
+    expect(result).toHaveTextContent("Changed (1)[medium] SQL injection — api.py:6 (severity: high → medium)");
+  });
+
+  it("shows a failed trial and a refused start", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(agentsApi, "get").mockResolvedValue(detail());
+    vi.spyOn(agentsApi, "trials").mockResolvedValue({
+      ...NO_TRIALS,
+      trials: [{ ...DONE_TRIAL, status: "failed", error: "the model declined", result: {} }, DONE_TRIAL],
+    });
+    vi.spyOn(agentsApi, "startTrial").mockRejectedValue(new Error("That PR has no finished assessment to compare with."));
+    render(<AgentPage slug="testing" version={0} />);
+    expect(await screen.findByText("The trial failed: the model declined")).toBeInTheDocument();
+    expect(screen.getByText("Earlier trials (1)")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Try this text" }));
+    expect(await screen.findByText("That PR has no finished assessment to compare with.")).toBeInTheDocument();
   });
 
   it("shows a missing agent", async () => {

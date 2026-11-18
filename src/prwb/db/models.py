@@ -324,6 +324,27 @@ class AgentVersion(Base):
     created_at: Mapped[datetime] = mapped_column(default=utcnow)
 
 
+class AgentTrial(Base):
+    """An agent run with an unsaved prompt on a PR already assessed, compared with that run."""
+
+    __tablename__ = "agent_trials"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(default=LOCAL_USER_ID)
+    agent_slug: Mapped[str] = mapped_column(String(64))
+    pr_id: Mapped[int] = mapped_column(ForeignKey("pull_requests.id"))
+    # The finished assessment the trial is compared with.
+    run_id: Mapped[int] = mapped_column(ForeignKey("analysis_runs.id"))
+    prompt: Mapped[str] = mapped_column(Text)
+    # queued, running, done or failed
+    status: Mapped[str] = mapped_column(String(16), default="queued")
+    error: Mapped[str | None] = mapped_column(Text)
+    result: Mapped[dict[str, Any]] = mapped_column(default=dict)
+    cost_usd: Mapped[float] = mapped_column(default=0.0)
+    created_at: Mapped[datetime] = mapped_column(default=utcnow)
+    finished_at: Mapped[datetime | None]
+
+
 class AgentRun(Base):
     """Separates "checked and clean" from "not checked"."""
 
