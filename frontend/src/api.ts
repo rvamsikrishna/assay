@@ -120,7 +120,10 @@ export const api = {
   setFindingState: (id: number, state: "open" | "dismissed") =>
     request<unknown>("POST", `/api/findings/${id}`, { state }),
   generateReview: (id: number) => request<unknown>("POST", `/api/prs/${id}/review/generate`),
-  addDraft: (id: number, draft: { path: string; side: Side; start_line: number; end_line: number; body: string }) =>
+  addDraft: (
+    id: number,
+    draft: { path: string; side: Side; start_line: number; end_line: number; body: string; category?: string },
+  ) =>
     request<{ id: number }>("POST", `/api/prs/${id}/drafts`, draft),
   patchDraft: (
     id: number,
@@ -181,6 +184,8 @@ export const agentsApi = {
   reset: (slug: string) => request<AgentDetail>("POST", `/api/agents/${encodeURIComponent(slug)}/reset`),
   create: (agent: NewAgent) => request<AgentDetail>("POST", "/api/agents", agent),
   remove: (slug: string) => request<unknown>("DELETE", `/api/agents/${encodeURIComponent(slug)}`),
+  setForPr: (prId: number, overrides: { add: string[]; remove: string[] }) =>
+    request<{ add: string[]; remove: string[] }>("PUT", `/api/prs/${prId}/agents`, overrides),
 };
 
 export function eventsUrl(since: number): string {

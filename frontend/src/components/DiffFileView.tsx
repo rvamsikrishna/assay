@@ -2,7 +2,7 @@ import { Fragment, useEffect, useMemo, useState, type ReactNode } from "react";
 
 import { api } from "../api";
 import { expandGap, filePath, gaps, gapSize, hunkRows, inOneHunk, rowSide, toSplit, type Gap, type LineRow } from "../lib/diff";
-import { isSetAside } from "../lib/format";
+import { HEADINGS, isSetAside } from "../lib/format";
 import { highlightLines, languageForPath, type Token } from "../lib/highlight";
 import type { ChatContext, DiffFileData, DiffHunk, Draft, Finding, Side, Thread } from "../types";
 import { FindingCard } from "./FindingCard";
@@ -103,6 +103,7 @@ export function DiffFileView({
   const [expanded, setExpanded] = useState<Set<number>>(new Set());
   const [selection, setSelection] = useState<Selection | null>(null);
   const [draftText, setDraftText] = useState("");
+  const [draftHeading, setDraftHeading] = useState("");
   const [saveError, setSaveError] = useState<string | null>(null);
   const language = languageForPath(path);
 
@@ -228,9 +229,17 @@ export function DiffFileView({
       return;
     }
     try {
-      await api.addDraft(prId, { path, side: selection.side, start_line: selection.start, end_line: selection.end, body: draftText });
+      await api.addDraft(prId, {
+        path,
+        side: selection.side,
+        start_line: selection.start,
+        end_line: selection.end,
+        body: draftText,
+        ...(draftHeading ? { category: draftHeading } : {}),
+      });
       setSelection(null);
       setDraftText("");
+      setDraftHeading("");
       onChanged();
     } catch (err: unknown) {
       setSaveError(err instanceof Error ? err.message : String(err));
@@ -251,6 +260,24 @@ export function DiffFileView({
           setDraftText(e.target.value);
         }}
       />
+      <label className="small">
+        Heading{" "}
+        <select
+          aria-label="Heading"
+          value={draftHeading}
+          onChange={(e) => {
+            setDraftHeading(e.target.value);
+          }}
+        >
+          <option value="">none</option>
+          {HEADINGS.map(([slug, label]) => (
+            <option key={slug} value={slug}>
+              {label}
+            </option>
+          ))}
+        </select>{" "}
+        <span className="muted">(a comment no finding covers counts as a miss for its heading)</span>
+      </label>
       <div className="actions">
         <button type="button" className="primary" onClick={() => void saveDraft()} disabled={!draftText.trim()}>
           Add to review

@@ -195,6 +195,8 @@ class PullRequest(Base):
     verdict: Mapped[Verdict | None] = mapped_column(_enum(Verdict))
     # Draft summary for the next posted review; written by "generate review", edited by the user.
     review_body: Mapped[str] = mapped_column(Text, default="")
+    # Agents the user added to or removed from this PR's analyses: {"add": [...], "remove": [...]}.
+    agent_overrides: Mapped[dict[str, Any]] = mapped_column(default=dict, server_default="{}")
     created_at: Mapped[datetime] = mapped_column(default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(default=utcnow, onupdate=utcnow)
 

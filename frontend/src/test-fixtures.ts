@@ -49,6 +49,7 @@ export function makeDraft(overrides: Partial<Draft> = {}): Draft {
 export function makeAgent(overrides: Partial<AgentView> = {}): AgentView {
   return {
     slug: "security",
+    adjustable: false,
     name: "Security",
     version: 1,
     status: "done",
@@ -93,6 +94,7 @@ export function makeDetail(overrides: Partial<PrDetail> = {}): PrDetail {
       head_sha: "a".repeat(40),
       last_reviewed_sha: null,
       review_body: "Two problems.",
+      agent_overrides: { add: [], remove: [] },
     },
     done_run: {
       id: 1,

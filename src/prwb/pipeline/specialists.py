@@ -24,7 +24,15 @@ from sqlalchemy.orm import Session
 from prwb.agent_registry import AgentConfig, agent_at_version, load_agents
 from prwb.analysis.context_pack import ContextPack, skip_reason
 from prwb.db.engine import session_scope
-from prwb.db.models import AgentRun, AgentRunStatus, AnalysisRun, LlmCall, PrSnapshot, RawFinding
+from prwb.db.models import (
+    AgentRun,
+    AgentRunStatus,
+    AnalysisRun,
+    LlmCall,
+    PrSnapshot,
+    PullRequest,
+    RawFinding,
+)
 from prwb.git.diff_parse import DiffFile
 from prwb.git.mirror import Mirror
 from prwb.llm.gateway import LlmError, LlmRequest, SystemBlock
@@ -96,9 +104,19 @@ def reviewable_files(files: list[DiffFile]) -> list[DiffFile]:
 
 
 def plan_selection(
-    agents: list[AgentConfig], repo_id: int, files: list[DiffFile], signals: dict[str, Any]
+    agents: list[AgentConfig],
+    repo_id: int,
+    files: list[DiffFile],
+    signals: dict[str, Any],
+    overrides: dict[str, Any] | None = None,
 ) -> tuple[list[Selection], list[AgentConfig]]:
-    """Decisions made without a model, and the agents left for triage to decide."""
+    """Decisions made without a model, and the agents left for triage to decide.
+
+    `overrides` are the user's choices for this PR ({"add": [...], "remove": [...]}). They win
+    over settings, rules and triage, except that security and correctness always run.
+    """
+    added = set((overrides or {}).get("add", []))
+    removed = set((overrides or {}).get("remove", []))
     decided: list[Selection] = []
     candidates: list[AgentConfig] = []
     for agent in agents:
@@ -108,6 +126,10 @@ def plan_selection(
 
         if agent.required_by_code:
             pick(True, "rule", "always runs")
+        elif agent.slug in removed:
+            pick(False, "user", "removed by you for this PR")
+        elif agent.slug in added:
+            pick(True, "user", "added by you for this PR")
         elif not agent.enabled:
             pick(False, "settings", "disabled in settings")
         elif not agent.in_scope(repo_id):
@@ -233,9 +255,11 @@ def stage_triage(services: Services, run_id: int) -> None:
         view = load_snapshot_view(session, run.snapshot_id)
         signals = _signals(session, run.snapshot_id)
         agents = load_agents(session)
+        pr = session.get(PullRequest, run.pr_id)
+        overrides = dict(pr.agent_overrides) if pr is not None else {}
 
     decided, candidates = plan_selection(
-        agents, view.repo_id, reviewable_files(view.files), signals
+        agents, view.repo_id, reviewable_files(view.files), signals, overrides
     )
     if candidates:
         decided += triage_decisions(

@@ -219,6 +219,23 @@ class TestPlanSelection:
         assert plan["ruled"] == (True, True, "rule", "matching file changed (db/1.sql)")
         assert [c.slug for c in candidates] == ["optional"]
 
+    def test_the_users_choices_for_a_pr_win(self) -> None:
+        agents = [
+            _config("security"),
+            _config("design", enabled=False),
+            _config("ruled", rules=({"path": r"\.sql$"},)),
+        ]
+        overrides = {"add": ["design"], "remove": ["ruled", "security"]}
+        decided, candidates = plan_selection(agents, 3, [_file("db/1.sql")], {}, overrides)
+        plan = {s.slug: (s.run, s.selected_by, s.reason) for s in decided}
+        assert plan == {
+            # Removing a required agent has no effect.
+            "security": (True, "rule", "always runs"),
+            "design": (True, "user", "added by you for this PR"),
+            "ruled": (False, "user", "removed by you for this PR"),
+        }
+        assert candidates == []
+
     def test_scoped_agent_in_its_repository(self) -> None:
         _, candidates = plan_selection([_config("scoped", repo_ids=(3,))], 3, [], {})
         assert [c.slug for c in candidates] == ["scoped"]

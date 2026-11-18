@@ -1,7 +1,8 @@
 import { useState } from "react";
 
-import type { Finding, PrDetail } from "../types";
-import { isSetAside, SEVERITY_ORDER } from "../lib/format";
+import { agentsApi, api } from "../api";
+import type { AgentView, Finding, PrDetail } from "../types";
+import { errorMessage, isSetAside, SEVERITY_ORDER } from "../lib/format";
 import { FindingCard } from "./FindingCard";
 
 const STATE_LABEL = {
@@ -10,6 +11,41 @@ const STATE_LABEL = {
   not_checked: "Not checked",
   partial: "Partly checked",
 } as const;
+
+function AdjustButton({
+  agent,
+  overrides,
+  onChange,
+}: {
+  agent: AgentView;
+  overrides: { add: string[]; remove: string[] };
+  onChange: (next: { add: string[]; remove: string[] }) => void;
+}) {
+  const without = (list: string[]): string[] => list.filter((s) => s !== agent.slug);
+  if (overrides.add.includes(agent.slug)) {
+    return (
+      <button type="button" className="small" onClick={() => { onChange({ ...overrides, add: without(overrides.add) }); }}>
+        Undo add
+      </button>
+    );
+  }
+  if (overrides.remove.includes(agent.slug)) {
+    return (
+      <button type="button" className="small" onClick={() => { onChange({ ...overrides, remove: without(overrides.remove) }); }}>
+        Undo remove
+      </button>
+    );
+  }
+  return agent.status === "skipped" ? (
+    <button type="button" className="small" onClick={() => { onChange({ ...overrides, add: [...overrides.add, agent.slug] }); }}>
+      Add to this PR
+    </button>
+  ) : (
+    <button type="button" className="small" onClick={() => { onChange({ ...overrides, remove: [...overrides.remove, agent.slug] }); }}>
+      Remove from this PR
+    </button>
+  );
+}
 
 const SELECTED_BY: Record<string, string> = {
   rule: "Rule",
@@ -35,6 +71,31 @@ export function Assessment({ detail, onChanged, onShowInDiff }: Props) {
   const hiddenSpeculative = findings.filter((f) => f.confidence === "speculative" && !isSetAside(f)).length;
   const dismissed = findings.filter((f) => f.state === "dismissed");
   const rejected = findings.filter((f) => f.state === "rejected");
+  const [overrides, setOverridesState] = useState(detail.pr.agent_overrides);
+  const [adjustError, setAdjustError] = useState<string | null>(null);
+  const ranThisWay = (a: AgentView): boolean =>
+    a.status === "skipped" ? overrides.add.includes(a.slug) : overrides.remove.includes(a.slug);
+  const pending = detail.agents.some(ranThisWay) && detail.pr.run?.status !== "queued" && detail.pr.run?.status !== "running";
+
+  const setOverrides = (next: { add: string[]; remove: string[] }): void => {
+    setAdjustError(null);
+    agentsApi.setForPr(detail.pr.id, next).then(
+      (saved) => {
+        setOverridesState(saved);
+      },
+      (err: unknown) => {
+        setAdjustError(errorMessage(err));
+      },
+    );
+  };
+  const reanalyse = async (): Promise<void> => {
+    try {
+      await api.analyse(detail.pr.id);
+      onChanged();
+    } catch (err: unknown) {
+      setAdjustError(errorMessage(err));
+    }
+  };
   const ran = detail.agents.filter((a) => a.status !== "skipped");
   const skipped = detail.agents.filter((a) => a.status === "skipped");
 
@@ -106,6 +167,15 @@ export function Assessment({ detail, onChanged, onShowInDiff }: Props) {
           Checks: {ran.length} ran, {skipped.length} skipped
         </summary>
         {detail.merge?.error && <p className="warn small">{detail.merge.error}</p>}
+        {pending && (
+          <p className="small" data-testid="overrides-pending">
+            Your changes to the checks apply from the next analysis.{" "}
+            <button type="button" onClick={() => void reanalyse()}>
+              Re-analyse now
+            </button>
+            {adjustError && <span className="error"> {adjustError}</span>}
+          </p>
+        )}
         <table>
           <thead>
             <tr>
@@ -115,6 +185,7 @@ export function Assessment({ detail, onChanged, onShowInDiff }: Props) {
               <th>Files</th>
               <th>Not reviewed</th>
               <th>Cost</th>
+              <th>This PR</th>
             </tr>
           </thead>
           <tbody>
@@ -140,6 +211,7 @@ export function Assessment({ detail, onChanged, onShowInDiff }: Props) {
                   ))}
                 </td>
                 <td>${a.cost_usd.toFixed(3)}</td>
+                <td>{a.adjustable && <AdjustButton agent={a} overrides={overrides} onChange={setOverrides} />}</td>
               </tr>
             ))}
           </tbody>

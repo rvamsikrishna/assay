@@ -115,7 +115,21 @@ export interface Heading {
   files_examined: string[];
 }
 
+export interface AgentStats {
+  raised: number;
+  drafted: number;
+  posted: number;
+  dismissed: number;
+  rejected: number;
+  /** Drafted out of drafted plus dismissed; null before any decision. */
+  accept_rate: number | null;
+}
+
 export interface AgentSummary {
+  /** Over each PR's latest assessment. */
+  stats: AgentStats;
+  /** Hand-written comments under this agent's headings that no finding covered. */
+  misses: Record<string, number>;
   slug: string;
   name: string;
   built_in: boolean;
@@ -153,6 +167,7 @@ export interface AgentDetail extends AgentSummary {
 
 export interface AgentList {
   agents: AgentSummary[];
+  misses: Record<string, number>;
   template: string;
   models: string[];
   default_model: string;
@@ -191,6 +206,8 @@ export interface CallSite {
 
 export interface AgentView {
   slug: string;
+  /** Can be added to or removed from this PR (registry agents except the required ones). */
+  adjustable: boolean;
   name: string;
   /** Prompt version that ran. */
   version: number;
@@ -214,6 +231,8 @@ export interface PrDetail {
     head_sha: string | null;
     last_reviewed_sha: string | null;
     review_body: string;
+    /** Agents you added to or removed from this PR; applied by the next analysis. */
+    agent_overrides: { add: string[]; remove: string[] };
   };
   done_run: RunView | null;
   risk: { reason: string; points: number }[];

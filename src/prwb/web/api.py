@@ -61,6 +61,7 @@ from prwb.pipeline.common import (
 )
 from prwb.pipeline.drafts import GENERATE_JOB
 from prwb.review.anchor import split_lines
+from prwb.review.categories import CATEGORY_SLUGS
 from prwb.secrets import SecretMissingError
 from prwb.services import Services
 from prwb.web.views import chat_view, list_prs, pr_detail
@@ -109,6 +110,8 @@ class NewDraftBody(BaseModel):
     start_line: int = Field(ge=1)
     end_line: int = Field(ge=1)
     body: str = Field(min_length=1, max_length=65000)
+    # The heading the comment is about; one that no finding covers counts as a miss.
+    category: str | None = None
 
 
 class DraftPatchBody(BaseModel):
@@ -390,6 +393,8 @@ def add_draft(
     snapshot = review_snapshot(session, pr_id)
     if snapshot is None:
         raise HTTPException(409, "not analysed yet")
+    if body.category is not None and body.category not in CATEGORY_SLUGS:
+        raise HTTPException(422, f"unknown heading {body.category!r}")
     start, end = sorted((body.start_line, body.end_line))
     files = {f.path: f for f in (DiffFile.from_json(item) for item in snapshot.files)}
     target = files.get(body.path)
@@ -405,6 +410,7 @@ def add_draft(
         end_line=end,
         generated_body="",
         current_body=body.body,
+        category=body.category,
         state=DraftState.SELECTED,
     )
     session.add(draft)

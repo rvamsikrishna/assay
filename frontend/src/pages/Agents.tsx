@@ -1,10 +1,10 @@
 import { useState } from "react";
 
 import { agentsApi, contextApi } from "../api";
-import { errorMessage } from "../lib/format";
+import { errorMessage, percent } from "../lib/format";
 import { navigate, useResource } from "../lib/hooks";
 import { lineDiff } from "../lib/lineDiff";
-import type { AgentChanges, AgentDetail, AgentList, RepoSummary } from "../types";
+import type { AgentChanges, AgentDetail, AgentList, AgentSummary, RepoSummary } from "../types";
 
 function Back() {
   return (
@@ -49,6 +49,7 @@ export function Agents({ version }: { version: number }) {
               <th>Runs when</th>
               <th>Prompt</th>
               <th>Scope</th>
+              <th>Results</th>
             </tr>
           </thead>
           <tbody>
@@ -81,6 +82,9 @@ export function Agents({ version }: { version: number }) {
                     ? "all repositories"
                     : agent.repo_ids.map((id) => repoName.get(id) ?? `#${id}`).join(", ")}
                 </td>
+                <td className="small">
+                  <StatsLine agent={agent} />
+                </td>
               </tr>
             ))}
           </tbody>
@@ -97,6 +101,56 @@ export function Agents({ version }: { version: number }) {
         </button>
       </div>
     </main>
+  );
+}
+
+function missTotal(agent: AgentSummary): number {
+  return Object.values(agent.misses).reduce((sum, n) => sum + n, 0);
+}
+
+function StatsLine({ agent }: { agent: AgentSummary }) {
+  const s = agent.stats;
+  const misses = missTotal(agent);
+  if (s.raised === 0 && misses === 0) return <span className="muted">no findings yet</span>;
+  return (
+    <span>
+      {s.raised} raised · {percent(s.accept_rate)} kept · {s.dismissed} dismissed · {s.rejected} rejected
+      {misses > 0 && <> · {misses} missed</>}
+    </span>
+  );
+}
+
+function StatsSection({ agent, categories }: { agent: AgentDetail; categories: Record<string, string> }) {
+  const s = agent.stats;
+  return (
+    <section>
+      <h3>Results</h3>
+      <p className="muted small">
+        Over each PR&apos;s latest assessment. Kept means drafted into a review rather than dismissed; rejected means the
+        verifier refuted it. Misses are comments you wrote by hand under this agent&apos;s headings on lines no finding
+        covered.
+      </p>
+      <dl className="stats" data-testid="agent-stats">
+        <dt>Raised</dt>
+        <dd>{s.raised}</dd>
+        <dt>Kept</dt>
+        <dd>
+          {s.drafted} ({percent(s.accept_rate)}), {s.posted} posted
+        </dd>
+        <dt>Dismissed</dt>
+        <dd>{s.dismissed}</dd>
+        <dt>Rejected by verification</dt>
+        <dd>{s.rejected}</dd>
+        <dt>Missed</dt>
+        <dd>
+          {missTotal(agent) === 0
+            ? "none recorded"
+            : Object.entries(agent.misses)
+                .map(([slug, n]) => `${n} under ${categories[slug] ?? slug}`)
+                .join(", ")}
+        </dd>
+      </dl>
+    </section>
   );
 }
 
@@ -471,6 +525,7 @@ export function AgentPage({ slug, version }: { slug: string; version: number }) 
       <h2>
         {data.name} {!data.built_in && <span className="badge">custom</span>}
       </h2>
+      <StatsSection agent={data} categories={list.data.categories} />
       <PromptEditor key={data.version} agent={data} onSaved={agent.reload} />
       <SettingsForm key={`${data.slug}:${data.version}`} agent={data} list={list.data} repos={repos.data ?? []} onSaved={agent.reload} />
       {!data.built_in && (

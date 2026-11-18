@@ -24,7 +24,8 @@ from prwb.agent_registry import (
     sync_builtin_agents,
     update_agent,
 )
-from prwb.db.models import Agent, AgentVersion
+from prwb.agent_stats import AgentStats, Report, build_report
+from prwb.db.models import Agent, AgentVersion, PullRequest
 from prwb.review.agents import AGENT_TEMPLATE, REQUIRED_SLUGS, describe_rule
 from prwb.review.categories import CATEGORIES
 from prwb.web.api import ServicesDep, SessionDep
@@ -58,9 +59,19 @@ class PromptBody(BaseModel):
     prompt: str = Field(max_length=MAX_PROMPT_CHARS * 2)
 
 
-def agent_summary(session: Session, agent: Agent) -> dict[str, Any]:
+class OverridesBody(BaseModel):
+    add: list[str] = Field(default_factory=list, max_length=50)
+    remove: list[str] = Field(default_factory=list, max_length=50)
+
+
+def agent_summary(session: Session, agent: Agent, report: Report | None = None) -> dict[str, Any]:
     shipped = default_prompt(agent)
+    report = report if report is not None else build_report(session)
+    stats = report.agents.get(agent.slug, AgentStats())
     return {
+        "stats": stats.to_json(),
+        # Hand-written comments under this agent's headings that no finding covered.
+        "misses": {c: report.misses[c] for c in agent.categories if report.misses[c]},
         "slug": agent.slug,
         "name": agent.name,
         "built_in": agent.built_in,
@@ -113,8 +124,10 @@ def _agent_or_404(session: Session, slug: str) -> Agent:
 def agents(session: SessionDep, services: ServicesDep) -> dict[str, Any]:
     sync_builtin_agents(session)
     rows = session.scalars(select(Agent).order_by(Agent.built_in.desc(), Agent.id))
+    report = build_report(session)
     return {
-        "agents": [agent_summary(session, a) for a in rows],
+        "agents": [agent_summary(session, a, report) for a in rows],
+        "misses": dict(report.misses),
         "template": AGENT_TEMPLATE,
         "models": list(KNOWN_MODELS),
         "default_model": services.settings.specialist_model,
@@ -198,6 +211,30 @@ def new_agent(body: NewAgentBody, session: SessionDep, services: ServicesDep) ->
     session.commit()
     services.events.bump()
     return agent_detail(session, created)
+
+
+@router.put("/prs/{pr_id}/agents")
+def set_overrides(
+    pr_id: int, body: OverridesBody, session: SessionDep, services: ServicesDep
+) -> dict[str, Any]:
+    """Agents to add to or remove from this PR's analyses; applied by the next analysis."""
+    pr = session.get(PullRequest, pr_id)
+    if pr is None:
+        raise HTTPException(404, "pull request not found")
+    sync_builtin_agents(session)
+    known = set(session.scalars(select(Agent.slug)))
+    add = list(dict.fromkeys(body.add))
+    remove = list(dict.fromkeys(body.remove))
+    if unknown := [s for s in [*add, *remove] if s not in known]:
+        raise HTTPException(422, f"Unknown agent: {', '.join(unknown)}.")
+    if required := [s for s in remove if s in REQUIRED_SLUGS]:
+        raise HTTPException(422, f"{', '.join(required)} runs on every PR and cannot be removed.")
+    if both := set(add) & set(remove):
+        raise HTTPException(422, f"Cannot both add and remove: {', '.join(sorted(both))}.")
+    pr.agent_overrides = {"add": add, "remove": remove}
+    session.commit()
+    services.events.bump()
+    return pr.agent_overrides
 
 
 @router.delete("/agents/{slug}")

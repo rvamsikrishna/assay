@@ -28,6 +28,7 @@ from prwb.db.models import (
 )
 from prwb.pipeline.analysis import SECRET_AGENT, agent_facts
 from prwb.pipeline.common import latest_run, review_snapshot
+from prwb.review.agents import REQUIRED_SLUGS
 from prwb.review.categories import CATEGORIES
 from prwb.review.verdict import FindingFacts, heading_states
 
@@ -249,6 +250,8 @@ _FIXED_NAMES = {SECRET_AGENT: "Secret scan"}
 def agent_view(agent: AgentRun, names: dict[str, str]) -> dict[str, Any]:
     return {
         "slug": agent.agent_slug,
+        # Registry agents other than security and correctness can be added or removed per PR.
+        "adjustable": agent.agent_slug in names and agent.agent_slug not in REQUIRED_SLUGS,
         "name": names.get(agent.agent_slug) or _FIXED_NAMES.get(agent.agent_slug, agent.agent_slug),
         "version": agent.agent_version,
         "status": agent.status.value,
@@ -303,6 +306,10 @@ def pr_detail(session: Session, pr: PullRequest) -> dict[str, Any]:
             "head_sha": pr.head_sha,
             "last_reviewed_sha": pr.last_reviewed_sha,
             "review_body": pr.review_body,
+            "agent_overrides": {
+                "add": list(pr.agent_overrides.get("add", [])),
+                "remove": list(pr.agent_overrides.get("remove", [])),
+            },
         },
         "done_run": run_view(done),
         "repo_id": pr.repo_id,

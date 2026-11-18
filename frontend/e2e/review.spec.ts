@@ -84,6 +84,13 @@ test.describe.serial("review a pull request end to end", () => {
     await expect(page.getByTestId("agent-database")).toContainText("Rule: the diff adds SQL");
     await expect(page.getByTestId("agent-ui")).toContainText("skipped");
 
+    // A skipped check can be added for this PR; it applies from the next analysis.
+    const ui = page.getByTestId("agent-ui");
+    await ui.getByRole("button", { name: "Add to this PR" }).click();
+    await expect(page.getByTestId("overrides-pending")).toBeVisible();
+    await ui.getByRole("button", { name: "Undo add" }).click();
+    await expect(page.getByTestId("overrides-pending")).toBeHidden();
+
     // The unanchored finding is speculative and hidden until asked for.
     await expect(page.getByText("Invented problem")).toBeHidden();
     await page.getByLabel(/Show speculative findings/).check();
@@ -137,6 +144,8 @@ test.describe.serial("review a pull request end to end", () => {
     await apiFile.locator("#L-RIGHT-10-api\\.py").click();
     await apiFile.locator("#L-RIGHT-11-api\\.py").click({ modifiers: ["Shift"] });
     await page.getByLabel("New comment").fill("Should count_orders be cached?");
+    // A heading makes it count as a miss for the agents that cover it.
+    await page.getByLabel("Heading").selectOption("performance");
     await page.getByRole("button", { name: "Add to review" }).click();
     await expect(apiFile.getByText("Should count_orders be cached?")).toBeVisible();
   });
@@ -312,6 +321,8 @@ test.describe.serial("review a pull request end to end", () => {
     await page.goto("/");
     await page.getByRole("link", { name: "Agents" }).click();
     await expect(page.getByTestId("agent-row-security")).toContainText("always");
+    // The hand-written performance comment counts as a miss for the agents covering it.
+    await expect(page.getByTestId("agent-row-performance")).toContainText("1 missed");
     await page.getByRole("link", { name: "Testing" }).click();
     const editor = page.getByLabel("Prompt");
     await expect(editor).toHaveValue(/^Look for:/);

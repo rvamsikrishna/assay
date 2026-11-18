@@ -2,6 +2,23 @@ import type { Severity } from "../types";
 
 export const SEVERITY_ORDER: readonly Severity[] = ["critical", "high", "medium", "low", "nit"];
 
+/** The nine review headings (src/prwb/review/categories.py). */
+export const HEADINGS: readonly (readonly [string, string])[] = [
+  ["security", "Security risks"],
+  ["correctness", "Correctness"],
+  ["design", "Design problems"],
+  ["performance", "Inefficient changes"],
+  ["breaking", "Breaking changes"],
+  ["tests", "Tests"],
+  ["error_handling", "Error handling and observability"],
+  ["dependencies", "Dependencies and config"],
+  ["maintainability", "Maintainability"],
+];
+
+export function percent(rate: number | null): string {
+  return rate === null ? "—" : `${Math.round(rate * 100)}%`;
+}
+
 export function locationLabel(path: string | null, start: number | null, end: number | null): string {
   if (path === null) return "no file";
   if (start === null) return path;

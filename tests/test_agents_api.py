@@ -243,3 +243,105 @@ class TestCustomAgents:
             [],
             True,
         )
+
+
+def _drain(h: Harness) -> None:
+    while (claimed := claim_next(h.services)) is not None:
+        run_job(h.services, DEFAULT_HANDLERS, *claimed)
+
+
+class TestStats:
+    def test_rates_from_what_the_reviewer_did(self, client: TestClient, h: Harness) -> None:
+        pr_id = _analyse(client, h)
+        findings = {f["title"]: f for f in client.get(f"/api/prs/{pr_id}").json()["findings"]}
+        key_error = findings["Missing sort parameter raises KeyError"]
+        assert (
+            client.post(f"/api/findings/{key_error['id']}", json={"state": "dismissed"}).status_code
+            == 200
+        )
+        assert client.post(f"/api/prs/{pr_id}/review/generate").status_code == 200
+        _drain(h)
+
+        agents = _agents(client)
+        correctness = agents["correctness"]["stats"]
+        # Raised: the merged injection, the KeyError and the invented one.
+        assert correctness == {
+            "raised": 3,
+            "drafted": 2,
+            "posted": 0,
+            "dismissed": 1,
+            "rejected": 0,
+            "accept_rate": 0.667,
+        }
+        assert agents["design"]["stats"]["accept_rate"] is None
+
+        # Re-analysing does not count the same PR twice.
+        client.post(f"/api/prs/{pr_id}/analyse")
+        _drain(h)
+        assert _agents(client)["correctness"]["stats"]["raised"] == 3
+
+    def test_hand_written_comments_no_finding_covers_are_misses(
+        self, client: TestClient, h: Harness
+    ) -> None:
+        pr_id = _analyse(client, h)
+
+        def comment(line: int, category: str | None) -> int:
+            body = {"path": "api.py", "start_line": line, "end_line": line, "body": "Look here."}
+            if category is not None:
+                body["category"] = category
+            return client.post(f"/api/prs/{pr_id}/drafts", json=body).status_code
+
+        assert comment(11, "performance") == 200  # count_orders: no finding there
+        assert comment(6, "security") == 200  # on the injection finding: not a miss
+        assert comment(10, None) == 200  # no heading: not counted
+        assert comment(11, "style") == 422
+
+        body = client.get("/api/agents").json()
+        assert body["misses"] == {"performance": 1}
+        agents = {a["slug"]: a for a in body["agents"]}
+        assert agents["performance"]["misses"] == {"performance": 1}
+        assert agents["database"]["misses"] == {"performance": 1}
+        assert agents["security"]["misses"] == {}
+
+
+class TestPerPr:
+    def test_add_and_remove_agents_then_re_analyse(self, client: TestClient, h: Harness) -> None:
+        pr_id = _analyse(client, h)
+        detail = client.get(f"/api/prs/{pr_id}").json()
+        adjustable = {a["slug"]: a["adjustable"] for a in detail["agents"]}
+        assert adjustable["design"] is True
+        assert (adjustable["security"], adjustable["secret-scan"], adjustable["verifier"]) == (
+            False,
+            False,
+            False,
+        )
+        assert detail["pr"]["agent_overrides"] == {"add": [], "remove": []}
+
+        saved = client.put(f"/api/prs/{pr_id}/agents", json={"add": ["design"], "remove": ["api"]})
+        assert saved.json() == {"add": ["design"], "remove": ["api"]}
+        client.post(f"/api/prs/{pr_id}/analyse")
+        _drain(h)
+        agents = {a["slug"]: a for a in client.get(f"/api/prs/{pr_id}").json()["agents"]}
+        assert (agents["design"]["status"], agents["design"]["selected_by"]) == ("done", "user")
+        assert agents["design"]["selection_reason"] == "added by you for this PR"
+        assert agents["design"]["required"] is True
+        assert (agents["api"]["status"], agents["api"]["selection_reason"]) == (
+            "skipped",
+            "removed by you for this PR",
+        )
+
+    @pytest.mark.parametrize(
+        ("body", "message"),
+        [
+            ({"remove": ["security"]}, "security runs on every PR and cannot be removed."),
+            ({"add": ["nobody"]}, "Unknown agent: nobody."),
+            ({"add": ["design"], "remove": ["design"]}, "Cannot both add and remove: design."),
+        ],
+    )
+    def test_refusals(
+        self, client: TestClient, h: Harness, body: dict[str, Any], message: str
+    ) -> None:
+        pr_id = _analyse(client, h)
+        response = client.put(f"/api/prs/{pr_id}/agents", json=body)
+        assert (response.status_code, response.json()["detail"]) == (422, message)
+        assert client.put("/api/prs/999/agents", json={}).status_code == 404

@@ -11,6 +11,8 @@ const CATEGORIES = { security: "Security risks", tests: "Tests", correctness: "C
 
 function summary(overrides: Partial<AgentSummary> = {}): AgentSummary {
   return {
+    stats: { raised: 0, drafted: 0, posted: 0, dismissed: 0, rejected: 0, accept_rate: null },
+    misses: {},
     slug: "testing",
     name: "Testing",
     built_in: true,
@@ -43,9 +45,16 @@ function detail(overrides: Partial<AgentDetail> = {}): AgentDetail {
 const LIST: AgentList = {
   agents: [
     summary({ slug: "security", name: "Security", required: true, categories: ["security"], rules: [] }),
-    summary({ modified: true, version: 3, repo_ids: [7] }),
+    summary({
+      modified: true,
+      version: 3,
+      repo_ids: [7],
+      stats: { raised: 10, drafted: 6, posted: 4, dismissed: 2, rejected: 1, accept_rate: 0.75 },
+      misses: { tests: 2 },
+    }),
     summary({ slug: "payments", name: "Payments", built_in: false, enabled: false, categories: ["correctness"], rules: [] }),
   ],
+  misses: {},
   template: "Look for:\n- (things)",
   models: ["claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5"],
   default_model: "claude-sonnet-5-5",
@@ -67,7 +76,9 @@ describe("Agents list", () => {
     expect(testing).toHaveTextContent("code changes and no test file does; triage");
     expect(testing).toHaveTextContent("v3edited");
     expect(await within(testing).findByText("acme/shop")).toBeInTheDocument();
+    expect(testing).toHaveTextContent("10 raised · 75% kept · 2 dismissed · 1 rejected · 2 missed");
     expect(screen.getByTestId("agent-row-security")).toHaveTextContent("always");
+    expect(screen.getByTestId("agent-row-security")).toHaveTextContent("no findings yet");
     const payments = screen.getByTestId("agent-row-payments");
     expect(payments).toHaveTextContent("custom");
     expect(payments).toHaveTextContent("disabled");
@@ -155,6 +166,19 @@ describe("AgentPage", () => {
     await vi.waitFor(() => {
       expect(go).toHaveBeenCalledWith("/agents");
     });
+  });
+
+  it("shows the agent's results and misses", async () => {
+    vi.spyOn(agentsApi, "get").mockResolvedValue(
+      detail({
+        stats: { raised: 4, drafted: 1, posted: 1, dismissed: 3, rejected: 0, accept_rate: 0.25 },
+        misses: { tests: 2 },
+      }),
+    );
+    render(<AgentPage slug="testing" version={0} />);
+    const stats = await screen.findByTestId("agent-stats");
+    expect(stats).toHaveTextContent("Kept1 (25%), 1 posted");
+    expect(stats).toHaveTextContent("Missed2 under Tests");
   });
 
   it("shows a missing agent", async () => {

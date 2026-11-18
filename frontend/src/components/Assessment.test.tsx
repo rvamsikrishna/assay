@@ -1,6 +1,8 @@
 import { render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 
+import { agentsApi, api } from "../api";
 import { makeAgent, makeDetail, makeFinding } from "../test-fixtures";
 import { Assessment } from "./Assessment";
 
@@ -24,6 +26,45 @@ describe("Assessment", () => {
     expect(design.getByText("Triage:")).toBeInTheDocument();
     expect(design.getByText(/renames only/)).toBeInTheDocument();
     expect(within(screen.getByTestId("agent-database")).getByText("Rule:")).toBeInTheDocument();
+  });
+
+  it("adds a skipped check to this PR and re-analyses", async () => {
+    const user = userEvent.setup();
+    const save = vi.spyOn(agentsApi, "setForPr").mockResolvedValue({ add: ["design"], remove: [] });
+    const analyse = vi.spyOn(api, "analyse").mockResolvedValue({ run_id: 2 });
+    const changed = vi.fn();
+    const detail = makeDetail({
+      agents: [
+        makeAgent(),
+        makeAgent({ slug: "design", name: "Design", adjustable: true, status: "skipped", required: false }),
+        makeAgent({ slug: "api", name: "API design", adjustable: true }),
+      ],
+    });
+    render(<Assessment detail={detail} onChanged={changed} onShowInDiff={vi.fn()} />);
+    expect(within(screen.getByTestId("agent-security")).queryByRole("button")).toBeNull();
+    expect(within(screen.getByTestId("agent-api")).getByRole("button", { name: "Remove from this PR" })).toBeInTheDocument();
+    expect(screen.queryByTestId("overrides-pending")).toBeNull();
+
+    await user.click(within(screen.getByTestId("agent-design")).getByRole("button", { name: "Add to this PR" }));
+    expect(save).toHaveBeenCalledWith(1, { add: ["design"], remove: [] });
+    expect(await within(screen.getByTestId("agent-design")).findByRole("button", { name: "Undo add" })).toBeInTheDocument();
+    await user.click(within(screen.getByTestId("overrides-pending")).getByRole("button", { name: "Re-analyse now" }));
+    expect(analyse).toHaveBeenCalledWith(1);
+    expect(changed).toHaveBeenCalled();
+  });
+
+  it("shows why a change to the checks was refused", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(agentsApi, "setForPr").mockRejectedValue(new Error("Unknown agent: design."));
+    const detail = makeDetail({
+      pr: { ...makeDetail().pr, agent_overrides: { add: [], remove: ["api"] } },
+      agents: [makeAgent({ slug: "api", name: "API design", adjustable: true })],
+    });
+    render(<Assessment detail={detail} onChanged={vi.fn()} onShowInDiff={vi.fn()} />);
+    // A removal not yet applied: the next analysis will skip it.
+    expect(screen.getByTestId("overrides-pending")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Undo remove" }));
+    expect(await screen.findByText(/Unknown agent: design\./)).toBeInTheDocument();
   });
 
   it("keeps findings rejected by verification in their own collapsed list", () => {
