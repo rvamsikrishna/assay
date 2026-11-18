@@ -5,6 +5,7 @@ import { Assessment } from "../components/Assessment";
 import { ChatPanel } from "../components/ChatPanel";
 import { RiskBadge, RunState, VerdictBadge } from "../components/Badges";
 import { DiffView, type DiffFocus } from "../components/DiffView";
+import { ExportButtons } from "../components/ExportButtons";
 import { Markdown } from "../components/Markdown";
 import { Overview } from "../components/Overview";
 import { Related } from "../components/Related";
@@ -129,6 +130,7 @@ export function PrPage({ prId, version }: { prId: number; version: number }) {
           <button type="button" onClick={() => void reanalyse()} disabled={working}>
             {working ? "Analysing…" : "Re-analyse"}
           </button>
+          <ExportButtons prId={prId} />
           {actionError && <span className="error">{actionError}</span>}
         </div>
         {pr.body && (

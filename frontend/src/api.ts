@@ -57,6 +57,15 @@ function describe(detail: unknown, fallback: string): { message: string; problem
   return { message: fallback, problems: [] };
 }
 
+async function failure(response: Response): Promise<ApiError> {
+  const detail: unknown = await response.json().then(
+    (data: { detail?: unknown }) => data.detail,
+    () => null,
+  );
+  const { message, problems } = describe(detail, `${response.status} ${response.statusText}`);
+  return new ApiError(response.status, message, problems);
+}
+
 async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
   const init: RequestInit = {
     method,
@@ -67,15 +76,22 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
   };
   if (body !== undefined) init.body = JSON.stringify(body);
   const response = await fetch(path, init);
-  if (!response.ok) {
-    const detail: unknown = await response.json().then(
-      (data: { detail?: unknown }) => data.detail,
-      () => null,
-    );
-    const { message, problems } = describe(detail, `${response.status} ${response.statusText}`);
-    throw new ApiError(response.status, message, problems);
-  }
+  if (!response.ok) throw await failure(response);
   return (await response.json()) as T;
+}
+
+/** A Markdown document and the file name the server suggests for it. */
+export interface MarkdownExport {
+  filename: string;
+  text: string;
+}
+
+async function requestMarkdown(path: string): Promise<MarkdownExport> {
+  const response = await fetch(path, { headers: { "x-prwb-token": token } });
+  if (!response.ok) throw await failure(response);
+  const disposition = response.headers.get("content-disposition") ?? "";
+  const filename = /filename="([^"]+)"/.exec(disposition)?.[1] ?? "review.md";
+  return { filename, text: await response.text() };
 }
 
 export const api = {
@@ -87,6 +103,7 @@ export const api = {
       { urls },
     ),
   getPr: (id: number) => request<PrDetail>("GET", `/api/prs/${id}`),
+  exportMarkdown: (id: number) => requestMarkdown(`/api/prs/${id}/export.md`),
   setStatus: (id: number, myStatus: string) => request<unknown>("PATCH", `/api/prs/${id}`, { my_status: myStatus }),
   analyse: (id: number) => request<{ run_id: number }>("POST", `/api/prs/${id}/analyse`),
   getDiff: (id: number, commit: string | null = null) =>

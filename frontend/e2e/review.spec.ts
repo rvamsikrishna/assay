@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
 
 const PR_URL = "https://github.com/acme/shop/pull/1";
@@ -287,6 +288,26 @@ test.describe.serial("review a pull request end to end", () => {
     // Every GitHub read used the read-only token.
     const reads = (await githubRequests(page)).filter((r) => r.method === "GET");
     expect(new Set(reads.map((r) => r.token))).toEqual(new Set(["github_pat_READONLY"]));
+  });
+
+  test("exports the assessment and review as Markdown", async ({ page }) => {
+    await page.goto("/");
+    // A posted PR has left the to-review list.
+    await page.getByLabel("Show").selectOption("done");
+    await page.getByRole("row", { name: /acme\/shop#1/ }).getByRole("link").click();
+    const downloading = page.waitForEvent("download");
+    await page.getByRole("button", { name: "Download .md" }).click();
+    const download = await downloading;
+    expect(download.suggestedFilename()).toBe("acme-shop-1-review.md");
+    const path = await download.path();
+    const text = readFileSync(path, "utf-8");
+    expect(text).toMatch(/^# PAY-7 Sortable orders\n/);
+    expect(text).toContain("**Needs changes**");
+    expect(text).toContain("## Linked pull requests\n\n- [acme/ledger#9]");
+    expect(text).toContain("### 1. [critical] GitHub token committed in config.py");
+    expect(text).toContain("**`api.py:6`** (posted)");
+    expect(text).toContain("## Posted to GitHub\n\n- [request changes]");
+    await expect(page.getByRole("status").filter({ hasText: "Saved acme-shop-1-review.md." })).toBeVisible();
   });
 
   test("refuses API calls without the session token or from another origin", async ({ page }) => {

@@ -8,7 +8,7 @@ from collections.abc import AsyncIterator, Callable, Iterator
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from fastapi.responses import StreamingResponse
+from fastapi.responses import PlainTextResponse, StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
@@ -35,6 +35,8 @@ from prwb.db.models import (
     ServiceLink,
     Side,
 )
+from prwb.db.types import utcnow
+from prwb.export import export_filename, pr_markdown
 from prwb.git.diff_parse import DiffFile, DiffSide
 from prwb.git.mirror import Mirror, MirrorError
 from prwb.github.posting import PostingBlockedError, ReviewPlan, plan_review, post_review
@@ -670,16 +672,31 @@ def _link_view(session: Session, link: ServiceLink) -> dict[str, Any]:
     }
 
 
+def _group_briefs(session: Session, pr_id: int) -> list[dict[str, Any]]:
+    group = group_of(session, pr_id)
+    if group is None:
+        return []
+    others = (session.get(PullRequest, member.pr_id) for member in group.members)
+    return [_pr_brief(other, pr_id) for other in others if other is not None]
+
+
+@router.get("/prs/{pr_id}/export.md")
+def export_markdown(pr_id: int, session: SessionDep) -> PlainTextResponse:
+    pr = _get_pr(session, pr_id)
+    text = pr_markdown(pr_detail(session, pr), _group_briefs(session, pr_id), utcnow())
+    filename = export_filename(pr.repo.full_name, pr.number)
+    return PlainTextResponse(
+        text,
+        media_type="text/markdown; charset=utf-8",
+        headers={"content-disposition": f'attachment; filename="{filename}"'},
+    )
+
+
 @router.get("/prs/{pr_id}/related")
 def related(pr_id: int, session: SessionDep) -> dict[str, Any]:
     pr = _get_pr(session, pr_id)
     group = group_of(session, pr_id)
-    members = []
-    if group is not None:
-        for member in group.members:
-            other = session.get(PullRequest, member.pr_id)
-            if other is not None:
-                members.append(_pr_brief(other, pr_id))
+    members = _group_briefs(session, pr_id)
     links = links_for(session, pr.repo_id)
     mapped_hints = {link.hint for link in links if link.from_repo_id == pr.repo_id}
     snapshot = review_snapshot(session, pr_id)

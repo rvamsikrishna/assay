@@ -77,3 +77,28 @@ describe("errors", () => {
     await expect(api.listPrs()).rejects.toThrow("502 Bad Gateway");
   });
 });
+
+describe("Markdown export", () => {
+  it("returns the text and the file name the server suggests", async () => {
+    setToken("t");
+    const fn = vi.fn<typeof fetch>(() =>
+      Promise.resolve(
+        new Response("# Title\n", {
+          status: 200,
+          headers: { "content-disposition": 'attachment; filename="acme-shop-1-review.md"' },
+        }),
+      ),
+    );
+    vi.stubGlobal("fetch", fn);
+    expect(await api.exportMarkdown(1)).toEqual({ filename: "acme-shop-1-review.md", text: "# Title\n" });
+    expect(fn.mock.calls[0]?.[0]).toBe("/api/prs/1/export.md");
+    expect(fn.mock.calls[0]?.[1]).toEqual({ headers: { "x-prwb-token": "t" } });
+  });
+
+  it("falls back to a plain name and raises API errors", async () => {
+    vi.stubGlobal("fetch", vi.fn<typeof fetch>(() => Promise.resolve(new Response("x", { status: 200 }))));
+    expect((await api.exportMarkdown(2)).filename).toBe("review.md");
+    mockFetch(404, { detail: "pull request not found" });
+    await expect(api.exportMarkdown(3)).rejects.toThrow("pull request not found");
+  });
+});
