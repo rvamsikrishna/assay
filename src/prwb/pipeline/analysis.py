@@ -25,6 +25,7 @@ from prwb.db.models import (
     AnalysisRun,
     AnchorStatus,
     ConfidenceTier,
+    Explanation,
     Finding,
     FindingState,
     Job,
@@ -56,10 +57,19 @@ from prwb.pipeline.common import (
 )
 from prwb.review.anchor import check_anchor, fingerprint
 from prwb.review.categories import CATEGORY_SLUGS
-from prwb.review.prompts import GENERAL_REVIEWER, REVIEW_TASK, SHARED_PREAMBLE, VERDICT_REASON
+from prwb.review.prompts import (
+    EXPLAIN_TASK,
+    EXPLAINER,
+    GENERAL_REVIEWER,
+    REVIEW_TASK,
+    SHARED_PREAMBLE,
+    VERDICT_REASON,
+)
 from prwb.review.schema import (
+    EXPLANATION_SCHEMA,
     REVIEW_SCHEMA,
     VERDICT_REASON_SCHEMA,
+    ExplanationOutput,
     RawFindingModel,
     ReviewOutput,
     parse_items,
@@ -70,7 +80,7 @@ from prwb.services import Services
 GENERAL_AGENT = "general"
 SECRET_AGENT = "secret-scan"  # noqa: S105 - an agent name, not a credential
 AGENT_VERSION = 1
-STAGES = ("ingest", "review", "anchor", "verdict")
+STAGES = ("ingest", "review", "explain", "anchor", "verdict")
 ANALYSE_JOB = "analyse"
 
 
@@ -341,6 +351,67 @@ def stage_review(services: Services, run_id: int) -> None:
             _get_run(session, run_id).summary = output.summary
             for item in output.findings:
                 session.add(RawFinding(agent_run_id=agent_run.id, payload=item))
+
+
+# --- explanation (feature 4) ----------------------------------------------------------------
+
+
+def order_walkthrough(
+    output: ExplanationOutput, included: list[str], skipped: dict[str, str]
+) -> list[dict[str, Any]]:
+    """Reviewed files in the model's reading order, then any it left out, then skipped files.
+
+    Paths the model invented are dropped, so every entry is a file in the diff.
+    """
+    notes = {note.path: note.summary.strip() for note in output.files if note.path in included}
+    ordered: list[str] = []
+    for path in [*output.reading_order, *included]:
+        if path in included and path not in ordered:
+            ordered.append(path)
+    walkthrough: list[dict[str, Any]] = [{"path": p, "summary": notes.get(p, "")} for p in ordered]
+    walkthrough += [
+        {"path": path, "summary": "", "skipped": reason} for path, reason in sorted(skipped.items())
+    ]
+    return walkthrough
+
+
+def stage_explain(services: Services, run_id: int) -> None:
+    """Never fails the run: without an explanation the review is still complete."""
+    snapshot_id = _snapshot_id(services, run_id)
+    with session_scope(services.sessions) as session:
+        view = load_snapshot_view(session, snapshot_id)
+    pack = context_pack_for(services, view)
+    request = LlmRequest(
+        purpose="explain",
+        model=services.settings.specialist_model,
+        system=[
+            SystemBlock(SHARED_PREAMBLE + "\n" + pack.text, cache=True),
+            SystemBlock(EXPLAINER),
+        ],
+        user=EXPLAIN_TASK,
+        schema=EXPLANATION_SCHEMA,
+        max_tokens=16000,
+        effort="medium",
+        run_id=run_id,
+    )
+    explanation = Explanation(run_id=run_id)
+    try:
+        result = services.llm.complete_json(request)
+    except LlmError as exc:
+        explanation.error = str(exc)
+    else:
+        if result.refused or result.data is None:
+            explanation.error = "the model declined to explain this PR"
+        else:
+            output = ExplanationOutput.model_validate(result.data)
+            explanation.why = output.why.strip()
+            explanation.how = output.how.strip()
+            explanation.walkthrough = order_walkthrough(
+                output, pack.files_included, pack.files_skipped
+            )
+    with session_scope(services.sessions) as session:
+        session.execute(delete(Explanation).where(Explanation.run_id == run_id))
+        session.add(explanation)
 
 
 # --- stage 6: anchor check ------------------------------------------------------------------
@@ -661,6 +732,7 @@ def _fallback_sentence(verdict: Verdict, reasons: list[str]) -> str:
 _STAGE_FUNCTIONS: dict[str, Callable[[Services, int], None]] = {
     "ingest": stage_ingest,
     "review": stage_review,
+    "explain": stage_explain,
     "anchor": stage_anchor,
     "verdict": stage_verdict,
 }

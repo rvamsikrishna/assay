@@ -51,6 +51,13 @@ test.describe.serial("review a pull request end to end", () => {
     await expect(page.getByRole("heading", { name: /Sortable orders/ })).toBeVisible();
     await expect(page.getByText("A committed token and an injectable sort parameter.")).toBeVisible();
 
+    // The overview opens first: why, how, and a reading order that leads into the diff.
+    await expect(page.getByText("Lets clients sort the orders list.")).toBeVisible();
+    const order = page.locator(".reading-order li");
+    await expect(order).toHaveCount(2);
+    await expect(order.first()).toContainText("config.py");
+    await page.getByRole("tab", { name: /Assessment/ }).click();
+
     const security = page.getByTestId("heading-security");
     await expect(security.getByText("Findings (2)")).toBeVisible();
     await expect(security.getByText("SQL injection through sort")).toBeVisible();
@@ -76,6 +83,7 @@ test.describe.serial("review a pull request end to end", () => {
   test("dismisses and reopens a finding", async ({ page }) => {
     await page.goto("/");
     await page.getByRole("row", { name: /acme\/shop#1/ }).getByRole("link").click();
+    await page.getByRole("tab", { name: /Assessment/ }).click();
     const correctness = page.getByTestId("heading-correctness");
     await correctness.getByRole("button", { name: "Dismiss" }).click();
     await expect(correctness.getByText("Missing sort parameter raises KeyError")).toBeHidden();

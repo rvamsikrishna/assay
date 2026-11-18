@@ -66,6 +66,23 @@ someone about to read it.
 
 REVIEW_TASK = "Review this pull request."
 
+EXPLAINER = """\
+Explain this pull request to an engineer who is about to review it and has not seen it.
+
+- why: the problem it solves or the goal, in one to three sentences, from what the PR and the \
+code show. If neither makes the purpose clear, say so instead of guessing.
+- how: the approach in two to five sentences: the main moves, not a list of every change.
+- files: for each reviewed file, one or two sentences on what changed in it and its part in \
+the change. Plain statements; no judgement of quality, which another pass covers.
+- reading_order: the reviewed files in the order to read them. Start where the change in \
+behaviour begins (entry points, public interfaces, schemas and migrations), then the code \
+those call, then tests, then configuration.
+
+Use file paths exactly as they appear in <changed_files>.
+"""
+
+EXPLAIN_TASK = "Explain this pull request."
+
 WRITER = """\
 You are writing review comments that the engineer will post on this pull request under their \
 own name.

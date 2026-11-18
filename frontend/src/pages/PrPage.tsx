@@ -5,15 +5,16 @@ import { Assessment } from "../components/Assessment";
 import { RiskBadge, RunState, VerdictBadge } from "../components/Badges";
 import { DiffView, type DiffFocus } from "../components/DiffView";
 import { Markdown } from "../components/Markdown";
+import { Overview } from "../components/Overview";
 import { ReviewPanel } from "../components/ReviewPanel";
 import { navigate, useResource } from "../lib/hooks";
 import type { Finding } from "../types";
 
-type Tab = "assessment" | "changes" | "review";
+type Tab = "overview" | "assessment" | "changes" | "review";
 
 export function PrPage({ prId, version }: { prId: number; version: number }) {
   const detail = useResource(() => api.getPr(prId), `${prId}:${version}`);
-  const [tab, setTab] = useState<Tab>("assessment");
+  const [tab, setTab] = useState<Tab>("overview");
   const [focus, setFocus] = useState<DiffFocus | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
 
@@ -109,6 +110,7 @@ export function PrPage({ prId, version }: { prId: number; version: number }) {
       <div className="tabs" role="tablist">
         {(
           [
+            ["overview", "Overview"],
             ["assessment", `Assessment (${openFindings})`],
             ["changes", "Changes"],
             ["review", `Review (${pendingDrafts})`],
@@ -129,6 +131,15 @@ export function PrPage({ prId, version }: { prId: number; version: number }) {
         ))}
       </div>
 
+      {tab === "overview" && (
+        <Overview
+          detail={data}
+          onOpenFile={(path) => {
+            setFocus({ path, side: "RIGHT", line: null, nonce: Date.now() });
+            setTab("changes");
+          }}
+        />
+      )}
       {tab === "assessment" && <Assessment detail={data} onChanged={detail.reload} onShowInDiff={showInDiff} />}
       {tab === "changes" &&
         (data.snapshot ? (

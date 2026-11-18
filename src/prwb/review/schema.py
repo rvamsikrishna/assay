@@ -95,6 +95,15 @@ WRITER_SCHEMA = _strict_object(
 
 VERDICT_REASON_SCHEMA = _strict_object({"reason": _STRING})
 
+EXPLANATION_SCHEMA = _strict_object(
+    {
+        "why": _STRING,
+        "how": _STRING,
+        "files": {"type": "array", "items": _strict_object({"path": _STRING, "summary": _STRING})},
+        "reading_order": _STRINGS,
+    }
+)
+
 
 class _Model(BaseModel):
     # No global whitespace stripping: code (quotes, suggestions) must keep its indentation.
@@ -171,6 +180,18 @@ class ExtraRemark(AnchorFields):
     suggestion_code: str | None = None
 
     _category = field_validator("category")(_known_category)
+
+
+class FileNote(_Model):
+    path: str
+    summary: str = ""
+
+
+class ExplanationOutput(_Model):
+    why: str = ""
+    how: str = ""
+    files: list[FileNote] = Field(default_factory=list)
+    reading_order: list[str] = Field(default_factory=list)
 
 
 class WriterOutput(_Model):

@@ -129,6 +129,13 @@ export interface PrDetail {
   };
   done_run: RunView | null;
   risk: { reason: string; points: number }[];
+  explanation: {
+    why: string;
+    how: string;
+    /** Files in reading order; skipped ones last, with the reason. */
+    walkthrough: { path: string; summary: string; skipped?: string }[];
+    error: string | null;
+  } | null;
   snapshot: {
     id: number;
     head_sha: string;

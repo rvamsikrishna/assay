@@ -14,6 +14,7 @@ from prwb.db.models import (
     AnalysisRun,
     DraftComment,
     DraftState,
+    Explanation,
     Finding,
     FindingState,
     Job,
@@ -193,6 +194,20 @@ def draft_view(draft: DraftComment) -> dict[str, Any]:
     }
 
 
+def explanation_view(session: Session, run: AnalysisRun | None) -> dict[str, Any] | None:
+    if run is None:
+        return None
+    explanation = session.scalar(select(Explanation).where(Explanation.run_id == run.id))
+    if explanation is None:
+        return None
+    return {
+        "why": explanation.why,
+        "how": explanation.how,
+        "walkthrough": explanation.walkthrough,
+        "error": explanation.error,
+    }
+
+
 def agent_view(agent: AgentRun) -> dict[str, Any]:
     return {
         "slug": agent.agent_slug,
@@ -248,6 +263,7 @@ def pr_detail(session: Session, pr: PullRequest) -> dict[str, Any]:
             "review_body": pr.review_body,
         },
         "done_run": run_view(done),
+        "explanation": explanation_view(session, done),
         "risk": [
             {"reason": part.reason, "points": part.points}
             for part in risk_parts(

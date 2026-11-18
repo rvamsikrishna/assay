@@ -92,6 +92,7 @@ class Scenario:
     review_reply: Reply | None = None
     writer_reply: Reply | None = None
     verdict_reply: Reply | None = None
+    explain_reply: Reply | None = None
     existing_comments: list[dict[str, Any]] = field(default_factory=list)
 
 
@@ -212,6 +213,20 @@ class Harness:
                     "comments": comments,
                     "extra_remarks": [remark, invented],
                     "summary": "Two problems to fix.",
+                },
+                cache_read=5000,
+            )
+        if "reading_order" in properties:
+            return self.scenario.explain_reply or Reply.json(
+                {
+                    "why": "Lets clients sort the orders list.",
+                    "how": "Reads a sort parameter and puts it in the query.",
+                    "files": [
+                        {"path": "api.py", "summary": "Adds the sort parameter."},
+                        {"path": "config.py", "summary": "Adds a token."},
+                        {"path": "invented.py", "summary": "Not in the diff."},
+                    ],
+                    "reading_order": ["config.py", "invented.py", "api.py", "config.py"],
                 },
                 cache_read=5000,
             )

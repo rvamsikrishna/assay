@@ -231,6 +231,10 @@ tr.inline-row > td { padding: 0.4rem 0.6rem; background: var(--bg); font-family:
 .draft-inline { border-style: dashed; }
 .thread-head { font-size: 0.85em; color: var(--fg-muted); }
 .composer { border: 1px solid var(--accent); border-radius: 6px; padding: 0.5rem; }
+.file-note-line { margin: 0; padding: 0.3rem 0.6rem; border-bottom: 1px solid var(--border); color: var(--fg-muted); }
+.reading-order li { margin: 0.3rem 0; }
+.file-note { color: var(--fg-muted); }
+.overview section { margin-bottom: 1rem; }
 .outside-diff { padding: 0.5rem; border-top: 1px solid var(--border); }
 .no-newline { color: var(--fg-muted); }
 

@@ -293,6 +293,21 @@ class AgentRun(Base):
     created_at: Mapped[datetime] = mapped_column(default=utcnow)
 
 
+class Explanation(Base):
+    """What the PR is for, how it works, and the order to read it in (feature 4)."""
+
+    __tablename__ = "explanations"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    run_id: Mapped[int] = mapped_column(ForeignKey("analysis_runs.id"), unique=True)
+    why: Mapped[str] = mapped_column(Text, default="")
+    how: Mapped[str] = mapped_column(Text, default="")
+    # [{"path": ..., "summary": ...}] in reading order; only files in the diff.
+    walkthrough: Mapped[list[Any]] = mapped_column(default=list)
+    error: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(default=utcnow)
+
+
 class RawFinding(Base):
     """An agent's output before anchoring, kept for audit."""
 

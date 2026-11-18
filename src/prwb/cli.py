@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import getpass
+import socket
 import sys
 from collections.abc import Callable, Sequence
 
@@ -71,7 +72,38 @@ def _build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def _cmd_serve(args: argparse.Namespace) -> int:  # pragma: no cover - starts a server; e2e tested
+def port_is_free(host: str, port: int) -> bool:
+    """True when nothing listens on host:port.
+
+    Checked before anything else, because the database migration and the job worker start
+    before the server binds its port: a second instance would otherwise claim queued jobs
+    and then exit halfway through them.
+    """
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+        exclusive = getattr(socket, "SO_EXCLUSIVEADDRUSE", None)
+        if exclusive is not None:  # Windows: refuse to share a port someone else holds
+            probe.setsockopt(socket.SOL_SOCKET, exclusive, 1)
+        try:
+            probe.bind((host, port))
+        except OSError:
+            return False
+    return True
+
+
+def _cmd_serve(args: argparse.Namespace) -> int:
+    if not port_is_free("127.0.0.1", args.port):
+        print(
+            f"error: port {args.port} is already in use. Is PR Review Workbench already running? "
+            f"Open http://127.0.0.1:{args.port}/ or choose another port with --port.",
+            file=sys.stderr,
+        )
+        return 1
+    return _serve(args.port, open_browser=not args.no_browser)
+
+
+def _serve(
+    port: int, *, open_browser: bool
+) -> int:  # pragma: no cover - starts a server; e2e tested
     import secrets as token_source  # noqa: PLC0415
     import threading  # noqa: PLC0415
     import webbrowser  # noqa: PLC0415
@@ -85,7 +117,7 @@ def _cmd_serve(args: argparse.Namespace) -> int:  # pragma: no cover - starts a 
     from prwb.web.app import create_app  # noqa: PLC0415
     from prwb.web.security import SecurityConfig  # noqa: PLC0415
 
-    settings = Settings(port=args.port)
+    settings = Settings(port=port)
     configure_logging(settings.logs_dir)
     services = build_services(settings)
     worker = Worker(services)
@@ -99,7 +131,7 @@ def _cmd_serve(args: argparse.Namespace) -> int:  # pragma: no cover - starts a 
     )
     url = f"http://127.0.0.1:{settings.port}/"
     print(f"PR Review Workbench: {url}  (data in {settings.data_dir})")
-    if not args.no_browser:
+    if open_browser:
         threading.Timer(1.5, webbrowser.open, args=(url,)).start()
     uvicorn.run(app, host=settings.host, port=settings.port, log_config=None)
     return 0

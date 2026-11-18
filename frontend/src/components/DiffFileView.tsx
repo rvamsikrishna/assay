@@ -23,6 +23,10 @@ interface Props {
   threads: Thread[];
   drafts: Draft[];
   generatedReason: string | null;
+  /** One-line summary from the explanation, shown in the file header. */
+  note: string;
+  /** Start expanded even if the file would be collapsed by default. */
+  open: boolean;
   focusLine: { side: Side; line: number } | null;
   onChanged: () => void;
 }
@@ -62,12 +66,24 @@ function Code({ tokens, text }: { tokens: Token[] | undefined; text: string }) {
   );
 }
 
-export function DiffFileView({ prId, file, mode, findings, threads, drafts, generatedReason, focusLine, onChanged }: Props) {
+export function DiffFileView({
+  prId,
+  file,
+  mode,
+  findings,
+  threads,
+  drafts,
+  generatedReason,
+  note,
+  open,
+  focusLine,
+  onChanged,
+}: Props) {
   const path = filePath(file);
   const tooBig = file.additions + file.deletions > 1500;
   // DiffView remounts this component when asked to focus a line, so the initial state decides.
   const [collapsed, setCollapsed] = useState(
-    focusLine === null && (file.binary || generatedReason !== null || tooBig),
+    !open && focusLine === null && (file.binary || generatedReason !== null || tooBig),
   );
   const [contents, setContents] = useState<Contents>({});
   const [expanded, setExpanded] = useState<Set<number>>(new Set());
@@ -438,6 +454,7 @@ export function DiffFileView({ prId, file, mode, findings, threads, drafts, gene
           {file.old_mode !== file.new_mode && file.old_mode && file.new_mode && ` · mode ${file.old_mode} → ${file.new_mode}`}
         </span>
       </header>
+      {note && <p className="file-note-line small">{note}</p>}
       {!collapsed && !file.binary && (
         <div className="diff-body">
           {file.hunks.length === 0 ? <p className="muted small">No content changes.</p> : mode === "split" ? split() : unified()}

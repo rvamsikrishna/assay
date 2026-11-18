@@ -148,6 +148,12 @@ class TestApi:
         assert headings["tests"]["state"] == "not_checked"
         assert {a["slug"] for a in detail["agents"]} == {"general", "secret-scan"}
         assert detail["snapshot"]["head_sha"] == h.head_sha
+        assert detail["explanation"]["why"] == "Lets clients sort the orders list."
+        assert [w["path"] for w in detail["explanation"]["walkthrough"]] == [
+            "config.py",
+            "api.py",
+            "package-lock.json",
+        ]
         assert client.get("/api/prs/999").status_code == 404
 
     def test_add_validation(self, client: TestClient) -> None:

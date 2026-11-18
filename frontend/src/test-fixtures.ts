@@ -88,6 +88,15 @@ export function makeDetail(overrides: Partial<PrDetail> = {}): PrDetail {
       finished_at: null,
     },
     risk: [{ reason: "1 open finding(s)", points: 15 }],
+    explanation: {
+      why: "Lets clients sort orders.",
+      how: "Reads a sort parameter.",
+      walkthrough: [
+        { path: "api.py", summary: "Adds sorting." },
+        { path: "package-lock.json", summary: "", skipped: "lock file" },
+      ],
+      error: null,
+    },
     snapshot: null,
     headings: [],
     agents: [],

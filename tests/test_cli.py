@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import socket
 from collections.abc import Iterable
 
 import keyring
@@ -217,3 +218,37 @@ def test_keyring_failure_is_reported(
     monkeypatch.setattr(keyring, "get_password", broken)
     assert cli.main(["secrets", "status"]) == 1
     assert "the OS credential store failed: locked" in capsys.readouterr().err
+
+
+class TestServe:
+    def test_port_check(self) -> None:
+        with socket.socket() as listener:
+            listener.bind(("127.0.0.1", 0))
+            listener.listen()
+            port = listener.getsockname()[1]
+            assert not cli.port_is_free("127.0.0.1", port)
+        assert cli.port_is_free("127.0.0.1", port)
+
+    def test_busy_port_stops_before_touching_anything(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        monkeypatch.setattr(cli, "port_is_free", lambda _host, _port: False)
+
+        def must_not_start(*_args: object, **_kwargs: object) -> int:
+            pytest.fail("the server, database or worker must not start")
+
+        monkeypatch.setattr(cli, "_serve", must_not_start)
+        assert cli.main(["serve", "--port", "8765", "--no-browser"]) == 1
+        assert "port 8765 is already in use" in capsys.readouterr().err
+
+    def test_free_port_starts_the_server(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        started: list[tuple[int, bool]] = []
+        monkeypatch.setattr(cli, "port_is_free", lambda _host, _port: True)
+
+        def fake_serve(port: int, *, open_browser: bool) -> int:
+            started.append((port, open_browser))
+            return 0
+
+        monkeypatch.setattr(cli, "_serve", fake_serve)
+        assert cli.main(["serve", "--port", "9000"]) == 0
+        assert started == [(9000, True)]

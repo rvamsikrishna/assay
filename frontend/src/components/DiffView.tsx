@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 import { api } from "../api";
 import { filePath } from "../lib/diff";
@@ -9,7 +9,8 @@ import { DiffFileView, type DiffMode } from "./DiffFileView";
 export interface DiffFocus {
   path: string;
   side: Side;
-  line: number;
+  /** null opens and scrolls to the file without picking a line. */
+  line: number | null;
   nonce: number;
 }
 
@@ -26,7 +27,20 @@ export function DiffView({ detail, focus, onChanged }: Props) {
   const [mode, setMode] = useState<DiffMode>("unified");
 
   const generated = detail.snapshot?.signals.generated ?? {};
-  const files = useMemo(() => diff.data?.files ?? [], [diff.data]);
+  const walkthrough = detail.explanation?.walkthrough;
+  const notes = useMemo(() => new Map((walkthrough ?? []).map((w) => [w.path, w.summary])), [walkthrough]);
+  // Files in the explanation's reading order when there is one; diff order otherwise.
+  const files = useMemo(() => {
+    const list = diff.data?.files ?? [];
+    const rank = new Map((walkthrough ?? []).map((w, index) => [w.path, index]));
+    const at = (path: string): number => rank.get(path) ?? Number.MAX_SAFE_INTEGER;
+    return [...list].sort((a, b) => at(filePath(a)) - at(filePath(b)));
+  }, [diff.data, walkthrough]);
+
+  useEffect(() => {
+    if (focus?.line !== null || !diff.data) return;
+    document.querySelector(`[data-path="${CSS.escape(focus.path)}"]`)?.scrollIntoView({ block: "start" });
+  }, [focus, diff.data]);
   const counts = useMemo(() => {
     const map = new Map<string, number>();
     for (const f of detail.findings) {
@@ -75,7 +89,8 @@ export function DiffView({ detail, focus, onChanged }: Props) {
       <div className="diff-files">
         {files.map((file) => {
           const path = filePath(file);
-          const focusLine = focus?.path === path ? { side: focus.side, line: focus.line } : null;
+          const focused = focus?.path === path;
+          const focusLine = focused && focus.line !== null ? { side: focus.side, line: focus.line } : null;
           return (
             <DiffFileView
               key={`${path}:${focus?.path === path ? focus.nonce : 0}`}
@@ -86,6 +101,8 @@ export function DiffView({ detail, focus, onChanged }: Props) {
               threads={detail.threads.filter((t) => t.path === path)}
               drafts={detail.drafts.filter((d) => d.path === path)}
               generatedReason={generated[path] ?? null}
+              note={notes.get(path) ?? ""}
+              open={focused}
               focusLine={focusLine}
               onChanged={onChanged}
             />

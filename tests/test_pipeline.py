@@ -17,6 +17,7 @@ from prwb.db.models import (
     DraftComment,
     DraftOrigin,
     DraftState,
+    Explanation,
     Finding,
     FindingState,
     Job,
@@ -47,11 +48,13 @@ from prwb.github.urls import parse_pr_ref
 from prwb.jobs import Worker, claim_next, requeue_interrupted, run_job
 from prwb.pipeline.analysis import (
     get_or_create_pr,
+    order_walkthrough,
     queue_analysis,
     run_analysis,
     stage_ingest,
 )
 from prwb.pipeline.drafts import generate_drafts, suggestion_allowed
+from prwb.review.schema import ExplanationOutput
 from tests.harness import LEAKED_TOKEN, NUMBER, READ_TOKEN, SQL_FIX, WRITE_TOKEN, Harness, Scenario
 from tests.llm_fake import Reply
 
@@ -130,9 +133,9 @@ class TestAnalysis:
             assert agents["secret-scan"].status is AgentRunStatus.DONE
 
             calls = list(session.scalars(select(LlmCall).order_by(LlmCall.id)))
-            assert [c.purpose for c in calls] == ["review:general", "verdict_reason"]
+            assert [c.purpose for c in calls] == ["review:general", "explain", "verdict_reason"]
             assert calls[0].agent_run_id == general.id
-            assert calls[1].model == "claude-haiku-5-5"
+            assert calls[2].model == "claude-haiku-5-5"
 
         findings = _findings(h, run_id)
         sql = findings["SQL injection through sort"]
@@ -316,6 +319,43 @@ class TestAnalysis:
                 )
             )
             assert heads == [h.head_sha, new_head]
+
+
+class TestExplanation:
+    def test_walkthrough_follows_reading_order_and_drops_invented_paths(self, h: Harness) -> None:
+        _, run_id = _analyse(h)
+        with h.sessions() as session:
+            explanation = session.scalar(select(Explanation).where(Explanation.run_id == run_id))
+            assert explanation is not None
+            assert explanation.why == "Lets clients sort the orders list."
+            assert explanation.error is None
+            assert explanation.walkthrough == [
+                {"path": "config.py", "summary": "Adds a token."},
+                {"path": "api.py", "summary": "Adds the sort parameter."},
+                {"path": "package-lock.json", "summary": "", "skipped": "lock file"},
+            ]
+        # The explanation reuses the cached context pack.
+        explain = h.anthropic.requests[1]
+        assert explain["system"][0] == h.anthropic.requests[0]["system"][0]
+
+    def test_failure_does_not_fail_the_run(self, tmp_path: Path) -> None:
+        h = Harness(tmp_path, Scenario(explain_reply=Reply.error(500, "api_error")))
+        _, run_id = _analyse(h)
+        with h.sessions() as session:
+            run = session.get(AnalysisRun, run_id)
+            assert run is not None
+            assert run.status is RunStatus.DONE
+            explanation = session.scalar(select(Explanation).where(Explanation.run_id == run_id))
+            assert explanation is not None
+            assert "InternalServerError" in (explanation.error or "")
+            assert explanation.walkthrough == []
+
+    def test_files_the_model_left_out_are_appended(self) -> None:
+        output = ExplanationOutput(reading_order=["b.py"], files=[])
+        assert order_walkthrough(output, ["a.py", "b.py"], {}) == [
+            {"path": "b.py", "summary": ""},
+            {"path": "a.py", "summary": ""},
+        ]
 
 
 class TestDrafts:
