@@ -2,6 +2,7 @@
 
 import type {
   ChatContext,
+  CommitInfo,
   ChatView,
   DiffResponse,
   FileContent,
@@ -83,7 +84,11 @@ export const api = {
   getPr: (id: number) => request<PrDetail>("GET", `/api/prs/${id}`),
   setStatus: (id: number, myStatus: string) => request<unknown>("PATCH", `/api/prs/${id}`, { my_status: myStatus }),
   analyse: (id: number) => request<{ run_id: number }>("POST", `/api/prs/${id}/analyse`),
-  getDiff: (id: number) => request<DiffResponse>("GET", `/api/prs/${id}/diff`),
+  getDiff: (id: number, commit: string | null = null) =>
+    request<DiffResponse>("GET", `/api/prs/${id}/diff${commit ? `?commit=${commit}` : ""}`),
+  getCommits: (id: number) => request<CommitInfo[]>("GET", `/api/prs/${id}/commits`),
+  setViewed: (id: number, path: string, viewed: boolean) =>
+    request<unknown>("POST", `/api/prs/${id}/viewed`, { path, viewed }),
   getFile: (id: number, path: string, side: Side) =>
     request<FileContent>("GET", `/api/prs/${id}/file?path=${encodeURIComponent(path)}&side=${side}`),
   setFindingState: (id: number, state: "open" | "dismissed") =>

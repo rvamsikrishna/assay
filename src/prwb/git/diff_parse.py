@@ -11,6 +11,7 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Any
 
+_INDEX_RE = re.compile(r"^index ([0-9a-f]+)\.\.([0-9a-f]+)")
 _HUNK_RE = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@ ?(.*)$")
 _C_ESCAPES = {"a": 7, "b": 8, "t": 9, "n": 10, "v": 11, "f": 12, "r": 13, '"': 34, "\\": 92}
 
@@ -74,6 +75,10 @@ class DiffFile:
     old_mode: str | None = None
     new_mode: str | None = None
     hunks: list[Hunk] = field(default_factory=list)
+    # Blob ids from the "index" line (full with --full-index). None when git prints no index
+    # line (pure renames, mode-only changes) or for diffs stored before they were recorded.
+    old_blob: str | None = None
+    new_blob: str | None = None
 
     @property
     def path(self) -> str:
@@ -113,6 +118,8 @@ class DiffFile:
             "similarity": self.similarity,
             "old_mode": self.old_mode,
             "new_mode": self.new_mode,
+            "old_blob": self.old_blob,
+            "new_blob": self.new_blob,
             "additions": self.additions,
             "deletions": self.deletions,
             "hunks": [
@@ -141,6 +148,8 @@ class DiffFile:
             similarity=data["similarity"],
             old_mode=data["old_mode"],
             new_mode=data["new_mode"],
+            old_blob=data.get("old_blob"),
+            new_blob=data.get("new_blob"),
             hunks=[
                 Hunk(
                     old_start=h["old_start"],
@@ -306,7 +315,13 @@ def _apply_header(line: str, current: DiffFile) -> None:  # noqa: PLR0912 - flat
             current.new_path = path
     elif line.startswith("Binary files ") or line == "GIT binary patch":
         current.binary = True
-    elif line.startswith(("index ", "dissimilarity index ")):
+    elif line.startswith("index "):
+        match = _INDEX_RE.match(line)
+        if match:
+            null = set("0")
+            current.old_blob = None if set(match[1]) <= null else match[1]
+            current.new_blob = None if set(match[2]) <= null else match[2]
+    elif line.startswith("dissimilarity index "):
         pass
     else:
         raise DiffParseError(f"unexpected diff header line: {line[:80]!r}")

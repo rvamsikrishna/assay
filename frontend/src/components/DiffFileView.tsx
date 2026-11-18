@@ -3,7 +3,7 @@ import { Fragment, useEffect, useMemo, useState, type ReactNode } from "react";
 import { api } from "../api";
 import { expandGap, filePath, gaps, gapSize, hunkRows, inOneHunk, rowSide, toSplit, type Gap, type LineRow } from "../lib/diff";
 import { highlightLines, languageForPath, type Token } from "../lib/highlight";
-import type { ChatContext, DiffFileData, Draft, Finding, Side, Thread } from "../types";
+import type { ChatContext, DiffFileData, DiffHunk, Draft, Finding, Side, Thread } from "../types";
 import { FindingCard } from "./FindingCard";
 import { Markdown } from "./Markdown";
 
@@ -31,6 +31,11 @@ interface Props {
   onChanged: () => void;
   /** Send the selected lines to the chat. */
   onAsk?: (context: ChatContext) => void;
+  /** Viewed state, and how to change it; absent where marking makes no sense. */
+  viewed?: boolean;
+  onToggleViewed?: (viewed: boolean) => void;
+  /** A single commit's diff: its line numbers are not the PR's, so nothing is commentable. */
+  readOnly?: boolean;
 }
 
 type Contents = Partial<Record<Side, string[] | null>>;
@@ -81,13 +86,18 @@ export function DiffFileView({
   focusLine,
   onChanged,
   onAsk,
+  viewed = false,
+  onToggleViewed,
+  readOnly = false,
 }: Props) {
   const path = filePath(file);
   const tooBig = file.additions + file.deletions > 1500;
   // DiffView remounts this component when asked to focus a line, so the initial state decides.
   const [collapsed, setCollapsed] = useState(
-    !open && focusLine === null && (file.binary || generatedReason !== null || tooBig),
+    !open && focusLine === null && (file.binary || generatedReason !== null || tooBig || viewed),
   );
+  // Mechanical hunks (whitespace-only, moved code) start folded; these are the unfolded ones.
+  const [shownMechanical, setShownMechanical] = useState<Set<number>>(new Set());
   const [contents, setContents] = useState<Contents>({});
   const [expanded, setExpanded] = useState<Set<number>>(new Set());
   const [selection, setSelection] = useState<Selection | null>(null);
@@ -189,7 +199,7 @@ export function DiffFileView({
   const gapList = useMemo(() => gaps(file, contents.RIGHT ? contents.RIGHT.length : null), [file, contents.RIGHT]);
 
   const selectRow = (row: LineRow, extend: boolean): void => {
-    if (row.expanded) return;
+    if (row.expanded || readOnly) return;
     const side = rowSide(row);
     const number = side === "LEFT" ? row.oldNo : row.newNo;
     if (number === null) return;
@@ -305,11 +315,17 @@ export function DiffFileView({
     return (
       <td
         id={id}
-        className={`num${row.expanded ? "" : " selectable"}`}
+        className={`num${row.expanded || readOnly ? "" : " selectable"}`}
         onClick={(e) => {
           selectRow(row, e.shiftKey);
         }}
-        title={row.expanded ? "Outside the diff: GitHub does not accept comments here" : "Click to comment, shift-click to extend"}
+        title={
+          readOnly
+            ? "Single-commit view: switch to all changes to comment"
+            : row.expanded
+              ? "Outside the diff: GitHub does not accept comments here"
+              : "Click to comment, shift-click to extend"
+        }
       >
         {number ?? ""}
       </td>
@@ -331,7 +347,37 @@ export function DiffFileView({
   }));
   const trailing = gapList.find((g) => g.index === file.hunks.length);
 
+  const hiddenHunk = (hunk: DiffHunk, index: number): boolean =>
+    Boolean(hunk.mechanical) && !shownMechanical.has(index);
+
+  const hunkHeader = (hunk: DiffHunk, index: number): ReactNode => (
+    <tr key={`h${index}`} className="hunk-row">
+      <td colSpan={4}>
+        @@ -{hunk.old_start},{hunk.old_lines} +{hunk.new_start},{hunk.new_lines} @@ {hunk.section}
+        {hunk.mechanical && (
+          <span className="mechanical">
+            {" "}
+            · {hunk.mechanical === "whitespace" ? "whitespace-only change" : "moved code, unchanged"}{" "}
+            <button
+              type="button"
+              className="link-button"
+              onClick={() => {
+                const next = new Set(shownMechanical);
+                if (next.has(index)) next.delete(index);
+                else next.add(index);
+                setShownMechanical(next);
+              }}
+            >
+              {shownMechanical.has(index) ? "hide" : "show"}
+            </button>
+          </span>
+        )}
+      </td>
+    </tr>
+  );
+
   const inlineRow = (row: LineRow, columns: number, key: string): ReactNode[] => {
+    if (readOnly) return [];
     const nodes: ReactNode[] = [];
     for (const k of rowKeys(row)) nodes.push(...(items.get(k) ?? []));
     const out: ReactNode[] = [];
@@ -376,14 +422,8 @@ export function DiffFileView({
         body.push(renderGap(gap, 4));
         renderRows(expandedRows(gap), `g${index}`);
       }
-      body.push(
-        <tr key={`h${index}`} className="hunk-row">
-          <td colSpan={4}>
-            @@ -{hunk.old_start},{hunk.old_lines} +{hunk.new_start},{hunk.new_lines} @@ {hunk.section}
-          </td>
-        </tr>,
-      );
-      renderRows(rows, `h${index}`);
+      body.push(hunkHeader(hunk, index));
+      if (!hiddenHunk(hunk, index)) renderRows(rows, `h${index}`);
     });
     if (trailing) {
       body.push(renderGap(trailing, 4));
@@ -422,14 +462,8 @@ export function DiffFileView({
         body.push(renderGap(gap, 4));
         renderRows(expandedRows(gap), `g${index}`);
       }
-      body.push(
-        <tr key={`h${index}`} className="hunk-row">
-          <td colSpan={4}>
-            @@ -{hunk.old_start},{hunk.old_lines} +{hunk.new_start},{hunk.new_lines} @@ {hunk.section}
-          </td>
-        </tr>,
-      );
-      renderRows(rows, `h${index}`);
+      body.push(hunkHeader(hunk, index));
+      if (!hiddenHunk(hunk, index)) renderRows(rows, `h${index}`);
     });
     if (trailing) {
       body.push(renderGap(trailing, 4));
@@ -449,7 +483,7 @@ export function DiffFileView({
   };
 
   const title = file.status === "renamed" && file.old_path ? `${file.old_path} → ${path}` : path;
-  const unanchoredHere = findings.filter((f) => !f.in_diff && f.state !== "dismissed");
+  const unanchoredHere = readOnly ? [] : findings.filter((f) => !f.in_diff && f.state !== "dismissed");
 
   return (
     <section className="diff-file" data-path={path}>
@@ -470,6 +504,19 @@ export function DiffFileView({
           {file.binary && " · binary"}
           {file.old_mode !== file.new_mode && file.old_mode && file.new_mode && ` · mode ${file.old_mode} → ${file.new_mode}`}
         </span>
+        {onToggleViewed && (
+          <label className="viewed-toggle small">
+            <input
+              type="checkbox"
+              checked={viewed}
+              onChange={(e) => {
+                onToggleViewed(e.target.checked);
+                setCollapsed(e.target.checked);
+              }}
+            />{" "}
+            Viewed
+          </label>
+        )}
       </header>
       {note && <p className="file-note-line small">{note}</p>}
       {!collapsed && !file.binary && (

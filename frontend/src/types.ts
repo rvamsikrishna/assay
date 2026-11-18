@@ -171,6 +171,8 @@ export type LineKind = "context" | "add" | "del";
 export type DiffLineTuple = [LineKind, string, number | null, number | null, boolean];
 
 export interface DiffHunk {
+  /** Skim-safe hunk, detected by rules: whitespace-only or moved unchanged. */
+  mechanical?: "whitespace" | "moved" | null;
   old_start: number;
   old_lines: number;
   new_start: number;
@@ -196,7 +198,18 @@ export interface DiffResponse {
   snapshot_id: number;
   head_sha: string;
   merge_base_sha: string;
+  /** Set when showing one commit's own changes. */
+  commit: string | null;
   files: DiffFileData[];
+  /** Files marked viewed whose content has not changed since. */
+  viewed_paths: string[];
+}
+
+export interface CommitInfo {
+  sha: string;
+  author: string;
+  date: string;
+  subject: string;
 }
 
 export interface FileContent {

@@ -122,6 +122,55 @@ test.describe.serial("review a pull request end to end", () => {
     await expect(apiFile.getByText("Should count_orders be cached?")).toBeVisible();
   });
 
+  test("marks files viewed, steps through commits and works from the keyboard", async ({ page }) => {
+    await page.goto("/");
+    await page.getByRole("row", { name: /acme\/shop#1/ }).getByRole("link").click();
+    await page.keyboard.press("3");
+    await expect(page.getByRole("tab", { name: "Changes" })).toHaveAttribute("aria-selected", "true");
+    const tree = page.getByRole("complementary", { name: "Changed files" });
+    await expect(tree.getByText("0 of 3 viewed")).toBeVisible();
+
+    const apiFile = page.locator('[data-path="api.py"]');
+    await apiFile.getByLabel("Viewed").check();
+    await expect(tree.getByText("1 of 3 viewed")).toBeVisible();
+    await expect(apiFile.locator("table")).toHaveCount(0);
+
+    // Viewed survives a reload, because it is stored against the file's content.
+    await page.reload();
+    await page.keyboard.press("3");
+    await expect(tree.getByText("1 of 3 viewed")).toBeVisible();
+
+    // The current file is config.py (first in reading order); v marks it viewed.
+    await page.keyboard.press("v");
+    await expect(tree.getByText("2 of 3 viewed")).toBeVisible();
+    // Reading order is config.py, api.py, package-lock.json: two steps reach the lock file.
+    await page.keyboard.press("j");
+    await page.keyboard.press("j");
+    await page.keyboard.press("v");
+    await expect(tree.getByText("3 of 3 viewed")).toBeVisible();
+    // v toggles: back on api.py it unmarks the file.
+    await page.keyboard.press("k");
+    await page.keyboard.press("v");
+    await expect(tree.getByText("2 of 3 viewed")).toBeVisible();
+    await page.keyboard.press("v");
+    await expect(tree.getByText("3 of 3 viewed")).toBeVisible();
+    await page.keyboard.press("?");
+    await expect(page.getByRole("dialog", { name: "Keyboard shortcuts" })).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("dialog", { name: "Keyboard shortcuts" })).toBeHidden();
+
+    await page.getByLabel("Commit").selectOption({ index: 1 });
+    await expect(page.getByText("One commit's changes. Switch to all changes to comment.")).toBeVisible();
+    await expect(page.locator('[data-path="api.py"] td.num.selectable')).toHaveCount(0);
+    await page.getByLabel("Commit").selectOption("");
+    await expect(page.locator('[data-path="api.py"]').getByLabel("Viewed")).toBeChecked();
+    // Leave the files unviewed for the later tests, which read the diff.
+    for (const path of ["api.py", "config.py", "package-lock.json"]) {
+      await page.locator(`[data-path="${path}"]`).getByLabel("Viewed").uncheck();
+    }
+    await expect(tree.getByText("0 of 3 viewed")).toBeVisible();
+  });
+
   test("asks about selected lines and follows a citation into the diff", async ({ page }) => {
     await page.goto("/");
     await page.getByRole("row", { name: /acme\/shop#1/ }).getByRole("link").click();

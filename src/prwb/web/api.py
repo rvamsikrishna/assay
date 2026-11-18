@@ -10,8 +10,10 @@ from typing import Annotated, Any, Literal
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
+from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
+from prwb.analysis.mechanical import classify as classify_mechanical
 from prwb.analysis.paths import is_secret_path, language
 from prwb.chat.conversation import ChatError, ask
 from prwb.db.engine import session_scope
@@ -19,21 +21,29 @@ from prwb.db.models import (
     DraftComment,
     DraftOrigin,
     DraftState,
+    FileView,
     Finding,
     FindingState,
     Job,
     MyStatus,
+    PrSnapshot,
     PullRequest,
     ReviewEvent,
     Side,
 )
 from prwb.git.diff_parse import DiffFile, DiffSide
-from prwb.git.mirror import MirrorError
+from prwb.git.mirror import Mirror, MirrorError
 from prwb.github.posting import PostingBlockedError, ReviewPlan, plan_review, post_review
 from prwb.github.rest import GitHubError
 from prwb.github.urls import PrUrlError, parse_pr_ref
 from prwb.pipeline.analysis import get_or_create_pr, queue_analysis
-from prwb.pipeline.common import latest_run, load_snapshot_view, local_mirror, review_snapshot
+from prwb.pipeline.common import (
+    SnapshotView,
+    latest_run,
+    load_snapshot_view,
+    local_mirror,
+    review_snapshot,
+)
 from prwb.pipeline.drafts import GENERATE_JOB
 from prwb.review.anchor import split_lines
 from prwb.secrets import SecretMissingError
@@ -190,18 +200,110 @@ def analyse(
     return {"run_id": run.id}
 
 
-@router.get("/prs/{pr_id}/diff")
-def diff(pr_id: int, session: SessionDep) -> dict[str, Any]:
+def _with_mechanical(files: list[DiffFile]) -> list[dict[str, Any]]:
+    """Files as JSON, each hunk labelled "whitespace", "moved" or None (see analysis.mechanical)."""
+    labels = classify_mechanical(files)
+    out: list[dict[str, Any]] = []
+    for diff_file, file_labels in zip(files, labels, strict=True):
+        data = diff_file.to_json()
+        for hunk, label in zip(data["hunks"], file_labels, strict=True):
+            hunk["mechanical"] = label
+        out.append(data)
+    return out
+
+
+def _file_identity(mirror: Mirror, view: SnapshotView, diff_file: DiffFile) -> str | None:
+    """The content a "viewed" mark belongs to: the new blob, or the old one for a deletion."""
+    if diff_file.new_path is None:
+        return diff_file.old_blob or (
+            mirror.blob_sha(view.merge_base_sha, diff_file.old_path) if diff_file.old_path else None
+        )
+    return diff_file.new_blob or mirror.blob_sha(view.head_sha, diff_file.new_path)
+
+
+def _snapshot_or_404(session: Session, pr_id: int) -> PrSnapshot:
     _get_pr(session, pr_id)
     snapshot = review_snapshot(session, pr_id)
     if snapshot is None:
         raise HTTPException(404, "not analysed yet")
+    return snapshot
+
+
+@router.get("/prs/{pr_id}/diff")
+def diff(
+    pr_id: int,
+    session: SessionDep,
+    services: ServicesDep,
+    commit: Annotated[str | None, Query(pattern="^[0-9a-f]{40}$")] = None,
+) -> dict[str, Any]:
+    snapshot = _snapshot_or_404(session, pr_id)
+    view = load_snapshot_view(session, snapshot.id)
+    mirror = local_mirror(services, view)
+    if commit is not None:
+        # One commit's own changes. Not commentable: GitHub anchors comments to the PR diff.
+        if commit not in {c.sha for c in mirror.commits(view.merge_base_sha, view.head_sha)}:
+            raise HTTPException(404, "that commit is not part of this PR")
+        files = mirror.commit_diff(commit)
+        return {
+            "snapshot_id": snapshot.id,
+            "head_sha": snapshot.head_sha,
+            "merge_base_sha": snapshot.merge_base_sha,
+            "commit": commit,
+            "files": _with_mechanical(files),
+            "viewed_paths": [],
+        }
+    viewed = {
+        (v.path, v.blob_sha)
+        for v in session.scalars(select(FileView).where(FileView.pr_id == pr_id))
+    }
+    viewed_paths = []
+    if viewed:
+        for diff_file in view.files:
+            identity = _file_identity(mirror, view, diff_file)
+            if identity is not None and (diff_file.path, identity) in viewed:
+                viewed_paths.append(diff_file.path)
     return {
         "snapshot_id": snapshot.id,
         "head_sha": snapshot.head_sha,
         "merge_base_sha": snapshot.merge_base_sha,
-        "files": snapshot.files,
+        "commit": None,
+        "files": _with_mechanical(view.files),
+        "viewed_paths": viewed_paths,
     }
+
+
+@router.get("/prs/{pr_id}/commits")
+def commits(pr_id: int, session: SessionDep, services: ServicesDep) -> list[dict[str, Any]]:
+    snapshot = _snapshot_or_404(session, pr_id)
+    view = load_snapshot_view(session, snapshot.id)
+    return [
+        {"sha": c.sha, "author": c.author, "date": c.date, "subject": c.subject}
+        for c in local_mirror(services, view).commits(view.merge_base_sha, view.head_sha)
+    ]
+
+
+class ViewedBody(BaseModel):
+    path: str = Field(min_length=1)
+    viewed: bool
+
+
+@router.post("/prs/{pr_id}/viewed")
+def set_viewed(
+    pr_id: int, body: ViewedBody, session: SessionDep, services: ServicesDep
+) -> dict[str, Any]:
+    snapshot = _snapshot_or_404(session, pr_id)
+    view = load_snapshot_view(session, snapshot.id)
+    diff_file = view.files_by_path.get(body.path)
+    if diff_file is None:
+        raise HTTPException(404, "file is not part of this PR")
+    identity = _file_identity(local_mirror(services, view), view, diff_file)
+    if identity is None:
+        raise HTTPException(409, "this file has no content to mark")
+    session.execute(delete(FileView).where(FileView.pr_id == pr_id, FileView.path == body.path))
+    if body.viewed:
+        session.add(FileView(pr_id=pr_id, path=body.path, blob_sha=identity))
+    session.commit()
+    return {"path": body.path, "viewed": body.viewed}
 
 
 @router.get("/prs/{pr_id}/file")

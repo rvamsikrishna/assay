@@ -9,9 +9,11 @@ import { Markdown } from "../components/Markdown";
 import { Overview } from "../components/Overview";
 import { ReviewPanel } from "../components/ReviewPanel";
 import { navigate, useResource } from "../lib/hooks";
+import { useKeys } from "../lib/keys";
 import type { ChatContext, Finding } from "../types";
 
 type Tab = "overview" | "assessment" | "changes" | "chat" | "review";
+const TAB_ORDER: Tab[] = ["overview", "assessment", "changes", "chat", "review"];
 
 export function PrPage({ prId, version }: { prId: number; version: number }) {
   const detail = useResource(() => api.getPr(prId), `${prId}:${version}`);
@@ -19,6 +21,23 @@ export function PrPage({ prId, version }: { prId: number; version: number }) {
   const [focus, setFocus] = useState<DiffFocus | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [chatContext, setChatContext] = useState<ChatContext | null>(null);
+  const [showKeys, setShowKeys] = useState(false);
+  useKeys({
+    ...Object.fromEntries(
+      TAB_ORDER.map((name, index) => [
+        String(index + 1),
+        () => {
+          setTab(name);
+        },
+      ]),
+    ),
+    "?": () => {
+      setShowKeys((shown) => !shown);
+    },
+    Escape: () => {
+      setShowKeys(false);
+    },
+  });
 
   if (detail.error && !detail.data) return <main className="page"><p className="error">{detail.error}</p></main>;
   if (!detail.data) return <main className="page"><p className="muted">Loading…</p></main>;
@@ -134,6 +153,28 @@ export function PrPage({ prId, version }: { prId: number; version: number }) {
         ))}
       </div>
 
+      {showKeys && (
+        <div className="key-help" role="dialog" aria-label="Keyboard shortcuts">
+          <strong>Keyboard</strong>
+          <ul>
+            <li>
+              <kbd>1</kbd>–<kbd>5</kbd> Overview, Assessment, Changes, Chat, Review
+            </li>
+            <li>
+              <kbd>j</kbd> / <kbd>k</kbd> next / previous file (Changes)
+            </li>
+            <li>
+              <kbd>v</kbd> mark the current file viewed (Changes)
+            </li>
+            <li>
+              <kbd>Ctrl</kbd>+<kbd>Enter</kbd> send a chat question
+            </li>
+            <li>
+              <kbd>?</kbd> show or hide this, <kbd>Esc</kbd> close
+            </li>
+          </ul>
+        </div>
+      )}
       {tab === "overview" && (
         <Overview
           detail={data}

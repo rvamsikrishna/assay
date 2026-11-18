@@ -343,6 +343,20 @@ class ChatMessage(Base):
     created_at: Mapped[datetime] = mapped_column(default=utcnow)
 
 
+class FileView(Base):
+    """A file the user marked viewed, by content: it stops counting once the file changes."""
+
+    __tablename__ = "file_views"
+    __table_args__ = (UniqueConstraint("pr_id", "path", "blob_sha"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(default=LOCAL_USER_ID)
+    pr_id: Mapped[int] = mapped_column(ForeignKey("pull_requests.id"))
+    path: Mapped[str] = mapped_column(String(1000))
+    blob_sha: Mapped[str] = mapped_column(String(64))
+    created_at: Mapped[datetime] = mapped_column(default=utcnow)
+
+
 class RawFinding(Base):
     """An agent's output before anchoring, kept for audit."""
 

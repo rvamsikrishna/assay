@@ -58,6 +58,14 @@ def _check_prefix(prefix: str) -> str:
 
 
 @dataclass(frozen=True)
+class CommitInfo:
+    sha: str
+    author: str
+    date: str
+    subject: str
+
+
+@dataclass(frozen=True)
 class GrepHit:
     path: str
     line: int
@@ -142,6 +150,7 @@ class Mirror:
                 "--no-color",
                 "--no-ext-diff",
                 "--no-textconv",
+                "--full-index",
                 "--find-renames",
                 "--diff-algorithm=myers",
                 f"--unified={DIFF_CONTEXT_LINES}",
@@ -221,3 +230,28 @@ class Mirror:
                 break
             hits.append(GrepHit(path, int(parts[1]), "\x00".join(parts[2:])))
         return hits, truncated
+
+    def commits(self, base_sha: str, head_sha: str, limit: int = 250) -> list[CommitInfo]:
+        """Commits in the PR, oldest first, following first parents like GitHub's list."""
+        out = run_git(
+            [
+                "log",
+                "--first-parent",
+                "--reverse",
+                f"--max-count={limit}",
+                "--format=%H%x00%an%x00%aI%x00%s",
+                f"{check_sha(base_sha)}..{check_sha(head_sha)}",
+                "--",
+            ],
+            git_dir=self.path,
+        ).stdout.decode("utf-8", errors="replace")
+        commits: list[CommitInfo] = []
+        for line in out.splitlines():
+            parts = line.split("\x00")
+            if len(parts) == 4:
+                commits.append(CommitInfo(parts[0], parts[1], parts[2], parts[3]))
+        return commits
+
+    def commit_diff(self, sha: str) -> list[DiffFile]:
+        """One commit's own changes, against its first parent."""
+        return self.diff(git_text(["rev-parse", f"{check_sha(sha)}^1"], git_dir=self.path), sha)

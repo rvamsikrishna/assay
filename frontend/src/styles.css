@@ -244,6 +244,14 @@ tr.inline-row > td { padding: 0.4rem 0.6rem; background: var(--bg); font-family:
 .chip { display: inline-block; font-size: 0.8rem; border: 1px solid var(--border); border-radius: 999px; padding: 0 0.5rem; margin-bottom: 0.25rem; }
 .citation { font-size: 0.9em; }
 code.citation.outside { color: var(--fg-muted); }
+.mechanical { color: var(--fg-muted); font-style: italic; }
+.viewed-toggle { margin-left: auto; white-space: nowrap; }
+.diff-toolbar { display: flex; gap: 0.75rem; align-items: center; flex-wrap: wrap; margin-bottom: 0.5rem; }
+.diff-toolbar select { font: inherit; padding: 0.2rem; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); color: var(--fg); max-width: 100%; }
+.current-wrap > .diff-file { outline: 2px solid var(--accent); outline-offset: 2px; }
+.tree-item.viewed { color: var(--fg-muted); }
+.key-help { position: fixed; right: 1rem; bottom: 1rem; background: var(--bg); border: 1px solid var(--border); border-radius: 8px; padding: 0.75rem 1rem; box-shadow: 0 4px 16px rgb(0 0 0 / 20%); z-index: 10; }
+.key-help kbd, kbd { font-family: var(--code-font); border: 1px solid var(--border); border-radius: 4px; padding: 0 0.3rem; background: var(--bg-soft); }
 .outside-diff { padding: 0.5rem; border-top: 1px solid var(--border); }
 .no-newline { color: var(--fg-muted); }
 
