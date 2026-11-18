@@ -8,8 +8,10 @@ from fastapi.testclient import TestClient
 
 from prwb.db.models import DraftState
 from prwb.jobs import DEFAULT_HANDLERS, claim_next, run_job
+from prwb.pipeline.analysis import stage_ingest
 from prwb.web.app import create_app
 from prwb.web.security import CONTENT_SECURITY_POLICY, SecurityConfig
+from tests.fakes import FakePull
 from tests.harness import Harness
 
 TOKEN = "test-session-token"
@@ -292,6 +294,35 @@ class TestApi:
             json={"event": "COMMENT", "body": "x", "expected_plan": "0" * 64},
         )
         assert failed_post.status_code == 502
+
+    def test_risk_score_and_breakdown(self, client: TestClient, h: Harness) -> None:
+        pr_id = _add_and_analyse(client, h)
+        listed = client.get("/api/prs").json()[0]
+        detail = client.get(f"/api/prs/{pr_id}").json()
+        assert listed["risk_score"] == sum(part["points"] for part in detail["risk"])
+        assert listed["risk_score"] > 0
+        assert any("open finding" in part["reason"] for part in detail["risk"])
+
+    def test_queue_positions(self, client: TestClient, h: Harness) -> None:
+        h.github.add_pull(FakePull("acme", "shop", 2, head_sha=h.head_sha, base_sha=h.base_sha))
+        client.post("/api/prs", json={"urls": [h.url, "acme/shop#2"]})
+        positions = sorted(pr["queue_position"] for pr in client.get("/api/prs").json())
+        assert positions == [1, 2]
+        _drain_jobs(h)
+        assert [pr["queue_position"] for pr in client.get("/api/prs").json()] == [None, None]
+
+    def test_reanalysis_in_progress_does_not_swap_the_view(
+        self, client: TestClient, h: Harness
+    ) -> None:
+        pr_id = _add_and_analyse(client, h)
+        before = client.get(f"/api/prs/{pr_id}/diff").json()
+        h.push_new_commit()
+        run_id = client.post(f"/api/prs/{pr_id}/analyse").json()["run_id"]
+        stage_ingest(h.services, run_id)  # a new snapshot exists; the run is not finished
+        assert client.get(f"/api/prs/{pr_id}/diff").json()["head_sha"] == before["head_sha"]
+        detail = client.get(f"/api/prs/{pr_id}").json()
+        assert detail["snapshot"]["head_sha"] == before["head_sha"]
+        assert detail["pr"]["run"]["status"] == "queued"
 
     def test_session_and_events(self, client: TestClient, h: Harness) -> None:
         version = client.get("/api/session").json()["version"]

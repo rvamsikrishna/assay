@@ -8,12 +8,14 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from prwb.analysis.risk import risk_parts
 from prwb.db.models import (
     AgentRun,
     AnalysisRun,
     DraftComment,
     DraftState,
     Finding,
+    FindingState,
     Job,
     JobStatus,
     PostedReview,
@@ -44,10 +46,31 @@ def latest_snapshot(session: Session, pr_id: int) -> PrSnapshot | None:
     )
 
 
+def review_snapshot(session: Session, pr_id: int) -> PrSnapshot | None:
+    """The snapshot everything the user sees and posts belongs to.
+
+    That is the snapshot of the latest finished analysis, so a re-analysis in progress does not
+    swap the diff and drafts under the user (posting uses the same rule). Before any analysis has
+    finished, the newest snapshot, so the diff can be read early.
+    """
+    done = latest_run(session, pr_id, done_only=True)
+    if done is not None and done.snapshot_id is not None:
+        return session.get(PrSnapshot, done.snapshot_id)
+    return latest_snapshot(session, pr_id)
+
+
 def active_jobs(session: Session) -> dict[int, str]:
     """Run id -> job type, for queued or running jobs."""
     jobs = session.scalars(select(Job).where(Job.status.in_([JobStatus.QUEUED, JobStatus.RUNNING])))
     return {int(j.payload.get("run_id", 0)): j.type for j in jobs}
+
+
+def queue_positions(session: Session) -> dict[int, int]:
+    """Run id -> 1-based place in the queue, for analyses still waiting."""
+    waiting = session.scalars(
+        select(Job).where(Job.status == JobStatus.QUEUED, Job.type == "analyse").order_by(Job.id)
+    )
+    return {int(j.payload.get("run_id", 0)): index for index, j in enumerate(waiting, start=1)}
 
 
 def run_view(run: AnalysisRun | None) -> dict[str, Any] | None:
@@ -67,7 +90,9 @@ def run_view(run: AnalysisRun | None) -> dict[str, Any] | None:
     }
 
 
-def pr_summary(pr: PullRequest, run: AnalysisRun | None, job: str | None) -> dict[str, Any]:
+def pr_summary(
+    pr: PullRequest, run: AnalysisRun | None, job: str | None, queue_position: int | None = None
+) -> dict[str, Any]:
     return {
         "id": pr.id,
         "repo": pr.repo.full_name,
@@ -80,6 +105,8 @@ def pr_summary(pr: PullRequest, run: AnalysisRun | None, job: str | None) -> dic
         "my_status": pr.my_status.value,
         "verdict": pr.verdict.value if pr.verdict else None,
         "severity_counts": pr.severity_counts,
+        "risk_score": int(pr.risk_score) if pr.risk_score is not None else None,
+        "queue_position": queue_position,
         "ci_status": pr.ci_status,
         "additions": pr.additions,
         "deletions": pr.deletions,
@@ -92,10 +119,18 @@ def pr_summary(pr: PullRequest, run: AnalysisRun | None, job: str | None) -> dic
 
 def list_prs(session: Session) -> list[dict[str, Any]]:
     jobs = active_jobs(session)
+    positions = queue_positions(session)
     result = []
     for pr in session.scalars(select(PullRequest).order_by(PullRequest.updated_at.desc())):
         run = latest_run(session, pr.id)
-        result.append(pr_summary(pr, run, jobs.get(run.id) if run else None))
+        result.append(
+            pr_summary(
+                pr,
+                run,
+                jobs.get(run.id) if run else None,
+                positions.get(run.id) if run else None,
+            )
+        )
     return result
 
 
@@ -176,7 +211,7 @@ def pr_detail(session: Session, pr: PullRequest) -> dict[str, Any]:
     jobs = active_jobs(session)
     run = latest_run(session, pr.id)
     done = latest_run(session, pr.id, done_only=True)
-    snapshot = latest_snapshot(session, pr.id)
+    snapshot = review_snapshot(session, pr.id)
     findings = list(done.findings) if done else []
     agents = list(done.agent_runs) if done else []
     states = heading_states(
@@ -213,6 +248,13 @@ def pr_detail(session: Session, pr: PullRequest) -> dict[str, Any]:
             "review_body": pr.review_body,
         },
         "done_run": run_view(done),
+        "risk": [
+            {"reason": part.reason, "points": part.points}
+            for part in risk_parts(
+                snapshot.signals if snapshot else {},
+                [f.severity.value for f in findings if f.state is FindingState.OPEN],
+            )
+        ],
         "snapshot": {
             "id": snapshot.id,
             "head_sha": snapshot.head_sha,

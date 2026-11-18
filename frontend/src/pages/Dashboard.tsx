@@ -1,15 +1,56 @@
 import { useState } from "react";
 
 import { api } from "../api";
-import { RunState, SeverityCounts, VerdictBadge } from "../components/Badges";
+import { RiskBadge, RunState, SeverityCounts, VerdictBadge } from "../components/Badges";
+import { errorMessage } from "../lib/format";
 import { navigate, useResource } from "../lib/hooks";
+import {
+  DEFAULT_FILTERS,
+  visiblePrs,
+  type ListFilters,
+  type SortKey,
+  type StatusFilter,
+  type VerdictFilter,
+} from "../lib/prList";
+import type { PrSummary } from "../types";
+
+// Statuses you can set by hand; the posted ones are set by posting.
+const SETTABLE = ["new", "analysed", "in_review", "ignored"] as const;
+
+function StatusCell({ pr, onChanged }: { pr: PrSummary; onChanged: () => void }) {
+  const [error, setError] = useState<string | null>(null);
+  if (!(SETTABLE as readonly string[]).includes(pr.my_status)) {
+    return <span className="small">{pr.my_status.replace("_", " ")}</span>;
+  }
+  return (
+    <>
+      <select
+        aria-label={`Your status for ${pr.repo}#${pr.number}`}
+        value={pr.my_status}
+        onChange={(e) => {
+          api.setStatus(pr.id, e.target.value).then(onChanged, (err: unknown) => {
+            setError(errorMessage(err));
+          });
+        }}
+      >
+        {SETTABLE.map((s) => (
+          <option key={s} value={s}>
+            {s.replace("_", " ")}
+          </option>
+        ))}
+      </select>
+      {error && <div className="error small">{error}</div>}
+    </>
+  );
+}
 
 export function Dashboard({ version }: { version: number }) {
   const prs = useResource(() => api.listPrs(), String(version));
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
   const [errors, setErrors] = useState<string[]>([]);
-  const [filter, setFilter] = useState("");
+  const [filters, setFilters] = useState<ListFilters>(DEFAULT_FILTERS);
+  const [sort, setSort] = useState<SortKey>("risk");
 
   const add = async (): Promise<void> => {
     const urls = text
@@ -25,19 +66,35 @@ export function Dashboard({ version }: { version: number }) {
       if (result.errors.length === 0) setText("");
       prs.reload();
     } catch (err: unknown) {
-      setErrors([err instanceof Error ? err.message : String(err)]);
+      setErrors([errorMessage(err)]);
     } finally {
       setBusy(false);
     }
   };
 
-  const needle = filter.trim().toLowerCase();
-  const rows = (prs.data ?? []).filter(
-    (pr) =>
-      !needle ||
-      pr.title.toLowerCase().includes(needle) ||
-      pr.repo.toLowerCase().includes(needle) ||
-      pr.author.toLowerCase().includes(needle),
+  const retry = (pr: PrSummary): void => {
+    api.analyse(pr.id).then(prs.reload, (err: unknown) => {
+      setErrors([errorMessage(err)]);
+    });
+  };
+
+  const update = (change: Partial<ListFilters>): void => {
+    setFilters({ ...filters, ...change });
+  };
+  const all = prs.data ?? [];
+  const rows = visiblePrs(all, filters, sort);
+  const sortHeader = (key: SortKey, label: string) => (
+    <button
+      type="button"
+      className="sort-button"
+      aria-pressed={sort === key}
+      onClick={() => {
+        setSort(key);
+      }}
+    >
+      {label}
+      {sort === key ? " ▾" : ""}
+    </button>
   );
 
   return (
@@ -46,7 +103,7 @@ export function Dashboard({ version }: { version: number }) {
         <h2>Add pull requests</h2>
         <textarea
           aria-label="Pull request URLs"
-          placeholder="Paste one or more PR URLs, one per line"
+          placeholder="Paste one or more PR URLs (or owner/repo#123), separated by spaces or new lines"
           value={text}
           rows={3}
           onChange={(e) => {
@@ -70,34 +127,77 @@ export function Dashboard({ version }: { version: number }) {
       <section>
         <div className="toolbar">
           <h2>Pull requests</h2>
-          <input
-            type="search"
-            aria-label="Filter"
-            placeholder="Filter by title, repo or author"
-            value={filter}
-            onChange={(e) => {
-              setFilter(e.target.value);
-            }}
-          />
+          <div className="filters">
+            <input
+              type="search"
+              aria-label="Filter"
+              placeholder="Filter by title, repo or author"
+              value={filters.text}
+              onChange={(e) => {
+                update({ text: e.target.value });
+              }}
+            />
+            <select
+              aria-label="Show"
+              value={filters.status}
+              onChange={(e) => {
+                update({ status: e.target.value as StatusFilter });
+              }}
+            >
+              <option value="todo">To review</option>
+              <option value="done">Reviewed</option>
+              <option value="ignored">Ignored</option>
+              <option value="all">All</option>
+            </select>
+            <select
+              aria-label="Verdict"
+              value={filters.verdict}
+              onChange={(e) => {
+                update({ verdict: e.target.value as VerdictFilter });
+              }}
+            >
+              <option value="all">Any verdict</option>
+              <option value="needs_changes">Needs changes</option>
+              <option value="careful_look">Needs a careful look</option>
+              <option value="safe">Safe to approve</option>
+              <option value="none">Not assessed</option>
+            </select>
+            <label>
+              <input
+                type="checkbox"
+                checked={filters.openOnly}
+                onChange={(e) => {
+                  update({ openOnly: e.target.checked });
+                }}
+              />{" "}
+              Open only
+            </label>
+          </div>
         </div>
         {prs.error && <p className="error">{prs.error}</p>}
-        {prs.data && rows.length === 0 && <p className="muted">Nothing here yet.</p>}
+        {prs.data && rows.length === 0 && (
+          <p className="muted">{all.length === 0 ? "Nothing here yet." : `No pull requests match (${all.length} hidden by filters).`}</p>
+        )}
         {rows.length > 0 && (
           <table className="pr-table">
             <thead>
               <tr>
-                <th>Pull request</th>
+                <th>{sortHeader("risk", "Risk")}</th>
+                <th>{sortHeader("repo", "Pull request")}</th>
                 <th>Author</th>
                 <th>Status</th>
                 <th>Verdict</th>
                 <th>Findings</th>
                 <th>Size</th>
-                <th>Yours</th>
+                <th>{sortHeader("updated", "Yours")}</th>
               </tr>
             </thead>
             <tbody>
               {rows.map((pr) => (
                 <tr key={pr.id}>
+                  <td>
+                    <RiskBadge score={pr.risk_score} />
+                  </td>
                   <td>
                     <a
                       href={`/prs/${pr.id}`}
@@ -111,11 +211,25 @@ export function Dashboard({ version }: { version: number }) {
                       </span>{" "}
                       {pr.title || "(not fetched yet)"}
                     </a>
-                    {pr.run?.status === "failed" && <div className="error small">{pr.run.error}</div>}
+                    {pr.state !== "open" && <span className="badge">{pr.state}</span>}
+                    {pr.run?.status === "failed" && (
+                      <div className="error small">
+                        {pr.run.error}{" "}
+                        <button
+                          type="button"
+                          className="link-button"
+                          onClick={() => {
+                            retry(pr);
+                          }}
+                        >
+                          Retry
+                        </button>
+                      </div>
+                    )}
                   </td>
                   <td>{pr.author}</td>
                   <td>
-                    <RunState status={pr.run?.status} stage={pr.run?.stage} job={pr.job} />
+                    <RunState status={pr.run?.status} stage={pr.run?.stage} job={pr.job} queuePosition={pr.queue_position} />
                   </td>
                   <td>
                     <VerdictBadge verdict={pr.verdict} />
@@ -126,7 +240,9 @@ export function Dashboard({ version }: { version: number }) {
                   <td className="small">
                     <span className="add">+{pr.additions}</span> <span className="del">-{pr.deletions}</span>
                   </td>
-                  <td className="small">{pr.my_status.replace("_", " ")}</td>
+                  <td>
+                    <StatusCell pr={pr} onChanged={prs.reload} />
+                  </td>
                 </tr>
               ))}
             </tbody>

@@ -24,6 +24,16 @@ export function VerdictBadge({ verdict }: { verdict: Verdict | null }) {
   return <span className={`badge verdict-${verdict}`}>{VERDICT_LABEL[verdict]}</span>;
 }
 
+export function RiskBadge({ score, title }: { score: number | null; title?: string }) {
+  if (score === null) return <span className="muted">—</span>;
+  const level = score >= 60 ? "high" : score >= 30 ? "medium" : "low";
+  return (
+    <span className={`risk risk-${level}`} title={title ?? "Risk ranking: rule-based, 0-100"}>
+      {score}
+    </span>
+  );
+}
+
 export function SeverityCounts({ counts }: { counts: Partial<Record<Severity, number>> }) {
   const present = SEVERITY_ORDER.filter((s) => (counts[s] ?? 0) > 0);
   if (present.length === 0) return <span className="muted">none</span>;
@@ -38,11 +48,28 @@ export function SeverityCounts({ counts }: { counts: Partial<Record<Severity, nu
   );
 }
 
-export function RunState({ status, stage, job }: { status: string | undefined; stage: string | undefined; job: string | null }) {
+// The stage a run records is the last one it finished; show what it is doing now.
+const NEXT_STEP: Record<string, string> = {
+  "": "fetching the PR",
+  ingest: "reviewing",
+  review: "checking findings",
+  anchor: "deciding the verdict",
+};
+
+interface RunStateProps {
+  status: string | undefined;
+  stage: string | undefined;
+  job: string | null;
+  queuePosition?: number | null;
+}
+
+export function RunState({ status, stage, job, queuePosition = null }: RunStateProps) {
   if (job === "generate_review") return <span className="state running">writing review…</span>;
-  if (status === "queued") return <span className="state queued">queued</span>;
+  if (status === "queued") {
+    return <span className="state queued">{queuePosition ? `queued (#${queuePosition})` : "queued"}</span>;
+  }
   if (status === "running") {
-    return <span className="state running">{stage ? `running (after ${stage})` : "running"}</span>;
+    return <span className="state running">{NEXT_STEP[stage ?? ""] ?? "running"}…</span>;
   }
   if (status === "failed") return <span className="state failed">failed</span>;
   if (status === "done") return <span className="state done">analysed</span>;

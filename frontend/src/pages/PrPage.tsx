@@ -2,7 +2,7 @@ import { useState } from "react";
 
 import { api } from "../api";
 import { Assessment } from "../components/Assessment";
-import { RunState, VerdictBadge } from "../components/Badges";
+import { RiskBadge, RunState, VerdictBadge } from "../components/Badges";
 import { DiffView, type DiffFocus } from "../components/DiffView";
 import { Markdown } from "../components/Markdown";
 import { ReviewPanel } from "../components/ReviewPanel";
@@ -78,9 +78,19 @@ export function PrPage({ prId, version }: { prId: number; version: number }) {
           {data.done_run && <span className="muted">cost ${data.done_run.cost_usd.toFixed(3)}</span>}
         </div>
         <div className="verdict-line">
+          <RiskBadge score={pr.risk_score} />
           <VerdictBadge verdict={data.done_run?.verdict ?? null} />
           {data.done_run?.verdict_reason && <span className="verdict-reason">{data.done_run.verdict_reason}</span>}
         </div>
+        {data.risk.length > 0 && (
+          <ul className="risk-parts" aria-label="Risk ranking">
+            {data.risk.map((part) => (
+              <li key={part.reason}>
+                {part.reason} (+{part.points})
+              </li>
+            ))}
+          </ul>
+        )}
         {latest?.status === "failed" && <p className="error">Last run failed: {latest.error}</p>}
         <div className="actions">
           <button type="button" onClick={() => void reanalyse()} disabled={working}>

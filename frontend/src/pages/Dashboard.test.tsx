@@ -1,23 +1,80 @@
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 
 import { api } from "../api";
 import { makeDetail } from "../test-fixtures";
+import type { PrSummary, RunView } from "../types";
 import { Dashboard } from "./Dashboard";
 
-const row = { ...makeDetail().pr, run: makeDetail().done_run };
+const base: PrSummary = { ...makeDetail().pr, run: makeDetail().done_run };
+
+function row(overrides: Partial<PrSummary>): PrSummary {
+  return { ...base, ...overrides };
+}
+
+function run(overrides: Partial<RunView>): RunView {
+  const done = makeDetail().done_run;
+  if (done === null) throw new Error("fixture has no run");
+  return { ...done, ...overrides };
+}
 
 describe("Dashboard", () => {
-  it("lists PRs and filters them", async () => {
+  it("lists PRs to review, riskiest first, and filters them", async () => {
     const user = userEvent.setup();
-    vi.spyOn(api, "listPrs").mockResolvedValue([row, { ...row, id: 2, title: "Other change", repo: "acme/web" }]);
+    vi.spyOn(api, "listPrs").mockResolvedValue([
+      row({ id: 1, title: "Low risk", risk_score: 5 }),
+      row({ id: 2, title: "High risk", repo: "acme/web", risk_score: 80 }),
+      row({ id: 3, title: "Already posted", my_status: "posted" }),
+    ]);
     render(<Dashboard version={0} />);
-    expect(await screen.findByText("Sortable orders")).toBeInTheDocument();
-    expect(screen.getAllByText("Needs a careful look", { selector: ".badge" })).toHaveLength(2);
+    const titles = async () =>
+      (await screen.findAllByRole("link")).map((a) => a.textContent).map((t) => t.replace(/^\S+ /, ""));
+    expect(await titles()).toEqual(["High risk", "Low risk"]);
+
     await user.type(screen.getByLabelText("Filter"), "web");
-    expect(screen.queryByText("Sortable orders")).toBeNull();
-    expect(screen.getByText("Other change")).toBeInTheDocument();
+    expect(await titles()).toEqual(["High risk"]);
+    await user.clear(screen.getByLabelText("Filter"));
+
+    await user.selectOptions(screen.getByLabelText("Show"), "done");
+    expect(await titles()).toEqual(["Already posted"]);
+  });
+
+  it("explains an empty list caused by filters", async () => {
+    vi.spyOn(api, "listPrs").mockResolvedValue([row({ my_status: "ignored" })]);
+    render(<Dashboard version={0} />);
+    expect(await screen.findByText("No pull requests match (1 hidden by filters).")).toBeInTheDocument();
+  });
+
+  it("shows queue position and progress", async () => {
+    vi.spyOn(api, "listPrs").mockResolvedValue([
+      row({ id: 1, title: "Waiting", risk_score: null, run: run({ status: "queued", stage: "" }), queue_position: 2 }),
+      row({ id: 2, title: "Working", risk_score: null, run: run({ status: "running", stage: "ingest" }) }),
+    ]);
+    render(<Dashboard version={0} />);
+    expect(await screen.findByText("queued (#2)")).toBeInTheDocument();
+    expect(screen.getByText("reviewing…")).toBeInTheDocument();
+  });
+
+  it("retries a failed analysis", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api, "listPrs").mockResolvedValue([
+      row({ id: 7, run: run({ status: "failed", error: "GitHubNotFoundError: Not Found" }) }),
+    ]);
+    const analyse = vi.spyOn(api, "analyse").mockResolvedValue({ run_id: 9 });
+    render(<Dashboard version={0} />);
+    expect(await screen.findByText(/GitHubNotFoundError/)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+    expect(analyse).toHaveBeenCalledWith(7);
+  });
+
+  it("sets your status, but not the ones only posting sets", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api, "listPrs").mockResolvedValue([row({ id: 4, number: 4 })]);
+    const setStatus = vi.spyOn(api, "setStatus").mockResolvedValue({});
+    render(<Dashboard version={0} />);
+    await user.selectOptions(await screen.findByLabelText("Your status for acme/shop#4"), "ignored");
+    expect(setStatus).toHaveBeenCalledWith(4, "ignored");
   });
 
   it("adds several URLs at once and shows the ones it could not parse", async () => {
@@ -31,6 +88,7 @@ describe("Dashboard", () => {
     await user.type(screen.getByLabelText("Pull request URLs"), "https://github.com/o/r/pull/1\nnope");
     await user.click(screen.getByRole("button", { name: "Analyse" }));
     expect(add).toHaveBeenCalledWith(["https://github.com/o/r/pull/1", "nope"]);
-    expect(await screen.findByText("nope: not a pull request URL")).toBeInTheDocument();
+    const alert = await screen.findByRole("alert");
+    expect(within(alert).getByText("nope: not a pull request URL")).toBeInTheDocument();
   });
 });

@@ -36,7 +36,7 @@ from prwb.pipeline.drafts import GENERATE_JOB
 from prwb.review.anchor import split_lines
 from prwb.secrets import SecretMissingError
 from prwb.services import Services
-from prwb.web.views import latest_run, latest_snapshot, list_prs, pr_detail
+from prwb.web.views import latest_run, list_prs, pr_detail, review_snapshot
 
 SSE_HEARTBEAT_SECONDS = 15.0
 MAX_FILE_BYTES = 2_000_000
@@ -178,7 +178,7 @@ def analyse(
 @router.get("/prs/{pr_id}/diff")
 def diff(pr_id: int, session: SessionDep) -> dict[str, Any]:
     _get_pr(session, pr_id)
-    snapshot = latest_snapshot(session, pr_id)
+    snapshot = review_snapshot(session, pr_id)
     if snapshot is None:
         raise HTTPException(404, "not analysed yet")
     return {
@@ -198,7 +198,7 @@ def file_content(
     side: Annotated[Literal["LEFT", "RIGHT"], Query()] = "RIGHT",
 ) -> dict[str, Any]:
     _get_pr(session, pr_id)
-    snapshot = latest_snapshot(session, pr_id)
+    snapshot = review_snapshot(session, pr_id)
     if snapshot is None:
         raise HTTPException(404, "not analysed yet")
     # Only files in this PR's diff can be read, and never secret-bearing ones.
@@ -255,7 +255,7 @@ def add_draft(
     pr_id: int, body: NewDraftBody, session: SessionDep, services: ServicesDep
 ) -> dict[str, Any]:
     _get_pr(session, pr_id)
-    snapshot = latest_snapshot(session, pr_id)
+    snapshot = review_snapshot(session, pr_id)
     if snapshot is None:
         raise HTTPException(409, "not analysed yet")
     start, end = sorted((body.start_line, body.end_line))

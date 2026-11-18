@@ -140,6 +140,14 @@ label.block { display: block; margin: 0.5rem 0; }
 .state.failed { color: var(--high); }
 .state.running, .state.queued { color: var(--warn); }
 .state.done { color: var(--ok); }
+.risk { display: inline-block; min-width: 2.2rem; text-align: center; border-radius: 6px; padding: 0 0.3rem; font-weight: 600; }
+.risk-high { background: var(--del-num); color: var(--high); }
+.risk-medium { background: var(--select-bg); color: var(--warn); }
+.risk-low { background: var(--add-num); color: var(--ok); }
+.filters { display: flex; gap: 0.75rem; flex-wrap: wrap; align-items: center; }
+.filters select { font: inherit; padding: 0.25rem; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); color: var(--fg); }
+.sort-button { border: none; background: none; padding: 0; font-weight: 600; color: var(--fg); }
+.risk-parts { list-style: none; padding: 0; margin: 0.25rem 0; display: flex; gap: 0.75rem; flex-wrap: wrap; font-size: 0.85em; color: var(--fg-muted); }
 
 .pr-table { width: 100%; border-collapse: collapse; }
 .pr-table th, .pr-table td { text-align: left; padding: 0.45rem 0.5rem; border-bottom: 1px solid var(--border); vertical-align: top; }

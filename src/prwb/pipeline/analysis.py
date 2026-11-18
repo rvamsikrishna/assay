@@ -15,6 +15,7 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from prwb.analysis.context_pack import OVER_BUDGET
+from prwb.analysis.risk import risk_score
 from prwb.analysis.secret_scan import mask_secrets
 from prwb.analysis.signals import compute_signals
 from prwb.db.engine import session_scope
@@ -575,9 +576,10 @@ def stage_verdict(services: Services, run_id: int) -> None:
         if pr is None:  # pragma: no cover - foreign key
             raise PipelineError("pull request missing")
         pr.verdict = verdict
-        pr.severity_counts = dict(
-            Counter(f.severity.value for f in run.findings if f.state is FindingState.OPEN)
-        )
+        open_severities = [f.severity.value for f in run.findings if f.state is FindingState.OPEN]
+        pr.severity_counts = dict(Counter(open_severities))
+        snapshot = session.get(PrSnapshot, run.snapshot_id) if run.snapshot_id else None
+        pr.risk_score = risk_score(snapshot.signals if snapshot else {}, open_severities)
         if pr.my_status is MyStatus.NEW:
             pr.my_status = MyStatus.ANALYSED
 

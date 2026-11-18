@@ -31,6 +31,10 @@ export interface PrSummary {
   my_status: string;
   verdict: Verdict | null;
   severity_counts: Partial<Record<Severity, number>>;
+  /** 0-100, rule-based; null until analysed. */
+  risk_score: number | null;
+  /** Place among analyses waiting to start; null when not waiting. */
+  queue_position: number | null;
   ci_status: string | null;
   additions: number;
   deletions: number;
@@ -124,6 +128,7 @@ export interface PrDetail {
     review_body: string;
   };
   done_run: RunView | null;
+  risk: { reason: string; points: number }[];
   snapshot: {
     id: number;
     head_sha: string;
