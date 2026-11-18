@@ -120,9 +120,10 @@ export function ChatPanel({ prId, repoId, repoName, version, diffPaths, context,
   const renderCode = (code: string) => {
     const citation = parseCitation(code);
     if (citation === null) return null;
-    if (!diffPaths.has(citation.path)) {
+    const otherRepo = citation.repo !== null && citation.repo !== repoName.toLowerCase();
+    if (otherRepo || !diffPaths.has(citation.path)) {
       return (
-        <code className="citation outside" title="Not in this PR's diff">
+        <code className="citation outside" title={otherRepo ? `In ${citation.repo ?? ""}` : "Not in this PR's diff"}>
           {code}
         </code>
       );

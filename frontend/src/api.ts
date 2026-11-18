@@ -4,8 +4,10 @@ import type {
   ChatContext,
   CommitInfo,
   Note,
+  RelatedView,
   RepoDetail,
   RepoSummary,
+  ServiceLinkView,
   ChatView,
   DiffResponse,
   FileContent,
@@ -135,6 +137,17 @@ export const contextApi = {
     request<Note>("POST", "/api/notes", { repo_id: repoId, text, origin }),
   editNote: (id: number, text: string) => request<Note>("PATCH", `/api/notes/${id}`, { text }),
   deleteNote: (id: number) => request<unknown>("DELETE", `/api/notes/${id}`),
+};
+
+export const relatedApi = {
+  get: (prId: number) => request<RelatedView>("GET", `/api/prs/${prId}/related`),
+  link: (prIds: number[], relation: "cross-service" | "stacked", formedBy: "suggested" | "manual") =>
+    request<unknown>("POST", "/api/groups", { pr_ids: prIds, relation, formed_by: formedBy }),
+  leave: (prId: number) => request<unknown>("DELETE", `/api/prs/${prId}/group`),
+  serviceLinks: () => request<ServiceLinkView[]>("GET", "/api/service-links"),
+  addServiceLink: (link: { from_repo: string; to_repo: string; kind: ServiceLinkView["kind"]; hint: string }) =>
+    request<ServiceLinkView>("POST", "/api/service-links", link),
+  deleteServiceLink: (id: number) => request<unknown>("DELETE", `/api/service-links/${id}`),
 };
 
 export function eventsUrl(since: number): string {

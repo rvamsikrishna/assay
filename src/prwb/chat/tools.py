@@ -7,13 +7,17 @@ pack), caps its output, and reports problems as tool errors the model can react 
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
 from prwb.analysis.paths import is_secret_path
 from prwb.analysis.secret_scan import mask_secrets
 from prwb.git.mirror import Mirror, MirrorError
+from prwb.git.runner import GitError
+from prwb.github.rest import GitHubError
 from prwb.review.anchor import split_lines
+from prwb.secrets import SecretError
 
 MAX_READ_LINES = 400
 MAX_LINE_CHARS = 400
@@ -31,6 +35,14 @@ def _strict(properties: dict[str, Any], required: list[str]) -> dict[str, Any]:
     }
 
 
+_REPO = {
+    "type": "string",
+    "description": (
+        "owner/name of another repository listed as readable; empty for this PR's repository."
+    ),
+}
+
+
 TOOL_DEFINITIONS: list[dict[str, Any]] = [
     {
         "name": "read_file",
@@ -46,8 +58,9 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
                 "start_line": {"type": "integer", "description": "First line, from 1."},
                 "end_line": {"type": "integer", "description": "Last line, inclusive."},
                 "version": {"type": "string", "enum": ["head", "base"]},
+                "repo": _REPO,
             },
-            ["path", "start_line", "end_line", "version"],
+            ["path", "start_line", "end_line", "version", "repo"],
         ),
         "strict": True,
     },
@@ -69,8 +82,9 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
                     "type": "string",
                     "description": "Limit to a directory or file; empty for the whole repository.",
                 },
+                "repo": _REPO,
             },
-            ["query", "regex", "path_prefix"],
+            ["query", "regex", "path_prefix", "repo"],
         ),
         "strict": True,
     },
@@ -81,8 +95,11 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
             f"At most {MAX_LIST_FILES} paths."
         ),
         "input_schema": _strict(
-            {"path_prefix": {"type": "string", "description": "Directory; empty for the root."}},
-            ["path_prefix"],
+            {
+                "path_prefix": {"type": "string", "description": "Directory; empty for the root."},
+                "repo": _REPO,
+            },
+            ["path_prefix", "repo"],
         ),
         "strict": True,
     },
@@ -101,36 +118,87 @@ def _clip(line: str) -> str:
     return line if len(line) <= MAX_LINE_CHARS else line[:MAX_LINE_CHARS] + " …"
 
 
+@dataclass(frozen=True)
+class RepoTarget:
+    """A repository the tools can read, at a fixed commit."""
+
+    mirror: Mirror
+    head_sha: str
+    # None where there is no "before" version (a repository read at its default branch).
+    base_sha: str | None
+
+
+# Resolves another repository on first use; it may fetch, so it runs only when asked for.
+Resolver = Callable[[], RepoTarget]
+
+
 class ChatTools:
-    def __init__(self, mirror: Mirror, head_sha: str, base_sha: str) -> None:
-        self._mirror = mirror
-        self._head = head_sha
-        self._base = base_sha
+    def __init__(
+        self,
+        mirror: Mirror,
+        head_sha: str,
+        base_sha: str,
+        *,
+        others: dict[str, Resolver] | None = None,
+    ) -> None:
+        self._primary = RepoTarget(mirror, head_sha, base_sha)
+        self._resolvers = {name.lower(): resolve for name, resolve in (others or {}).items()}
+        self._resolved: dict[str, RepoTarget] = {}
+
+    def _target(self, tool_input: dict[str, Any]) -> tuple[RepoTarget, str]:
+        """The repository a call is about, and a label prefix for the activity log."""
+        name = str(tool_input.get("repo") or "").strip().lower()
+        if not name:
+            return self._primary, ""
+        if name not in self._resolvers:
+            readable = ", ".join(sorted(self._resolvers)) or "none"
+            raise ValueError(
+                f"{name} is not readable here. Other readable repositories: {readable}"
+            )
+        if name not in self._resolved:
+            self._resolved[name] = self._resolvers[name]()
+        return self._resolved[name], f"{name}: "
 
     def run(self, name: str, tool_input: dict[str, Any]) -> ToolOutcome:
         """Run one tool call. Output is masked here, before it can reach the model."""
         try:
+            target, prefix = self._target(tool_input)
             if name == "read_file":
-                outcome = self._read_file(tool_input)
+                outcome = self._read_file(target, tool_input)
             elif name == "search_code":
-                outcome = self._search(tool_input)
+                outcome = self._search(target, tool_input)
             elif name == "list_files":
-                outcome = self._list(tool_input)
+                outcome = self._list(target, tool_input)
             else:
                 outcome = ToolOutcome(f"Unknown tool {name!r}.", True, f"unknown tool {name}")
-        except (MirrorError, KeyError, TypeError, ValueError) as exc:
+            outcome = ToolOutcome(outcome.text, outcome.is_error, prefix + outcome.summary)
+        except (
+            MirrorError,
+            GitError,
+            GitHubError,
+            SecretError,
+            KeyError,
+            TypeError,
+            ValueError,
+        ) as exc:
             outcome = ToolOutcome(f"Error: {exc}", True, f"{name} failed")
         return ToolOutcome(mask_secrets(outcome.text), outcome.is_error, outcome.summary)
 
-    def _read_file(self, tool_input: dict[str, Any]) -> ToolOutcome:
+    def _read_file(self, target: RepoTarget, tool_input: dict[str, Any]) -> ToolOutcome:
         path = str(tool_input["path"]).strip().lstrip("/")
         version = "base" if tool_input.get("version") == "base" else "head"
         if is_secret_path(path):
             return ToolOutcome(
                 f"Refused: {path} may hold secrets and is never read.", True, f"refused {path}"
             )
-        sha = self._base if version == "base" else self._head
-        content = self._mirror.read_file(sha, path, max_bytes=READ_MAX_BYTES)
+        if version == "base" and target.base_sha is None:
+            return ToolOutcome(
+                "That repository is read at its default branch; there is no base version.",
+                True,
+                f"{path}: no base version",
+            )
+        sha = target.base_sha if version == "base" and target.base_sha else target.head_sha
+        content = target.mirror.read_file(sha, path, max_bytes=READ_MAX_BYTES)
         if content is None:
             return ToolOutcome(
                 f"{path} does not exist at the {version} commit, or is too large.",
@@ -153,12 +221,12 @@ class ChatTools:
         label = f"read {path}:{start}-{end}" + (" (base)" if version == "base" else "")
         return ToolOutcome(header + body + more, False, label)
 
-    def _search(self, tool_input: dict[str, Any]) -> ToolOutcome:
+    def _search(self, target: RepoTarget, tool_input: dict[str, Any]) -> ToolOutcome:
         query = str(tool_input["query"])
         regex = bool(tool_input.get("regex", False))
         prefix = str(tool_input.get("path_prefix") or "")
-        hits, truncated = self._mirror.grep(
-            self._head, query, regex=regex, prefix=prefix, limit=MAX_GREP_HITS
+        hits, truncated = target.mirror.grep(
+            target.head_sha, query, regex=regex, prefix=prefix, limit=MAX_GREP_HITS
         )
         visible = [h for h in hits if not is_secret_path(h.path)]
         label = f"searched {json.dumps(query)}" + (f" in {prefix}" if prefix else "")
@@ -169,9 +237,9 @@ class ChatTools:
             lines.append(f"(stopped at {MAX_GREP_HITS} matches; narrow the search)")
         return ToolOutcome("\n".join(lines), False, f"{label}: {len(visible)} matches")
 
-    def _list(self, tool_input: dict[str, Any]) -> ToolOutcome:
+    def _list(self, target: RepoTarget, tool_input: dict[str, Any]) -> ToolOutcome:
         prefix = str(tool_input.get("path_prefix") or "")
-        paths, truncated = self._mirror.list_files(self._head, prefix, limit=MAX_LIST_FILES)
+        paths, truncated = target.mirror.list_files(target.head_sha, prefix, limit=MAX_LIST_FILES)
         label = f"listed {prefix or 'the repository'}"
         if not paths:
             return ToolOutcome("No files there.", False, label + ": empty")

@@ -1,13 +1,58 @@
 import { useState } from "react";
 
-import { contextApi } from "../api";
+import { contextApi, relatedApi } from "../api";
 import { NotesEditor } from "../components/NotesEditor";
+import { ServiceLinkList } from "../components/Related";
 import { errorMessage } from "../lib/format";
 import { navigate, useResource } from "../lib/hooks";
+
+function AddServiceLink({ onAdded }: { onAdded: () => void }) {
+  const [from, setFrom] = useState("");
+  const [to, setTo] = useState("");
+  const [kind, setKind] = useState<"http" | "queue" | "library">("http");
+  const [hint, setHint] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const ready = from.includes("/") && to.includes("/");
+  return (
+    <div className="add-link">
+      <input aria-label="From repository" placeholder="owner/caller" value={from} onChange={(e) => { setFrom(e.target.value); }} />
+      <span> → </span>
+      <input aria-label="To repository" placeholder="owner/callee" value={to} onChange={(e) => { setTo(e.target.value); }} />
+      <select aria-label="Kind" value={kind} onChange={(e) => { setKind(e.target.value as typeof kind); }}>
+        <option value="http">HTTP</option>
+        <option value="queue">queue</option>
+        <option value="library">library</option>
+      </select>
+      <input aria-label="Via" placeholder="PAYMENTS_URL or topic name" value={hint} onChange={(e) => { setHint(e.target.value); }} />
+      <button
+        type="button"
+        disabled={!ready}
+        onClick={() => {
+          setError(null);
+          relatedApi.addServiceLink({ from_repo: from.trim(), to_repo: to.trim(), kind, hint }).then(
+            () => {
+              setFrom("");
+              setTo("");
+              setHint("");
+              onAdded();
+            },
+            (err: unknown) => {
+              setError(errorMessage(err));
+            },
+          );
+        }}
+      >
+        Add link
+      </button>
+      {error && <span className="error small"> {error}</span>}
+    </div>
+  );
+}
 
 export function Settings({ version }: { version: number }) {
   const notes = useResource(() => contextApi.workspaceNotes(), String(version));
   const repos = useResource(() => contextApi.repos(), String(version));
+  const links = useResource(() => relatedApi.serviceLinks(), String(version));
 
   return (
     <main className="page settings">
@@ -18,6 +63,15 @@ export function Settings({ version }: { version: number }) {
         </p>
         {notes.error && <p className="error">{notes.error}</p>}
         <NotesEditor notes={notes.data ?? []} repoId={null} onChanged={notes.reload} />
+      </section>
+      <section>
+        <h2>Service map</h2>
+        <p className="muted small">
+          Which repository another one reaches, and through what: a URL setting, a queue topic or a shared library. Chat
+          reads across these links.
+        </p>
+        <ServiceLinkList links={links.data ?? []} onChanged={links.reload} />
+        <AddServiceLink onAdded={links.reload} />
       </section>
       <section>
         <h2>Repositories</h2>

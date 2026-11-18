@@ -153,6 +153,8 @@ class Repo(Base):
     local_clone_path: Mapped[str | None] = mapped_column(String(1000))
     instructions: Mapped[str] = mapped_column(Text, default="")
     strictness: Mapped[str] = mapped_column(String(32), default="normal")
+    # Learned from GitHub when the repository is first read outside a PR (service map reads).
+    default_branch: Mapped[str | None] = mapped_column(String(255))
     created_at: Mapped[datetime] = mapped_column(default=utcnow)
 
     pull_requests: Mapped[list[PullRequest]] = relationship(back_populates="repo")
@@ -373,6 +375,50 @@ class KnowledgeNote(Base):
     origin: Mapped[str] = mapped_column(String(16), default="written")
     created_at: Mapped[datetime] = mapped_column(default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(default=utcnow, onupdate=utcnow)
+
+
+class PrGroup(Base):
+    """A change set: related PRs across repositories, or a PR stacked on another PR's branch."""
+
+    __tablename__ = "pr_groups"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(default=LOCAL_USER_ID)
+    name: Mapped[str] = mapped_column(String(200), default="")
+    # "cross-service" or "stacked"
+    relation: Mapped[str] = mapped_column(String(32), default="cross-service")
+    # "suggested" when confirmed from a suggestion, "manual" otherwise
+    formed_by: Mapped[str] = mapped_column(String(16), default="manual")
+    created_at: Mapped[datetime] = mapped_column(default=utcnow)
+
+    members: Mapped[list[PrGroupMember]] = relationship(
+        order_by="PrGroupMember.id", cascade="all, delete-orphan"
+    )
+
+
+class PrGroupMember(Base):
+    __tablename__ = "pr_group_members"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    group_id: Mapped[int] = mapped_column(ForeignKey("pr_groups.id"))
+    # A PR is in at most one group.
+    pr_id: Mapped[int] = mapped_column(ForeignKey("pull_requests.id"), unique=True)
+
+
+class ServiceLink(Base):
+    """The service map: "from_repo reaches to_repo through `hint`" (a URL setting, a topic...)."""
+
+    __tablename__ = "service_links"
+    __table_args__ = (UniqueConstraint("from_repo_id", "to_repo_id", "hint"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(default=LOCAL_USER_ID)
+    from_repo_id: Mapped[int] = mapped_column(ForeignKey("repos.id"))
+    to_repo_id: Mapped[int] = mapped_column(ForeignKey("repos.id"))
+    # "http", "queue" or "library"
+    kind: Mapped[str] = mapped_column(String(16), default="http")
+    hint: Mapped[str] = mapped_column(String(300), default="")
+    created_at: Mapped[datetime] = mapped_column(default=utcnow)
 
 
 class RawFinding(Base):

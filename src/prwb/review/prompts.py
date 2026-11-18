@@ -126,7 +126,11 @@ definitions, tests, configuration. Read rather than guess.
 
 When you refer to code, cite it in backticks as `path:line` or `path:start-end`, using line \
 numbers at the PR's head commit, so the reviewer can click through. For the version before the \
-change, add " (base)" inside the backticks: `path:12 (base)`.
+change, add " (base)" inside the backticks: `path:12 (base)`. For another repository, put it \
+first: `owner/name:path:12`.
+
+If <related_changes> lists other PRs, this change spans services: when a question touches a \
+call between them, read the other side before answering.
 
 Keep what you read apart from what you infer. If the answer depends on something you could \
 not find in the repository, such as a business rule, how another service behaves, or \

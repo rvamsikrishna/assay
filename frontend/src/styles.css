@@ -259,6 +259,12 @@ code.citation.outside { color: var(--fg-muted); }
 .remember { border-top: 1px dashed var(--border); margin-top: 0.4rem; padding-top: 0.4rem; }
 .repo-list li { margin: 0.3rem 0; }
 .settings section { margin-bottom: 1.5rem; max-width: 60rem; }
+.related { border-top: 1px solid var(--border); margin-top: 1rem; padding-top: 0.75rem; }
+.related ul { padding-left: 1.2rem; }
+.related li { margin: 0.25rem 0; }
+.map-form input, .add-link input { font: inherit; padding: 0.15rem 0.35rem; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); color: var(--fg); }
+.add-link { display: flex; gap: 0.4rem; flex-wrap: wrap; align-items: center; }
+.add-link select { font: inherit; padding: 0.15rem; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); color: var(--fg); }
 .outside-diff { padding: 0.5rem; border-top: 1px solid var(--border); }
 .no-newline { color: var(--fg-muted); }
 

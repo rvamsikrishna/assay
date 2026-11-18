@@ -219,6 +219,25 @@ test.describe.serial("review a pull request end to end", () => {
     await expect(page.getByText("1 PR · 1 note · has instructions")).toBeVisible();
   });
 
+  test("links a PR in another service from a suggestion", async ({ page }) => {
+    await page.goto("/");
+    await page.getByLabel("Pull request URLs").fill("https://github.com/acme/ledger/pull/9");
+    await page.getByRole("button", { name: "Analyse" }).click();
+    await expect(page.getByRole("row", { name: /acme\/ledger#9/ }).locator(".state.done")).toHaveText("analysed");
+
+    await page.getByRole("row", { name: /acme\/shop#1/ }).getByRole("link").click();
+    const related = page.getByRole("region", { name: "Related changes" });
+    await expect(related.getByText(/same ticket PAY-7/)).toBeVisible();
+    await related.getByRole("button", { name: "Link" }).click();
+    await expect(related.getByText("One change across services", { exact: false })).toBeVisible();
+    await expect(related.getByRole("link", { name: /acme\/ledger#9/ })).toBeVisible();
+
+    // The link shows from the other side too.
+    await related.getByRole("link", { name: /acme\/ledger#9/ }).click();
+    await expect(page.getByRole("heading", { name: /PAY-7 Read totals in cents/ })).toBeVisible();
+    await expect(page.getByRole("region", { name: "Related changes" }).getByText("acme/shop#1")).toBeVisible();
+  });
+
   test("generates, previews and posts a review", async ({ page }) => {
     await page.goto("/");
     await page.getByRole("row", { name: /acme\/shop#1/ }).getByRole("link").click();

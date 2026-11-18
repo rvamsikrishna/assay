@@ -46,7 +46,7 @@ describe("ChatPanel", () => {
     expect(screen.getByText("conversation cost $0.012")).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "api.py:6" }));
-    expect(props.onOpenCitation).toHaveBeenCalledWith({ path: "api.py", start: 6, end: 6, side: "RIGHT" });
+    expect(props.onOpenCitation).toHaveBeenCalledWith({ repo: null, path: "api.py", start: 6, end: 6, side: "RIGHT" });
     // Outside the diff: shown, but not a link.
     expect(screen.queryByRole("button", { name: "lib/other.py:2" })).toBeNull();
     expect(screen.getByText("lib/other.py:2")).toHaveAttribute("title", "Not in this PR's diff");

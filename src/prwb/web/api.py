@@ -15,6 +15,7 @@ from sqlalchemy.orm import Session
 
 from prwb.analysis.mechanical import classify as classify_mechanical
 from prwb.analysis.paths import is_secret_path, language
+from prwb.analysis.related import find_references
 from prwb.chat.conversation import ChatError, ask
 from prwb.db.engine import session_scope
 from prwb.db.models import (
@@ -31,6 +32,7 @@ from prwb.db.models import (
     PullRequest,
     Repo,
     ReviewEvent,
+    ServiceLink,
     Side,
 )
 from prwb.git.diff_parse import DiffFile, DiffSide
@@ -38,6 +40,15 @@ from prwb.git.mirror import Mirror, MirrorError
 from prwb.github.posting import PostingBlockedError, ReviewPlan, plan_review, post_review
 from prwb.github.rest import GitHubError
 from prwb.github.urls import PrUrlError, parse_pr_ref
+from prwb.groups import (
+    GroupError,
+    ensure_repo,
+    group_of,
+    link,
+    links_for,
+    suggestions,
+    unlink,
+)
 from prwb.pipeline.analysis import get_or_create_pr, queue_analysis
 from prwb.pipeline.common import (
     SnapshotView,
@@ -630,6 +641,159 @@ def delete_note(note_id: int, session: SessionDep, services: ServicesDep) -> dic
     session.commit()
     _changed(services)
     return {"deleted": note_id}
+
+
+def _pr_brief(pr: PullRequest, current_id: int | None = None) -> dict[str, Any]:
+    return {
+        "id": pr.id,
+        "repo": pr.repo.full_name,
+        "number": pr.number,
+        "title": pr.title,
+        "url": pr.url,
+        "head_ref": pr.head_ref,
+        "base_ref": pr.base_ref,
+        "state": pr.state,
+        "verdict": pr.verdict.value if pr.verdict else None,
+        "my_status": pr.my_status.value,
+        "is_current": pr.id == current_id,
+    }
+
+
+def _link_view(session: Session, link: ServiceLink) -> dict[str, Any]:
+    source, target = session.get(Repo, link.from_repo_id), session.get(Repo, link.to_repo_id)
+    return {
+        "id": link.id,
+        "from_repo": source.full_name if source else "?",
+        "to_repo": target.full_name if target else "?",
+        "kind": link.kind,
+        "hint": link.hint,
+    }
+
+
+@router.get("/prs/{pr_id}/related")
+def related(pr_id: int, session: SessionDep) -> dict[str, Any]:
+    pr = _get_pr(session, pr_id)
+    group = group_of(session, pr_id)
+    members = []
+    if group is not None:
+        for member in group.members:
+            other = session.get(PullRequest, member.pr_id)
+            if other is not None:
+                members.append(_pr_brief(other, pr_id))
+    links = links_for(session, pr.repo_id)
+    mapped_hints = {link.hint for link in links if link.from_repo_id == pr.repo_id}
+    snapshot = review_snapshot(session, pr_id)
+    references = find_references(DiffFile.from_json(f) for f in snapshot.files) if snapshot else []
+    candidates = {p.id: p for p in session.scalars(select(PullRequest))}
+    return {
+        "group": {
+            "id": group.id,
+            "relation": group.relation,
+            "formed_by": group.formed_by,
+            "members": members,
+        }
+        if group
+        else None,
+        "suggestions": [
+            {"pr": _pr_brief(candidates[s.pr_id]), "relation": s.relation, "reasons": s.reasons}
+            for s in suggestions(session, pr)
+            if s.pr_id in candidates
+        ],
+        "references": [
+            {
+                "kind": r.kind,
+                "value": r.value,
+                "path": r.path,
+                "line": r.line,
+                "mapped": r.value in mapped_hints,
+            }
+            for r in references
+        ],
+        "service_links": [_link_view(session, link) for link in links],
+    }
+
+
+class GroupBody(BaseModel):
+    pr_ids: list[int] = Field(min_length=2, max_length=20)
+    relation: Literal["cross-service", "stacked"] = "cross-service"
+    formed_by: Literal["suggested", "manual"] = "manual"
+
+
+@router.post("/groups")
+def create_group(body: GroupBody, session: SessionDep, services: ServicesDep) -> dict[str, Any]:
+    try:
+        group = link(session, body.pr_ids, relation=body.relation, formed_by=body.formed_by)
+    except GroupError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    session.commit()
+    _changed(services)
+    return {"id": group.id, "pr_ids": [m.pr_id for m in group.members]}
+
+
+@router.delete("/prs/{pr_id}/group")
+def leave_group(pr_id: int, session: SessionDep, services: ServicesDep) -> dict[str, Any]:
+    _get_pr(session, pr_id)
+    try:
+        unlink(session, pr_id)
+    except GroupError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    session.commit()
+    _changed(services)
+    return {"pr_id": pr_id, "grouped": False}
+
+
+class ServiceLinkBody(BaseModel):
+    from_repo: str = Field(min_length=3, max_length=200)
+    to_repo: str = Field(min_length=3, max_length=200)
+    kind: Literal["http", "queue", "library"] = "http"
+    hint: str = Field(default="", max_length=300)
+
+
+@router.get("/service-links")
+def service_links(session: SessionDep) -> list[dict[str, Any]]:
+    return [
+        _link_view(session, link)
+        for link in session.scalars(select(ServiceLink).order_by(ServiceLink.id))
+    ]
+
+
+@router.post("/service-links")
+def add_service_link(
+    body: ServiceLinkBody, session: SessionDep, services: ServicesDep
+) -> dict[str, Any]:
+    try:
+        source = ensure_repo(session, services, body.from_repo)
+        target = ensure_repo(session, services, body.to_repo)
+    except GroupError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    if source.id == target.id:
+        raise HTTPException(422, "a repository cannot be linked to itself")
+    hint = body.hint.strip()
+    existing = session.scalar(
+        select(ServiceLink).where(
+            ServiceLink.from_repo_id == source.id,
+            ServiceLink.to_repo_id == target.id,
+            ServiceLink.hint == hint,
+        )
+    )
+    link_row = existing or ServiceLink(
+        from_repo_id=source.id, to_repo_id=target.id, kind=body.kind, hint=hint
+    )
+    session.add(link_row)
+    session.commit()
+    _changed(services)
+    return _link_view(session, link_row)
+
+
+@router.delete("/service-links/{link_id}")
+def delete_service_link(link_id: int, session: SessionDep, services: ServicesDep) -> dict[str, Any]:
+    link_row = session.get(ServiceLink, link_id)
+    if link_row is None:
+        raise HTTPException(404, "service link not found")
+    session.delete(link_row)
+    session.commit()
+    _changed(services)
+    return {"deleted": link_id}
 
 
 @router.get("/events")

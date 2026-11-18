@@ -138,6 +138,13 @@ class GitHubReader:
             for item in self._rest.paginate(path)
         ]
 
+    def default_branch(self, owner: str, repo: str) -> str:
+        data = self._rest.get_json(f"/repos/{owner}/{repo}")
+        branch = data.get("default_branch")
+        if not isinstance(branch, str) or not branch:
+            raise ValueError(f"{owner}/{repo} has no default branch")
+        return branch
+
     def current_login(self) -> str:
         return _login(self._rest.get_json("/user"))
 

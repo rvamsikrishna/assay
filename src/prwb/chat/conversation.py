@@ -17,6 +17,7 @@ from prwb.chat.tools import TOOL_DEFINITIONS, ChatTools
 from prwb.db.engine import session_scope
 from prwb.db.models import ChatMessage, Conversation, Job, JobStatus
 from prwb.git.diff_parse import DiffSide
+from prwb.groups import chat_scope
 from prwb.llm.gateway import LlmError, SystemBlock, ToolTurnRequest
 from prwb.pipeline.common import (
     LineReader,
@@ -136,13 +137,18 @@ def answer(services: Services, conversation_id: int) -> None:
         if conversation is None:
             raise PipelineError(f"conversation {conversation_id} not found")
         view = load_snapshot_view(session, conversation.snapshot_id)
-    # Byte-identical to the review's context pack, so it is read from the prompt cache.
+        # Linked PRs and the service map: what else this chat may read, and how to describe it.
+        scope = chat_scope(session, services, view.pr_id)
+    # Byte-identical to the review's context pack, so it is read from the prompt cache. The
+    # related-changes text goes in the second block, which is small and not cached.
     pack = context_pack_for(services, view)
     system = [
         SystemBlock(SHARED_PREAMBLE + "\n" + pack.text, cache=True),
-        SystemBlock(CHAT),
+        SystemBlock(CHAT + ("\n" + scope.text if scope.text else "")),
     ]
-    tools = ChatTools(local_mirror(services, view), view.head_sha, view.merge_base_sha)
+    tools = ChatTools(
+        local_mirror(services, view), view.head_sha, view.merge_base_sha, others=scope.others
+    )
 
     for round_number in range(MAX_TOOL_ROUNDS):
         with session_scope(services.sessions) as session:

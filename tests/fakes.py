@@ -70,6 +70,8 @@ class FakeGitHub:
         self.fail_next: list[httpx2.Response] = []
         self.next_review_id = 1000
         self.next_comment_id = 5000
+        # owner/name -> default branch, for GET /repos/{owner}/{repo}
+        self.repos: dict[str, str] = {}
 
     def add_pull(self, pull: FakePull) -> FakePull:
         self.pulls[(pull.owner.lower(), pull.repo.lower(), pull.number)] = pull
@@ -90,6 +92,15 @@ class FakeGitHub:
         path = request.url.path
         if path == "/user":
             return httpx2.Response(200, json={"login": self.login})
+
+        repo_match = re.fullmatch(r"/repos/([^/]+)/([^/]+)", path)
+        if repo_match:
+            name = f"{repo_match[1]}/{repo_match[2]}".lower()
+            if name not in self.repos:
+                return httpx2.Response(404, json={"message": "Not Found"})
+            return httpx2.Response(
+                200, json={"full_name": name, "default_branch": self.repos[name]}
+            )
 
         match = re.fullmatch(r"/repos/([^/]+)/([^/]+)/pulls/(\d+)(/.*)?", path)
         if match:

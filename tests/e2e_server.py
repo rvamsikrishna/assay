@@ -21,6 +21,8 @@ from prwb.config import default_static_dir
 from prwb.jobs import Worker
 from prwb.web.app import create_app
 from prwb.web.security import SecurityConfig
+from tests.fakes import FakePull
+from tests.gitutil import WorkRepo
 from tests.harness import Harness, Scenario
 
 
@@ -47,6 +49,30 @@ def main() -> None:
             "html_url": "https://github.com/acme/shop/pull/1#discussion_r77",
         }
     ]
+    # A second service in the same change (ticket PAY-7), for linking PRs across repositories.
+    harness.pull.title = "PAY-7 Sortable orders"
+    ledger = WorkRepo(args.data / "ledger")
+    ledger.write("ledger/consumer.py", "def on_order_created(event):\n    return event['total']\n")
+    ledger_base = ledger.commit("base")
+    ledger.checkout_new("pay-7")
+    ledger.write(
+        "ledger/consumer.py", "def on_order_created(event):\n    return event['total_cents']\n"
+    )
+    ledger_head = ledger.commit("read cents")
+    ledger.checkout("main")
+    ledger.git("update-ref", "refs/pull/9/head", ledger_head)
+    harness.github.add_pull(
+        FakePull(
+            "acme",
+            "ledger",
+            9,
+            head_sha=ledger_head,
+            base_sha=ledger_base,
+            title="PAY-7 Read totals in cents",
+        )
+    )
+    remotes = {"shop": str(harness.remote.path), "ledger": str(ledger.path)}
+    harness.services.remote_url = lambda _owner, repo: remotes[repo]
     services = harness.services
     worker = Worker(services, poll_seconds=0.2)
     token = secrets.token_urlsafe(24)

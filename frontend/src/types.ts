@@ -246,6 +246,35 @@ export interface RepoDetail {
   notes: Note[];
 }
 
+export interface PrBrief {
+  id: number;
+  repo: string;
+  number: number;
+  title: string;
+  url: string;
+  head_ref: string;
+  base_ref: string;
+  state: string;
+  verdict: Verdict | null;
+  my_status: string;
+  is_current: boolean;
+}
+
+export interface ServiceLinkView {
+  id: number;
+  from_repo: string;
+  to_repo: string;
+  kind: "http" | "queue" | "library";
+  hint: string;
+}
+
+export interface RelatedView {
+  group: { id: number; relation: string; formed_by: string; members: PrBrief[] } | null;
+  suggestions: { pr: PrBrief; relation: "cross-service" | "stacked"; reasons: string[] }[];
+  references: { kind: "http" | "queue"; value: string; path: string; line: number; mapped: boolean }[];
+  service_links: ServiceLinkView[];
+}
+
 export interface ChatContext {
   path: string;
   side: Side;

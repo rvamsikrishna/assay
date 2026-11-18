@@ -7,6 +7,7 @@ import { RiskBadge, RunState, VerdictBadge } from "../components/Badges";
 import { DiffView, type DiffFocus } from "../components/DiffView";
 import { Markdown } from "../components/Markdown";
 import { Overview } from "../components/Overview";
+import { Related } from "../components/Related";
 import { ReviewPanel } from "../components/ReviewPanel";
 import { navigate, useResource } from "../lib/hooks";
 import { useKeys } from "../lib/keys";
@@ -186,13 +187,16 @@ export function PrPage({ prId, version }: { prId: number; version: number }) {
         </div>
       )}
       {tab === "overview" && (
-        <Overview
-          detail={data}
-          onOpenFile={(path) => {
-            setFocus({ path, side: "RIGHT", line: null, nonce: Date.now() });
-            setTab("changes");
-          }}
-        />
+        <>
+          <Overview
+            detail={data}
+            onOpenFile={(path) => {
+              setFocus({ path, side: "RIGHT", line: null, nonce: Date.now() });
+              setTab("changes");
+            }}
+          />
+          <Related prId={prId} repo={pr.repo} version={version} />
+        </>
       )}
       {tab === "assessment" && <Assessment detail={data} onChanged={detail.reload} onShowInDiff={showInDiff} />}
       {tab === "changes" &&

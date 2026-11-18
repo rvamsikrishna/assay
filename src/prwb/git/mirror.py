@@ -255,3 +255,14 @@ class Mirror:
     def commit_diff(self, sha: str) -> list[DiffFile]:
         """One commit's own changes, against its first parent."""
         return self.diff(git_text(["rev-parse", f"{check_sha(sha)}^1"], git_dir=self.path), sha)
+
+    def fetch_branch(self, branch: str) -> str:
+        """Fetch a branch from the remote and return its tip."""
+        name = check_branch(branch)
+        ref = f"refs/prwb/branches/{name}"
+        run_git(
+            ["fetch", "--no-tags", "--quiet", "origin", f"+refs/heads/{name}:{ref}"],
+            git_dir=self.path,
+            env=self.env,
+        )
+        return check_sha(git_text(["rev-parse", ref], git_dir=self.path))
