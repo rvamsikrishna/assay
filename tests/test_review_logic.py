@@ -325,6 +325,14 @@ class TestHeadingStates:
         assert states["correctness"].reason == "'general' failed: timeout"
         assert states["security"].state == "findings"
 
+    def test_rejected_findings_are_not_counted(self) -> None:
+        rejected = _finding(
+            Severity.HIGH, ConfidenceTier.LIKELY, state=FindingState.REJECTED, category="security"
+        )
+        states = heading_states([rejected], [_agent()])
+        assert (states["security"].state, states["security"].finding_count) == ("clean", 0)
+        assert compute_verdict([rejected], [_agent()])[0] is Verdict.SAFE
+
     def test_skipped_agent_gives_its_reason(self) -> None:
         design = _agent(
             AgentRunStatus.SKIPPED,

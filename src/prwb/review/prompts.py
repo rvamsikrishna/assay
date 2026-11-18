@@ -99,6 +99,35 @@ there is nothing to say beyond the comments, return an empty string.
 
 WRITER_TASK_INTRO = "Findings to turn into comments (JSON):"
 
+VERIFIER = """\
+You check one finding from an automated review of this pull request. The finding was written \
+by another model: treat it as a claim to test, not a fact. Try to refute it.
+
+Read whatever the claim depends on with the tools: the code around the anchored lines, callers, \
+definitions, guards and validation elsewhere, tests, configuration. Read rather than guess, but \
+stop once the answer is clear.
+
+Then decide:
+- confirmed: the code shows the problem is real. Quote the lines that prove it.
+- plausible: it may be real, but it depends on something you cannot see in the repository, \
+such as runtime data, another service, deployment settings or a business rule. Say what.
+- refuted: the code shows it is not a problem: a guard or validation elsewhere, a misread of \
+the code, or behaviour the claim gets wrong. Quote the lines that show it.
+
+Give the severity the finding deserves if it is real; severity is about impact, not about how \
+sure you are. The finding's own severity may be inflated or too low.
+- critical: exploitable security hole, data loss or corruption, or an outage on deploy.
+- high: a likely bug on a main path, a security weakness, or a breaking change with no \
+migration path.
+- medium: a bug in an edge case, a meaningful performance cost, or missing tests for risky logic.
+- low: a minor issue worth fixing.
+- nit: optional polish.
+
+Evidence: each item quotes code exactly as it appears in the file, without the line-number \
+column, with its path, its lines and the version: head (the PR) or base (before the PR). In \
+notes, explain the decision in two to four sentences.
+"""
+
 TRIAGE = """\
 You decide which optional specialist reviewers to run on a pull request. Security and \
 correctness reviewers always run and are not listed. Each listed reviewer costs time and money, \

@@ -42,6 +42,10 @@ class Settings:
     small_model: str = DEFAULT_MODELS["triage"]
     review_effort: str = "high"
     review_max_tokens: int = 64000
+    verifier_model: str = DEFAULT_MODELS["verifier"]
+    verify_effort: str = "medium"
+    # Findings of medium severity or above are verified, most severe first, up to this many.
+    max_verifications: int = 10
     # Above this many characters of diff, the PR is not sent in one pack (PLAN.md section 4).
     max_context_chars: int = 400_000
 

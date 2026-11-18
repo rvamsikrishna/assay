@@ -140,7 +140,7 @@ class TestAnalysis:
             AnchorStatus.EXACT,
             6,
             True,
-            ConfidenceTier.LIKELY,
+            ConfidenceTier.CONFIRMED,
         )
         assert sql.suggested_fix == {"start_line": 6, "end_line": 6, "code": SQL_FIX}
         moved = findings["Missing sort parameter raises KeyError"]
@@ -202,7 +202,10 @@ class TestAnalysis:
             )
 
     def test_without_secret_unverified_high_gives_careful_look(self, tmp_path: Path) -> None:
-        h = Harness(tmp_path, Scenario(with_secret=False))
+        h = Harness(
+            tmp_path,
+            Scenario(with_secret=False, verifications={"SQL": {"status": "plausible"}}),
+        )
         _, run_id = _analyse(h)
         with h.sessions() as session:
             run = session.get(AnalysisRun, run_id)
@@ -244,7 +247,7 @@ class TestAnalysis:
             run = session.get(AnalysisRun, run_id)
             assert run is not None
             assert run.verdict_reason is not None
-            assert run.verdict_reason.startswith("Needs changes: confirmed critical finding")
+            assert run.verdict_reason.startswith("Needs changes: confirmed high finding")
 
     def test_ingest_failure_marks_run_failed(self, h: Harness) -> None:
         h.github.pulls.clear()

@@ -97,6 +97,9 @@ class ToolTurnRequest:
     # False forces a final answer (tool_choice none) when the tool budget is spent.
     allow_tools: bool = True
     run_id: int | None = None
+    # When set, the final text answer must match this JSON schema.
+    schema: dict[str, Any] | None = None
+    on_stream_start: Callable[[], None] | None = None
 
 
 @dataclass(frozen=True)
@@ -184,8 +187,13 @@ def build_tool_params(request: ToolTurnRequest) -> dict[str, Any]:
     }
     if not request.allow_tools:
         params["tool_choice"] = {"type": "none"}
+    output_config: dict[str, Any] = {}
     if request.effort:
-        params["output_config"] = {"effort": request.effort}
+        output_config["effort"] = request.effort
+    if request.schema is not None:
+        output_config["format"] = {"type": "json_schema", "schema": request.schema}
+    if output_config:
+        params["output_config"] = output_config
     if supports_server_fallback(request.model):
         params["betas"] = [FALLBACK_BETA]
         params["fallbacks"] = "default"
@@ -297,7 +305,7 @@ class LlmGateway:
     def complete_tools(self, request: ToolTurnRequest) -> ToolTurnResult:
         """One model turn that may ask for tools. The caller runs them and calls again."""
         meta = _CallMeta(request.purpose, request.model, request.run_id, None)
-        response = self._call(build_tool_params(request), meta)
+        response = self._call(build_tool_params(request), meta, request.on_stream_start)
         message = response.message
         refused = response.stop_reason == "refusal"
         details = getattr(message, "stop_details", None) if refused else None

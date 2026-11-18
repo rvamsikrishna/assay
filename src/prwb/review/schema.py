@@ -129,6 +129,26 @@ MERGE_SCHEMA = _strict_object(
     }
 )
 
+VERIFICATION_SCHEMA = _strict_object(
+    {
+        "status": {"type": "string", "enum": ["confirmed", "plausible", "refuted"]},
+        "severity": {"type": "string", "enum": ["critical", "high", "medium", "low", "nit"]},
+        "evidence": {
+            "type": "array",
+            "items": _strict_object(
+                {
+                    "path": _STRING,
+                    "version": {"type": "string", "enum": ["head", "base"]},
+                    "start_line": _INTEGER,
+                    "end_line": _INTEGER,
+                    "quote": _STRING,
+                }
+            ),
+        },
+        "notes": _STRING,
+    }
+)
+
 EXPLANATION_SCHEMA = _strict_object(
     {
         "summary": _STRING,
@@ -233,6 +253,22 @@ class WriterOutput(_Model):
     comments: list[dict[str, Any]] = Field(default_factory=list)
     extra_remarks: list[dict[str, Any]] = Field(default_factory=list)
     summary: str = ""
+
+
+class EvidenceItem(_Model):
+    path: str = Field(min_length=1)
+    _path = field_validator("path", mode="before")(_strip)
+    version: Literal["head", "base"] = "head"
+    start_line: int = Field(ge=1)
+    end_line: int = Field(ge=1)
+    quote: str = Field(min_length=1)
+
+
+class VerificationOutput(_Model):
+    status: Literal["confirmed", "plausible", "refuted"]
+    severity: SeverityName
+    evidence: list[dict[str, Any]] = Field(default_factory=list)
+    notes: str = ""
 
 
 class TriageDecision(_Model):

@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 
 import { api } from "../api";
 import { filePath } from "../lib/diff";
-import { errorMessage } from "../lib/format";
+import { errorMessage, isSetAside } from "../lib/format";
 import { useResource } from "../lib/hooks";
 import { useKeys } from "../lib/keys";
 import type { ChatContext, PrDetail, Side } from "../types";
@@ -62,7 +62,7 @@ export function DiffView({ detail, focus, onChanged, onAsk }: Props) {
   const counts = useMemo(() => {
     const map = new Map<string, number>();
     for (const f of detail.findings) {
-      if (f.path && f.state !== "dismissed") map.set(f.path, (map.get(f.path) ?? 0) + 1);
+      if (f.path && !isSetAside(f)) map.set(f.path, (map.get(f.path) ?? 0) + 1);
     }
     return map;
   }, [detail.findings]);

@@ -63,7 +63,16 @@ export interface Finding {
   assumptions: string[];
   suggested_fix: { start_line: number; end_line: number; code: string } | null;
   sources: { agent: string; agent_version?: number }[];
-  state: "open" | "dismissed" | "converted" | "fixed" | "outdated";
+  /** The verification pass: status is confirmed, plausible, refuted, failed, not_run or deterministic. */
+  verification: {
+    status: string;
+    notes?: string;
+    reason?: string;
+    error?: string | null;
+    original_severity?: Severity;
+    evidence?: { path: string; version: "head" | "base"; start_line: number; end_line: number; quote: string }[];
+  };
+  state: "open" | "dismissed" | "rejected" | "converted" | "fixed" | "outdated";
 }
 
 export interface Thread {

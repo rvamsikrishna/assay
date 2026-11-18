@@ -57,6 +57,7 @@ from prwb.pipeline.common import (
 )
 from prwb.pipeline.merge import stage_merge
 from prwb.pipeline.specialists import clear_agent_runs, stage_review, stage_triage
+from prwb.pipeline.verify import stage_verify
 from prwb.review.anchor import check_anchor, fingerprint
 from prwb.review.prompts import EXPLAIN_TASK, EXPLAINER, SHARED_PREAMBLE, VERDICT_REASON
 from prwb.review.schema import (
@@ -70,7 +71,7 @@ from prwb.review.verdict import AgentFacts, FindingFacts, compute_verdict
 from prwb.services import Services
 
 SECRET_AGENT = "secret-scan"  # noqa: S105 - an agent name, not a credential
-STAGES = ("ingest", "triage", "review", "explain", "anchor", "merge", "verdict")
+STAGES = ("ingest", "triage", "review", "explain", "anchor", "merge", "verify", "verdict")
 ANALYSE_JOB = "analyse"
 
 
@@ -114,7 +115,11 @@ def queue_analysis(session: Session, services: Services, pr: PullRequest) -> Ana
         pr_id=pr.id,
         kind="assessment",
         config={
-            "models": {"review": settings.specialist_model, "small": settings.small_model},
+            "models": {
+                "review": settings.specialist_model,
+                "small": settings.small_model,
+                "verifier": settings.verifier_model,
+            },
             "effort": settings.review_effort,
         },
     )
@@ -612,7 +617,7 @@ def _verdict_sentence(
         key=lambda f: -_SEVERITY_ORDER[f.severity],
     )[:8]
     payload = {
-        "verdict": verdict.value,
+        "verdict": VERDICT_LABELS[verdict],
         "decided_by": reasons[:5],
         "findings": [
             {
@@ -644,13 +649,15 @@ def _verdict_sentence(
     return sentence or fallback
 
 
+VERDICT_LABELS = {
+    Verdict.NEEDS_CHANGES: "Needs changes",
+    Verdict.CAREFUL_LOOK: "Needs a careful look",
+    Verdict.SAFE: "Safe to approve",
+}
+
+
 def _fallback_sentence(verdict: Verdict, reasons: list[str]) -> str:
-    label = {
-        Verdict.NEEDS_CHANGES: "Needs changes",
-        Verdict.CAREFUL_LOOK: "Needs a careful look",
-        Verdict.SAFE: "Safe to approve",
-    }[verdict]
-    return f"{label}: {'; '.join(reasons[:3])}."
+    return f"{VERDICT_LABELS[verdict]}: {'; '.join(reasons[:3])}."
 
 
 _STAGE_FUNCTIONS: dict[str, Callable[[Services, int], None]] = {
@@ -660,5 +667,6 @@ _STAGE_FUNCTIONS: dict[str, Callable[[Services, int], None]] = {
     "explain": stage_explain,
     "anchor": stage_anchor,
     "merge": stage_merge,
+    "verify": stage_verify,
     "verdict": stage_verdict,
 }

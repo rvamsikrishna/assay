@@ -52,6 +52,34 @@ describe("FindingCard", () => {
     expect(await screen.findByText("offline")).toBeInTheDocument();
   });
 
+  it("shows the verifier's decision, its evidence and a re-rated severity", () => {
+    const finding = makeFinding({
+      severity: "critical",
+      confidence: "confirmed",
+      verification: {
+        status: "confirmed",
+        notes: "Nothing validates sort.",
+        original_severity: "high",
+        evidence: [{ path: "api.py", version: "head", start_line: 6, end_line: 6, quote: "query = f\"...\"" }],
+      },
+    });
+    const { container } = render(<FindingCard finding={finding} onChanged={vi.fn()} />);
+    expect(screen.getByText("Verifier (confirmed):")).toBeInTheDocument();
+    expect(screen.getByText("Nothing validates sort.")).toBeInTheDocument();
+    expect(container.querySelector(".verification .evidence")).toHaveTextContent("api.py:6");
+    expect(screen.getByText("was high")).toBeInTheDocument();
+  });
+
+  it("reopens a finding the verifier rejected", async () => {
+    const user = userEvent.setup();
+    const spy = vi.spyOn(api, "setFindingState").mockResolvedValue({});
+    const finding = makeFinding({ state: "rejected", verification: { status: "refuted", notes: "Guarded." } });
+    render(<FindingCard finding={finding} onChanged={vi.fn()} />);
+    expect(screen.getByText("rejected")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Reopen" }));
+    expect(spy).toHaveBeenLastCalledWith(1, "open");
+  });
+
   it("marks findings outside the diff", () => {
     render(<FindingCard finding={makeFinding({ in_diff: false })} onChanged={vi.fn()} />);
     expect(screen.getByText(/outside the diff/)).toBeInTheDocument();

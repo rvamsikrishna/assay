@@ -2,6 +2,7 @@ import { Fragment, useEffect, useMemo, useState, type ReactNode } from "react";
 
 import { api } from "../api";
 import { expandGap, filePath, gaps, gapSize, hunkRows, inOneHunk, rowSide, toSplit, type Gap, type LineRow } from "../lib/diff";
+import { isSetAside } from "../lib/format";
 import { highlightLines, languageForPath, type Token } from "../lib/highlight";
 import type { ChatContext, DiffFileData, DiffHunk, Draft, Finding, Side, Thread } from "../types";
 import { FindingCard } from "./FindingCard";
@@ -158,7 +159,7 @@ export function DiffFileView({
       map.set(key, [...(map.get(key) ?? []), node]);
     };
     for (const f of findings) {
-      if (f.in_diff && f.state !== "dismissed") {
+      if (f.in_diff && !isSetAside(f)) {
         add(f.side, f.end_line, <FindingCard key={`f${f.id}`} finding={f} onChanged={onChanged} compact />);
       }
     }
@@ -483,7 +484,7 @@ export function DiffFileView({
   };
 
   const title = file.status === "renamed" && file.old_path ? `${file.old_path} → ${path}` : path;
-  const unanchoredHere = readOnly ? [] : findings.filter((f) => !f.in_diff && f.state !== "dismissed");
+  const unanchoredHere = readOnly ? [] : findings.filter((f) => !f.in_diff && !isSetAside(f));
 
   return (
     <section className="diff-file" data-path={path}>

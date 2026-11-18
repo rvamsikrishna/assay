@@ -1,0 +1,288 @@
+"""Phase 3 step 2: the verification pass."""
+
+from __future__ import annotations
+
+import dataclasses
+from pathlib import Path
+from typing import Any
+
+import pytest
+from sqlalchemy import select
+
+from prwb.db.engine import session_scope
+from prwb.db.models import (
+    AgentRun,
+    AgentRunStatus,
+    AnalysisRun,
+    AnchorStatus,
+    ConfidenceTier,
+    Finding,
+    FindingState,
+    LlmCall,
+    PullRequest,
+    Severity,
+    Verdict,
+)
+from prwb.github.urls import parse_pr_ref
+from prwb.pipeline.analysis import get_or_create_pr, queue_analysis, run_analysis
+from prwb.pipeline.verify import choose, needs_verification, parse_outcome, stage_verify
+from prwb.review.prompts import VERIFIER
+from tests.harness import MERGED_SQL_TITLE, SORT_QUOTE, SQL_QUOTE, Harness, Scenario
+from tests.llm_fake import Reply
+
+KEY_ERROR = "Missing sort parameter raises KeyError"
+
+
+def _analyse(h: Harness) -> int:
+    with session_scope(h.sessions) as session:
+        pr = get_or_create_pr(session, h.services, parse_pr_ref(h.url))
+        run_id = queue_analysis(session, h.services, pr).id
+    run_analysis(h.services, run_id)
+    return run_id
+
+
+def _findings(h: Harness, run_id: int) -> dict[str, Finding]:
+    with h.sessions() as session:
+        rows = session.scalars(select(Finding).where(Finding.run_id == run_id))
+        return {f.title: f for f in rows}
+
+
+def _verifier_run(h: Harness, run_id: int) -> AgentRun:
+    with h.sessions() as session:
+        agent = session.scalar(
+            select(AgentRun).where(AgentRun.run_id == run_id, AgentRun.agent_slug == "verifier")
+        )
+        assert agent is not None
+        return agent
+
+
+def _evidence(quote: str, line: int) -> list[dict[str, Any]]:
+    return [
+        {"path": "api.py", "version": "head", "start_line": line, "end_line": line, "quote": quote}
+    ]
+
+
+@pytest.fixture
+def h(tmp_path: Path) -> Harness:
+    return Harness(tmp_path)
+
+
+class TestVerification:
+    def test_confirmed_and_plausible(self, h: Harness) -> None:
+        run_id = _analyse(h)
+        findings = _findings(h, run_id)
+        sql = findings[MERGED_SQL_TITLE]
+        assert sql.confidence_tier is ConfidenceTier.CONFIRMED
+        assert sql.confidence_basis == (
+            "verifier confirmed it and quoted evidence at api.py:6-6; "
+            "raised independently by 2 checks (security, correctness)"
+        )
+        assert sql.verification == {
+            "status": "confirmed",
+            "notes": "The sort value is interpolated with no allow-list.",
+            "evidence": [
+                {
+                    "path": "api.py",
+                    "version": "head",
+                    "start_line": 6,
+                    "end_line": 6,
+                    "quote": SQL_QUOTE,
+                }
+            ],
+            "original_severity": "high",
+            "model": "claude-opus-5-5",
+        }
+        key_error = findings[KEY_ERROR]
+        assert key_error.confidence_tier is ConfidenceTier.LIKELY
+        assert key_error.verification["status"] == "plausible"
+        assert key_error.confidence_basis.startswith("verifier found it plausible")
+
+        # Deterministic, unanchored and low findings are not sent to the verifier.
+        secret = findings["GitHub token committed in config.py"]
+        assert secret.verification == {"status": "deterministic"}
+        assert findings["Invented problem"].verification == {"status": "not_run"}
+
+        agent = _verifier_run(h, run_id)
+        assert (agent.status, agent.required, agent.categories) == (AgentRunStatus.DONE, False, [])
+        assert agent.selection_reason == (
+            "checks findings of medium severity or above: 1 confirmed, 1 plausible"
+        )
+        with h.sessions() as session:
+            calls = list(session.scalars(select(LlmCall).where(LlmCall.purpose == "verify")))
+        assert len(calls) == 4
+        assert {c.agent_run_id for c in calls} == {agent.id}
+        assert {c.model for c in calls} == {"claude-opus-5-5"}
+        assert agent.cost_usd == pytest.approx(sum(c.cost_usd for c in calls))
+
+    def test_the_request(self, h: Harness) -> None:
+        _analyse(h)
+        verify = [
+            r
+            for r in h.anthropic.requests
+            if "tools" in r and r["system"][1]["text"].startswith("You check one finding")
+        ]
+        first = verify[0]
+        assert first["model"] == "claude-opus-5-5"
+        # The same pack as the specialists, cached again for this model.
+        assert first["system"][0] == h.agent_requests()["security"]["system"][0]
+        assert first["system"][1]["text"].strip() == VERIFIER.strip()
+        assert first["output_config"]["format"]["schema"]["properties"]["status"]["enum"] == [
+            "confirmed",
+            "plausible",
+            "refuted",
+        ]
+        assert {t["name"] for t in first["tools"]} == {"read_file", "search_code", "list_files"}
+        assert "Finding to check (JSON):" in first["messages"][0]["content"]
+        # The sentence writer is given the verdict as the reviewer reads it, not an enum value.
+        verdict = next(
+            r
+            for r in h.anthropic.requests
+            if "tools" not in r
+            and list(r["output_config"]["format"]["schema"]["properties"]) == ["reason"]
+        )
+        assert '"verdict": "Needs changes"' in verdict["messages"][0]["content"]
+        # The follow-up turn carries the tool result back.
+        follow_up = next(r["messages"] for r in verify if len(r["messages"]) == 3)
+        assert follow_up[-1]["content"][0]["type"] == "tool_result"
+
+    def test_refuted_with_evidence_is_rejected_and_ignored_by_the_verdict(
+        self, tmp_path: Path
+    ) -> None:
+        refuted = {"status": "refuted", "evidence": _evidence(SQL_QUOTE, 6), "notes": "Guarded."}
+        h = Harness(tmp_path, Scenario(with_secret=False, verifications={"SQL": refuted}))
+        run_id = _analyse(h)
+        sql = _findings(h, run_id)[MERGED_SQL_TITLE]
+        assert sql.state is FindingState.REJECTED
+        assert sql.confidence_basis.startswith("verifier refuted it, citing api.py:6-6")
+        with h.sessions() as session:
+            run = session.get(AnalysisRun, run_id)
+            assert run is not None
+            pr = session.get(PullRequest, run.pr_id)
+            assert pr is not None
+            # The rejected injection no longer counts. What is left: the plausible medium, and
+            # the security agent's claim about a token that is not in this PR (unanchored).
+            assert run.verdict is Verdict.CAREFUL_LOOK
+            assert pr.severity_counts == {"high": 1, "medium": 1, "low": 1}
+            token = session.scalar(
+                select(Finding).where(Finding.title == "Hard-coded GitHub token")
+            )
+            assert token is not None
+            assert token.anchor_status is AnchorStatus.UNANCHORED
+
+    def test_a_decision_without_real_evidence_counts_as_plausible(self, tmp_path: Path) -> None:
+        invented = {"status": "refuted", "evidence": _evidence("no such code here", 6)}
+        h = Harness(tmp_path, Scenario(verifications={"SQL": invented}))
+        sql = _findings(h, _analyse(h))[MERGED_SQL_TITLE]
+        assert sql.state is FindingState.OPEN
+        assert sql.verification["status"] == "plausible"
+        assert sql.confidence_basis.startswith(
+            "the verifier said refuted, but none of its quoted evidence was found in the code"
+        )
+
+    def test_evidence_is_relocated_like_an_anchor(self, tmp_path: Path) -> None:
+        moved = {"status": "confirmed", "evidence": _evidence(SORT_QUOTE, 1)}
+        h = Harness(tmp_path, Scenario(verifications={"KeyError": moved}))
+        key_error = _findings(h, _analyse(h))[KEY_ERROR]
+        assert key_error.confidence_tier is ConfidenceTier.CONFIRMED
+        assert key_error.verification["evidence"][0]["start_line"] == 5
+
+    def test_severity_is_re_rated(self, tmp_path: Path) -> None:
+        lower = {"status": "confirmed", "severity": "low", "evidence": _evidence(SORT_QUOTE, 5)}
+        h = Harness(tmp_path, Scenario(verifications={"KeyError": lower}))
+        key_error = _findings(h, _analyse(h))[KEY_ERROR]
+        assert key_error.severity is Severity.LOW
+        assert key_error.verification["original_severity"] == "medium"
+
+    def test_failure_leaves_the_finding_unverified(self, tmp_path: Path) -> None:
+        h = Harness(tmp_path, Scenario(verify_reply=Reply.error(400, "invalid_request_error")))
+        run_id = _analyse(h)
+        sql = _findings(h, run_id)[MERGED_SQL_TITLE]
+        assert sql.confidence_tier is ConfidenceTier.LIKELY
+        assert sql.verification["status"] == "failed"
+        assert sql.confidence_basis.startswith("verification failed (")
+        assert "raised independently by 2 checks" in sql.confidence_basis
+        agent = _verifier_run(h, run_id)
+        assert (agent.status, agent.error) == (
+            AgentRunStatus.PARTIAL,
+            "2 finding(s) could not be verified",
+        )
+
+    def test_refusal_and_bad_output(self, tmp_path: Path) -> None:
+        refusal = Reply(
+            blocks=[], stop_reason="refusal", stop_details={"type": "refusal", "category": "cyber"}
+        )
+        h = Harness(tmp_path, Scenario(verify_reply=refusal))
+        sql = _findings(h, _analyse(h))[MERGED_SQL_TITLE]
+        assert sql.verification["error"] == "the model declined (cyber)"
+        assert parse_outcome("not json").error == "the decision did not match the schema"
+        assert parse_outcome('{"status": "maybe"}').status == "failed"
+        placeholder = '{"status": "plausible", "severity": "low", "evidence": [], "notes": "x"}'
+        assert parse_outcome(placeholder).notes == ""
+
+    def test_cut_off_answer(self, tmp_path: Path) -> None:
+        h = Harness(tmp_path, Scenario(verify_reply=Reply.json({}, stop_reason="max_tokens")))
+        sql = _findings(h, _analyse(h))[MERGED_SQL_TITLE]
+        assert sql.verification["error"] == "the answer was cut off"
+
+    def test_cap_verifies_the_most_severe_first(self, h: Harness) -> None:
+        h.services.settings = dataclasses.replace(h.services.settings, max_verifications=1)
+        run_id = _analyse(h)
+        findings = _findings(h, run_id)
+        assert findings[MERGED_SQL_TITLE].verification["status"] == "confirmed"
+        key_error = findings[KEY_ERROR]
+        assert key_error.verification == {
+            "status": "not_run",
+            "reason": "over the verification cap",
+        }
+        assert key_error.confidence_basis.endswith(
+            "not verified: only the 1 most severe findings are verified"
+        )
+        agent = _verifier_run(h, run_id)
+        assert agent.status is AgentRunStatus.PARTIAL
+        assert agent.selection_reason.endswith("1 confirmed; 1 over the cap")
+
+    def test_resumed_stage_does_not_verify_twice(self, h: Harness) -> None:
+        run_id = _analyse(h)
+        before = len(h.anthropic.requests)
+        stage_verify(h.services, run_id)
+        assert len(h.anthropic.requests) == before
+        assert _verifier_run(h, run_id).status is AgentRunStatus.DONE
+
+    def test_nothing_to_verify_records_no_check(self, tmp_path: Path) -> None:
+        quiet = Reply.json({"findings": [], "files_examined": [], "categories_checked": []})
+        h = Harness(tmp_path, Scenario(with_secret=False, review_reply=quiet))
+        run_id = _analyse(h)
+        with h.sessions() as session:
+            agents = session.scalars(select(AgentRun.agent_slug).where(AgentRun.run_id == run_id))
+            assert "verifier" not in set(agents)
+
+
+def _finding(fid: int, severity: Severity, **kwargs: Any) -> Finding:
+    values: dict[str, Any] = {
+        "id": fid,
+        "severity": severity,
+        "state": FindingState.OPEN,
+        "anchor_status": AnchorStatus.EXACT,
+        "verification": {"status": "not_run"},
+    }
+    values.update(kwargs)
+    return Finding(**values)
+
+
+class TestChoose:
+    def test_order_and_cap(self) -> None:
+        findings = [
+            _finding(1, Severity.MEDIUM),
+            _finding(2, Severity.CRITICAL),
+            _finding(3, Severity.HIGH),
+            _finding(4, Severity.LOW),
+            _finding(5, Severity.HIGH, anchor_status=AnchorStatus.UNANCHORED),
+            _finding(6, Severity.HIGH, state=FindingState.DISMISSED),
+            _finding(7, Severity.HIGH, verification={"status": "deterministic"}),
+            _finding(8, Severity.HIGH, verification={"status": "confirmed"}),
+        ]
+        assert [f.id for f in findings if needs_verification(f)] == [1, 2, 3]
+        chosen, over = choose(findings, 3)
+        # One decision already exists, so two more fit under the cap.
+        assert [f.id for f in chosen] == [2, 3]
+        assert [f.id for f in over] == [1]

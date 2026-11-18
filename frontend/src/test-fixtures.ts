@@ -20,6 +20,7 @@ export function makeFinding(overrides: Partial<Finding> = {}): Finding {
     assumptions: ["sort comes from the query string"],
     suggested_fix: null,
     sources: [{ agent: "security", agent_version: 1 }],
+    verification: { status: "not_run" },
     state: "open",
     ...overrides,
   };

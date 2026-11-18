@@ -1,0 +1,388 @@
+"""Verification (PLAN.md section 4, stage 7).
+
+Each anchored finding of medium severity or above is handed to a stronger model with the
+read-only code tools and asked to refute it. The answer is confirmed, plausible or refuted, a
+revised severity, and quoted evidence. The quotes are checked against the code the same way
+anchors are: a decision whose evidence cannot be found counts as plausible, never as confirmed
+or refuted. Refuted findings move to the rejected state; they are kept and shown apart.
+
+The most severe findings are verified first, up to a cap; the rest are labelled unverified.
+Each finding's result is written as soon as it exists, so a resumed run only checks the rest.
+"""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from functools import partial
+from typing import Any
+
+from pydantic import ValidationError
+from sqlalchemy import func, select, update
+
+from prwb.chat.tools import TOOL_DEFINITIONS, ChatTools
+from prwb.db.engine import session_scope
+from prwb.db.models import (
+    AgentRun,
+    AgentRunStatus,
+    AnalysisRun,
+    AnchorStatus,
+    ConfidenceTier,
+    Finding,
+    FindingState,
+    LlmCall,
+    Severity,
+)
+from prwb.git.diff_parse import DiffFile, DiffSide
+from prwb.groups import chat_scope
+from prwb.llm.gateway import LlmError, SystemBlock, ToolTurnRequest
+from prwb.pipeline.common import (
+    LineReader,
+    PipelineError,
+    SnapshotView,
+    context_pack_for,
+    load_snapshot_view,
+    local_mirror,
+)
+from prwb.pipeline.specialists import clear_agent_runs, run_in_parallel
+from prwb.review.anchor import ReadLines, check_anchor
+from prwb.review.prompts import SHARED_PREAMBLE, VERIFIER
+from prwb.review.schema import (
+    VERIFICATION_SCHEMA,
+    EvidenceItem,
+    VerificationOutput,
+    parse_items,
+)
+from prwb.services import Services
+
+VERIFIER_SLUG = "verifier"
+MAX_ROUNDS = 6
+DECIDED = ("confirmed", "plausible", "refuted", "failed")
+_CORROBORATION = "raised independently by"
+_DETAIL_CHARS = 4000
+_MIN_NOTE_WORDS = 3
+
+
+@dataclass(frozen=True)
+class Outcome:
+    """What the verifier concluded about one finding, before its evidence is checked."""
+
+    status: str  # confirmed, plausible, refuted or failed
+    severity: Severity | None = None
+    evidence: list[EvidenceItem] = field(default_factory=list)
+    notes: str = ""
+    error: str | None = None
+
+
+def needs_verification(finding: Finding) -> bool:
+    return (
+        finding.state is FindingState.OPEN
+        and finding.anchor_status is not AnchorStatus.UNANCHORED
+        and finding.severity.rank >= Severity.MEDIUM.rank
+        and finding.verification.get("status") not in ("deterministic", *DECIDED)
+    )
+
+
+def choose(findings: list[Finding], cap: int) -> tuple[list[Finding], list[Finding]]:
+    """The findings to verify now, most severe first, and those over the cap.
+
+    Findings already decided (by an earlier, interrupted attempt) count against the cap.
+    """
+    done = sum(1 for f in findings if f.verification.get("status") in DECIDED)
+    waiting = sorted(
+        (f for f in findings if needs_verification(f)), key=lambda f: (-f.severity.rank, f.id)
+    )
+    room = max(0, cap - done)
+    return waiting[:room], waiting[room:]
+
+
+def finding_brief(finding: Finding) -> str:
+    """The claim to test, as the verifier sees it."""
+    version = "base" if finding.side is not None and finding.side.value == "LEFT" else "head"
+    quote = finding.evidence[0].get("quote", "") if finding.evidence else ""
+    claim = {
+        "title": finding.title,
+        "category": finding.category,
+        "severity": finding.severity.value,
+        "why_it_matters": finding.why_it_matters,
+        "detail": finding.detail[:_DETAIL_CHARS],
+        "location": {
+            "path": finding.path,
+            "version": version,
+            "start_line": finding.start_line,
+            "end_line": finding.end_line,
+        },
+        "quoted_code": quote,
+        "assumptions": finding.assumptions,
+        "raised_by": [s.get("agent") for s in finding.sources],
+    }
+    return "Finding to check (JSON):\n" + json.dumps(claim, indent=1)
+
+
+def _final_text(content: list[dict[str, Any]]) -> str:
+    """Text after the last fallback block: earlier text belongs to a model that declined."""
+    start = 0
+    for index, block in enumerate(content):
+        if block.get("type") == "fallback":
+            start = index + 1
+    return "".join(str(b.get("text", "")) for b in content[start:] if b.get("type") == "text")
+
+
+def ask_verifier(
+    services: Services,
+    run_id: int,
+    system: list[SystemBlock],
+    tools: ChatTools,
+    brief: str,
+    on_start: Callable[[], None],
+) -> Outcome:
+    """One tool-using conversation about one finding."""
+    messages: list[dict[str, Any]] = [{"role": "user", "content": brief}]
+    for round_number in range(MAX_ROUNDS):
+        request = ToolTurnRequest(
+            purpose="verify",
+            model=services.settings.verifier_model,
+            system=system,
+            messages=messages,
+            tools=TOOL_DEFINITIONS,
+            max_tokens=16000,
+            effort=services.settings.verify_effort,
+            # The last round must decide with what it has read.
+            allow_tools=round_number < MAX_ROUNDS - 1,
+            run_id=run_id,
+            schema=VERIFICATION_SCHEMA,
+            on_stream_start=on_start if round_number == 0 else None,
+        )
+        try:
+            result = services.llm.complete_tools(request)
+        except LlmError as exc:
+            return Outcome("failed", error=str(exc))
+        if result.refused:
+            category = f" ({result.refusal_category})" if result.refusal_category else ""
+            return Outcome("failed", error=f"the model declined{category}")
+        if result.stop_reason == "max_tokens":
+            return Outcome("failed", error="the answer was cut off")
+        messages.append({"role": "assistant", "content": result.content})
+        calls = [b for b in result.content if b.get("type") == "tool_use"]
+        if result.stop_reason == "tool_use" and calls:
+            results: list[dict[str, Any]] = []
+            for call in calls:
+                ran = tools.run(str(call.get("name")), dict(call.get("input") or {}))
+                results.append(
+                    {
+                        "type": "tool_result",
+                        "tool_use_id": call["id"],
+                        "content": ran.text,
+                        "is_error": ran.is_error,
+                    }
+                )
+            messages.append({"role": "user", "content": results})
+            continue
+        return parse_outcome(_final_text(result.content))
+    return Outcome("failed", error=f"no decision after {MAX_ROUNDS} rounds")  # pragma: no cover
+
+
+def parse_outcome(text: str) -> Outcome:
+    try:
+        output = VerificationOutput.model_validate(json.loads(text))
+    except (json.JSONDecodeError, ValidationError):
+        return Outcome("failed", error="the decision did not match the schema")
+    evidence, _dropped = parse_items(EvidenceItem, output.evidence)
+    notes = output.notes.strip()
+    # Live runs sometimes fill the field with a placeholder such as "x"; show nothing instead.
+    if len(notes.split()) < _MIN_NOTE_WORDS:
+        notes = ""
+    return Outcome(output.status, Severity(output.severity), evidence, notes)
+
+
+def checked_evidence(
+    evidence: list[EvidenceItem], diff_files: dict[str, DiffFile], read_lines: ReadLines
+) -> list[dict[str, Any]]:
+    """The evidence whose quote is really in the code, with corrected line numbers."""
+    found: list[dict[str, Any]] = []
+    for item in evidence:
+        side = DiffSide.LEFT if item.version == "base" else DiffSide.RIGHT
+        anchor = check_anchor(
+            path=item.path,
+            side=side,
+            start_line=item.start_line,
+            end_line=max(item.start_line, item.end_line),
+            quote=item.quote,
+            diff_files=diff_files,
+            read_lines=read_lines,
+        )
+        if anchor.anchored:
+            found.append(
+                {
+                    "path": item.path,
+                    "version": item.version,
+                    "start_line": anchor.start_line,
+                    "end_line": anchor.end_line,
+                    "quote": item.quote,
+                }
+            )
+    return found
+
+
+def _corroboration(basis: str) -> str:
+    index = basis.find(_CORROBORATION)
+    return "; " + basis[index:] if index >= 0 else ""
+
+
+def _where(evidence: list[dict[str, Any]]) -> str:
+    first = evidence[0]
+    lines = f"{first['start_line']}-{first['end_line']}"
+    more = f" and {len(evidence) - 1} more" if len(evidence) > 1 else ""
+    return f"{first['path']}:{lines}{more}"
+
+
+def apply_outcome(
+    finding: Finding,
+    outcome: Outcome,
+    diff_files: dict[str, DiffFile],
+    read_lines: ReadLines,
+    model: str,
+) -> None:
+    """Record the verifier's decision on the finding: tier, state, severity and the reason."""
+    suffix = _corroboration(finding.confidence_basis)
+    if outcome.status == "failed" or outcome.severity is None:
+        finding.verification = {"status": "failed", "error": outcome.error, "model": model}
+        finding.confidence_basis = (
+            f"verification failed ({outcome.error}); not independently verified{suffix}"
+        )
+        return
+
+    evidence = checked_evidence(outcome.evidence, diff_files, read_lines)
+    status = outcome.status
+    if status in ("confirmed", "refuted") and not evidence:
+        status = "plausible"
+        basis = (
+            f"the verifier said {outcome.status}, but none of its quoted evidence was found in "
+            "the code, so it counts as unconfirmed"
+        )
+    elif status == "confirmed":
+        basis = f"verifier confirmed it and quoted evidence at {_where(evidence)}"
+    elif status == "refuted":
+        basis = f"verifier refuted it, citing {_where(evidence)}"
+    else:
+        basis = "verifier found it plausible; it depends on something the code does not show"
+
+    finding.verification = {
+        "status": status,
+        "notes": outcome.notes,
+        "evidence": evidence,
+        "original_severity": finding.severity.value,
+        "model": model,
+    }
+    finding.severity = outcome.severity
+    finding.confidence_basis = basis + suffix
+    if status == "confirmed":
+        finding.confidence_tier = ConfidenceTier.CONFIRMED
+    elif status == "refuted":
+        finding.state = FindingState.REJECTED
+    else:
+        finding.confidence_tier = ConfidenceTier.LIKELY
+
+
+@dataclass(frozen=True)
+class _Context:
+    """What every verification task in a run shares."""
+
+    services: Services
+    run_id: int
+    view: SnapshotView
+    system: list[SystemBlock]
+    tools_for: Callable[[], ChatTools]
+
+
+def _verify_and_store(
+    ctx: _Context, finding_id: int, brief: str, on_start: Callable[[], None]
+) -> None:
+    services, view = ctx.services, ctx.view
+    outcome = ask_verifier(services, ctx.run_id, ctx.system, ctx.tools_for(), brief, on_start)
+    read_lines = LineReader(local_mirror(services, view), view)
+    with session_scope(services.sessions) as session:
+        finding = session.get(Finding, finding_id)
+        if finding is not None:
+            apply_outcome(
+                finding, outcome, view.files_by_path, read_lines, services.settings.verifier_model
+            )
+
+
+def stage_verify(services: Services, run_id: int) -> None:
+    cap = services.settings.max_verifications
+    with session_scope(services.sessions) as session:
+        run = session.get(AnalysisRun, run_id)
+        if run is None or run.snapshot_id is None:
+            raise PipelineError(f"analysis run {run_id} has no snapshot")
+        view = load_snapshot_view(session, run.snapshot_id)
+        findings = list(session.scalars(select(Finding).where(Finding.run_id == run_id)))
+        chosen, over_cap = choose(findings, cap)
+        for finding in over_cap:
+            finding.verification = {"status": "not_run", "reason": "over the verification cap"}
+            if "not verified" not in finding.confidence_basis:
+                finding.confidence_basis += (
+                    f"; not verified: only the {cap} most severe findings are verified"
+                )
+        briefs = [(f.id, finding_brief(f)) for f in chosen]
+        scope = chat_scope(session, services, view.pr_id)
+
+    if briefs:
+        pack = context_pack_for(services, view)
+        system = [
+            SystemBlock(SHARED_PREAMBLE + "\n" + pack.text, cache=True),
+            SystemBlock(VERIFIER + ("\n" + scope.text if scope.text else "")),
+        ]
+        mirror = local_mirror(services, view)
+
+        def tools_for() -> ChatTools:
+            return ChatTools(mirror, view.head_sha, view.merge_base_sha, others=scope.others)
+
+        ctx = _Context(services, run_id, view, system, tools_for)
+        run_in_parallel([partial(_verify_and_store, ctx, fid, brief) for fid, brief in briefs])
+    _record(services, run_id, len(over_cap))
+
+
+def _record(services: Services, run_id: int, over_cap: int) -> None:
+    """One row in the checks table for the verifier: what it covered and what it cost."""
+    with session_scope(services.sessions) as session:
+        findings = list(session.scalars(select(Finding).where(Finding.run_id == run_id)))
+        statuses = [str(f.verification.get("status")) for f in findings]
+        decided = [s for s in statuses if s in DECIDED and s != "failed"]
+        failed = statuses.count("failed")
+        if not decided and not failed and not over_cap:
+            return
+        clear_agent_runs(session, run_id, [VERIFIER_SLUG])
+        counts = ", ".join(
+            f"{statuses.count(s)} {s}"
+            for s in ("confirmed", "plausible", "refuted")
+            if s in statuses
+        )
+        reason = f"checks findings of medium severity or above: {counts or 'none decided'}"
+        if over_cap:
+            reason += f"; {over_cap} over the cap"
+        cost = session.scalar(
+            select(func.coalesce(func.sum(LlmCall.cost_usd), 0.0)).where(
+                LlmCall.run_id == run_id, LlmCall.purpose == "verify"
+            )
+        )
+        agent_run = AgentRun(
+            run_id=run_id,
+            agent_slug=VERIFIER_SLUG,
+            agent_version=1,
+            required=False,
+            status=AgentRunStatus.PARTIAL if failed or over_cap else AgentRunStatus.DONE,
+            selection_reason=reason,
+            selected_by="rule",
+            categories=[],
+            error=f"{failed} finding(s) could not be verified" if failed else None,
+            cost_usd=float(cost or 0.0),
+        )
+        session.add(agent_run)
+        session.flush()
+        session.execute(
+            update(LlmCall)
+            .where(LlmCall.run_id == run_id, LlmCall.purpose == "verify")
+            .values(agent_run_id=agent_run.id)
+        )

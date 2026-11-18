@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import dataclasses
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -16,7 +17,9 @@ from prwb.llm.gateway import (
     LlmGateway,
     LlmRequest,
     SystemBlock,
+    ToolTurnRequest,
     build_params,
+    build_tool_params,
     make_anthropic_client,
     supports_server_fallback,
 )
@@ -253,6 +256,30 @@ class TestGateway:
         assert started == [0]
         assert result.data == {"answer": "yes"}
         assert result.usage.output_tokens == 7
+
+    def test_tool_turn_with_a_schema_and_stream_start(
+        self, sessions: sessionmaker[Session]
+    ) -> None:
+        fake = FakeAnthropic(responder=lambda _body: Reply.json({"status": "ok"}))
+        started: list[bool] = []
+        request = ToolTurnRequest(
+            purpose="verify",
+            model="claude-opus-5-5",
+            system=[SystemBlock("s")],
+            messages=[{"role": "user", "content": "q"}],
+            tools=[],
+            effort="medium",
+            schema={"type": "object"},
+            on_stream_start=lambda: started.append(True),
+        )
+        LlmGateway(fake.client(), sessions).complete_tools(request)
+        assert fake.requests[0]["output_config"] == {
+            "effort": "medium",
+            "format": {"type": "json_schema", "schema": {"type": "object"}},
+        }
+        assert started == [True]
+        plain = build_tool_params(dataclasses.replace(request, effort=None, schema=None))
+        assert "output_config" not in plain
 
     def test_default_client(self) -> None:
         client = make_anthropic_client("sk-ant-x")

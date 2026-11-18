@@ -19,12 +19,16 @@ export function FindingCard({ finding, onChanged, onShowInDiff, compact = false 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const dismissed = finding.state === "dismissed";
+  const rejected = finding.state === "rejected";
+  const verification = finding.verification;
+  const decided = ["confirmed", "plausible", "refuted"].includes(verification.status);
+  const reRated = decided && verification.original_severity && verification.original_severity !== finding.severity;
 
   const toggleDismiss = async (): Promise<void> => {
     setBusy(true);
     setError(null);
     try {
-      await api.setFindingState(finding.id, dismissed ? "open" : "dismissed");
+      await api.setFindingState(finding.id, dismissed || rejected ? "open" : "dismissed");
       onChanged();
     } catch (err: unknown) {
       setError(errorMessage(err));
@@ -35,7 +39,7 @@ export function FindingCard({ finding, onChanged, onShowInDiff, compact = false 
 
   const classes = ["finding", `sev-border-${finding.severity}`];
   if (speculative) classes.push("speculative");
-  if (dismissed) classes.push("dismissed");
+  if (dismissed || rejected) classes.push("dismissed");
 
   return (
     <article className={classes.join(" ")} data-testid={`finding-${finding.id}`}>
@@ -59,6 +63,12 @@ export function FindingCard({ finding, onChanged, onShowInDiff, compact = false 
             </span>
           )}
           {dismissed && <span className="badge">dismissed</span>}
+          {rejected && <span className="badge">rejected</span>}
+          {reRated && (
+            <span className="badge" title="Severity changed by the verifier">
+              was {verification.original_severity}
+            </span>
+          )}
           {finding.state === "converted" && <span className="badge">drafted</span>}
         </span>
       </header>
@@ -106,9 +116,23 @@ export function FindingCard({ finding, onChanged, onShowInDiff, compact = false 
             </div>
           )}
           <p className="basis muted">Confidence: {finding.confidence_basis}</p>
+          {decided && verification.notes && (
+            <div className="verification">
+              <strong>Verifier ({verification.status}):</strong> {verification.notes}
+              {(verification.evidence ?? []).map((e) => (
+                <div key={`${e.path}:${e.start_line}`} className="evidence">
+                  <span className="mono small">
+                    {e.path}:{e.start_line === e.end_line ? e.start_line : `${e.start_line}-${e.end_line}`}
+                    {e.version === "base" && " (base)"}
+                  </span>
+                  <pre className="code">{e.quote}</pre>
+                </div>
+              ))}
+            </div>
+          )}
           <div className="actions">
             <button type="button" onClick={() => void toggleDismiss()} disabled={busy}>
-              {dismissed ? "Reopen" : "Dismiss"}
+              {dismissed || rejected ? "Reopen" : "Dismiss"}
             </button>
             {error && <span className="error">{error}</span>}
           </div>

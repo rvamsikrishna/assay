@@ -65,6 +65,9 @@ test.describe.serial("review a pull request end to end", () => {
     const sql = security.locator(".finding").filter({ hasText: "Sort parameter is injected into SQL" });
     await expect(sql.getByText("corroborated")).toBeVisible();
     await expect(sql.getByText("· security, correctness")).toBeVisible();
+    // The verifier read the code and confirmed it, quoting the line.
+    await expect(sql.getByText("confirmed", { exact: true })).toBeVisible();
+    await expect(sql.getByText("Verifier (confirmed):")).toBeVisible();
     await expect(security.getByText("GitHub token committed in config.py")).toBeVisible();
     await expect(page.getByTestId("heading-tests").getByText("Checked, nothing found")).toBeVisible();
     const design = page.getByTestId("heading-design");
@@ -72,7 +75,8 @@ test.describe.serial("review a pull request end to end", () => {
     await expect(design.getByText("'design' skipped: triage says design")).toBeVisible();
 
     // Every check is listed with who chose it and why.
-    await page.getByText("Checks: 7 ran, 5 skipped").click();
+    await page.getByText("Checks: 8 ran, 5 skipped").click();
+    await expect(page.getByTestId("agent-verifier")).toContainText("1 confirmed, 1 plausible");
     await expect(page.getByTestId("agent-database")).toContainText("Rule: the diff adds SQL");
     await expect(page.getByTestId("agent-ui")).toContainText("skipped");
 

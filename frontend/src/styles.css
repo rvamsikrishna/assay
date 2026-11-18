@@ -181,6 +181,8 @@ label.block { display: block; margin: 0.5rem 0; }
 .finding-meta { font-size: 0.85em; color: var(--fg-muted); }
 .why { font-weight: 500; }
 .basis { font-size: 0.85em; }
+.verification { font-size: 0.9em; margin: 0.4rem 0; padding: 0.4rem 0.6rem; border-left: 3px solid var(--border); }
+.verification .evidence { margin-top: 0.3rem; }
 pre.code {
   font-family: var(--code-font);
   font-size: 0.85rem;

@@ -282,6 +282,7 @@ class TestPipeline:
             "testing",
             "maintainability",
             "secret-scan",
+            "verifier",
         }
         selection = {
             slug: (a.selected_by, a.selection_reason, a.required) for slug, a in agents.items()
@@ -305,7 +306,7 @@ class TestPipeline:
         with h.sessions() as session:
             run = session.get(AnalysisRun, run_id)
             assert run is not None
-            assert set(run.config["agents"]) == ran - {"secret-scan"}
+            assert set(run.config["agents"]) == ran - {"secret-scan", "verifier"}
             assert run.config["merge"] == {"same_code": 1, "groups": 1, "merged": 1, "error": None}
             call = session.scalar(select(LlmCall).where(LlmCall.purpose == "review:correctness"))
             assert call is not None
@@ -322,7 +323,8 @@ class TestPipeline:
             "review:maintainability",
             "review:testing",
         ]
-        assert purposes[7:] == ["explain", "merge", "verdict_reason"]
+        # Two findings are verified, each in two turns (read a file, then decide).
+        assert purposes[7:] == ["explain", "merge", *["verify"] * 4, "verdict_reason"]
         triage = next(r for r in h.anthropic.requests if "decisions" in str(r["output_config"]))
         assert triage["model"] == "claude-haiku-5-5"
         assert "Ignore" not in triage["system"][0]["text"]

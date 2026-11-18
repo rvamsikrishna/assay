@@ -144,6 +144,9 @@ class Scenario:
     merge_reply: Reply | None = None
     # Optional agents triage selects; the others it skips.
     triage_runs: tuple[str, ...] = ("maintainability",)
+    # Verifier decisions by a word in the finding's title; see Harness.verify_decision.
+    verifications: dict[str, dict[str, Any]] = field(default_factory=dict)
+    verify_reply: Reply | None = None
     writer_reply: Reply | None = None
     verdict_reply: Reply | None = None
     explain_reply: Reply | None = None
@@ -219,6 +222,8 @@ class Harness:
         return sha
 
     def respond(self, body: dict[str, Any]) -> Reply:
+        if "tools" in body and body["system"][1]["text"].startswith("You check one finding"):
+            return self.scenario.verify_reply or self.verifier_reply(body)
         if "tools" in body:
             return self.chat_reply(body)
         properties = body["output_config"]["format"]["schema"]["properties"]
@@ -357,6 +362,60 @@ class Harness:
                 )
             groups.append({"group": group["group"], "clusters": clusters})
         return Reply.json({"groups": groups}, model="claude-haiku-5-5")
+
+    def verify_decision(self, claim: dict[str, Any]) -> dict[str, Any]:
+        """Default: the injection is confirmed with evidence; anything else is plausible."""
+        for word, decision in self.scenario.verifications.items():
+            if word.lower() in claim["title"].lower():
+                return {"severity": claim["severity"], "evidence": [], "notes": "", **decision}
+        if "sql" in claim["title"].lower():
+            return {
+                "status": "confirmed",
+                "severity": "high",
+                "evidence": [
+                    {
+                        "path": "api.py",
+                        "version": "head",
+                        "start_line": 6,
+                        "end_line": 6,
+                        "quote": SQL_QUOTE,
+                    }
+                ],
+                "notes": "The sort value is interpolated with no allow-list.",
+            }
+        return {
+            "status": "plausible",
+            "severity": claim["severity"],
+            "evidence": [],
+            "notes": "Depends on how callers use it.",
+        }
+
+    def verifier_reply(self, body: dict[str, Any]) -> Reply:
+        """Read the anchored file once, then decide."""
+        messages = body["messages"]
+        brief = messages[0]["content"]
+        if isinstance(brief, list):
+            brief = brief[0]["text"]
+        claim = json.loads(brief[brief.index("\n") + 1 :])
+        if len(messages) == 1:
+            location = claim["location"]
+            call = {
+                "id": "toolu_verify",
+                "name": "read_file",
+                "input": {
+                    "path": location["path"],
+                    "start_line": 1,
+                    "end_line": 20,
+                    "version": location["version"],
+                    "repo": "",
+                },
+            }
+            return Reply(
+                blocks=[("thinking", ""), ("tool_use", json.dumps(call))],
+                stop_reason="tool_use",
+                model="claude-opus-5-5",
+            )
+        return Reply.json(self.verify_decision(claim), model="claude-opus-5-5", cache_read=4000)
 
     def chat_reply(self, body: dict[str, Any]) -> Reply:
         """Default script: read the changed file once, then answer citing it."""

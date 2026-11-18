@@ -103,6 +103,8 @@ class AnchorStatus(StrEnum):
 class FindingState(StrEnum):
     OPEN = "open"
     DISMISSED = "dismissed"
+    # Refuted by the verification pass; kept and shown apart, never deleted.
+    REJECTED = "rejected"
     CONVERTED = "converted"
     FIXED = "fixed"
     OUTDATED = "outdated"

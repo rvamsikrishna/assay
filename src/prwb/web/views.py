@@ -131,6 +131,7 @@ def finding_view(finding: Finding) -> dict[str, Any]:
         "assumptions": finding.assumptions,
         "suggested_fix": finding.suggested_fix,
         "sources": finding.sources,
+        "verification": finding.verification,
         "state": finding.state.value,
     }
 

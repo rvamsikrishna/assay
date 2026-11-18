@@ -1,7 +1,7 @@
 import { useState } from "react";
 
 import type { Finding, PrDetail } from "../types";
-import { SEVERITY_ORDER } from "../lib/format";
+import { isSetAside, SEVERITY_ORDER } from "../lib/format";
 import { FindingCard } from "./FindingCard";
 
 const STATE_LABEL = {
@@ -31,9 +31,10 @@ interface Props {
 export function Assessment({ detail, onChanged, onShowInDiff }: Props) {
   const [showSpeculative, setShowSpeculative] = useState(false);
   const findings = detail.findings;
-  const visible = findings.filter((f) => f.state !== "dismissed" && (showSpeculative || f.confidence !== "speculative"));
-  const hiddenSpeculative = findings.filter((f) => f.confidence === "speculative" && f.state !== "dismissed").length;
+  const visible = findings.filter((f) => !isSetAside(f) && (showSpeculative || f.confidence !== "speculative"));
+  const hiddenSpeculative = findings.filter((f) => f.confidence === "speculative" && !isSetAside(f)).length;
   const dismissed = findings.filter((f) => f.state === "dismissed");
+  const rejected = findings.filter((f) => f.state === "rejected");
   const ran = detail.agents.filter((a) => a.status !== "skipped");
   const skipped = detail.agents.filter((a) => a.status === "skipped");
 
@@ -84,6 +85,14 @@ export function Assessment({ detail, onChanged, onShowInDiff }: Props) {
           </section>
         );
       })}
+      {rejected.length > 0 && (
+        <details className="dismissed-list" data-testid="rejected-list">
+          <summary>Rejected by verification ({rejected.length})</summary>
+          {rejected.map((f) => (
+            <FindingCard key={f.id} finding={f} onChanged={onChanged} compact />
+          ))}
+        </details>
+      )}
       {dismissed.length > 0 && (
         <details className="dismissed-list">
           <summary>Dismissed ({dismissed.length})</summary>
