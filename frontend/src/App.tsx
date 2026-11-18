@@ -1,5 +1,6 @@
 import { navigate, useChangeVersion, usePath } from "./lib/hooks";
 import { Dashboard } from "./pages/Dashboard";
+import { AgentPage, Agents, NewAgentPage } from "./pages/Agents";
 import { PrPage } from "./pages/PrPage";
 import { RepoSettings, Settings } from "./pages/Settings";
 
@@ -8,11 +9,15 @@ export function App() {
   const version = useChangeVersion();
   const match = /^\/prs\/(\d+)\/?$/.exec(path);
   const repoMatch = /^\/repos\/(\d+)\/?$/.exec(path);
+  const agentMatch = /^\/agents\/([a-z0-9-]+)\/?$/.exec(path);
 
   let page;
   if (match?.[1]) page = <PrPage key={match[1]} prId={Number(match[1])} version={version} />;
   else if (repoMatch?.[1]) page = <RepoSettings key={repoMatch[1]} repoId={Number(repoMatch[1])} version={version} />;
   else if (path === "/settings") page = <Settings version={version} />;
+  else if (path === "/agents" || path === "/agents/") page = <Agents version={version} />;
+  else if (agentMatch?.[1] === "new") page = <NewAgentPage />;
+  else if (agentMatch?.[1]) page = <AgentPage key={agentMatch[1]} slug={agentMatch[1]} version={version} />;
   else page = <Dashboard version={version} />;
 
   return (
@@ -29,6 +34,15 @@ export function App() {
           PR Review Workbench
         </a>
         <nav className="app-nav">
+          <a
+            href="/agents"
+            onClick={(e) => {
+              e.preventDefault();
+              navigate("/agents");
+            }}
+          >
+            Agents
+          </a>
           <a
             href="/settings"
             onClick={(e) => {

@@ -290,3 +290,15 @@ code.citation.outside { color: var(--fg-muted); }
 .hljs-title, .hljs-section { color: var(--hl-title); }
 .hljs-attr, .hljs-attribute, .hljs-variable, .hljs-template-variable, .hljs-property { color: var(--hl-attr); }
 .hljs-built_in, .hljs-type, .hljs-params, .hljs-meta { color: var(--hl-built); }
+.app-nav { display: flex; gap: 1rem; }
+.agents-table { width: 100%; border-collapse: collapse; }
+.agents-table th, .agents-table td { text-align: left; padding: 0.35rem 0.5rem; border-bottom: 1px solid var(--border); vertical-align: top; }
+.agents-table tr.disabled td { opacity: 0.6; }
+.form-grid { display: grid; gap: 0.6rem; max-width: 50rem; }
+.form-grid label, .agent-page > label { display: flex; flex-direction: column; gap: 0.2rem; }
+.checkbox-list { display: flex; flex-wrap: wrap; gap: 0.3rem 1rem; }
+.prompt-editor { width: 100%; font-family: var(--code-font); font-size: 0.9em; }
+.prompt-diff .pd-added { background: var(--add-bg); }
+.prompt-diff .pd-removed { background: var(--del-bg); }
+.versions { list-style: none; padding: 0; }
+button.danger { color: var(--high); }

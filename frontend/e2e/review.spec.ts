@@ -308,6 +308,23 @@ test.describe.serial("review a pull request end to end", () => {
     expect(new Set(reads.map((r) => r.token))).toEqual(new Set(["github_pat_READONLY"]));
   });
 
+  test("edits an agent prompt as a new version and resets it", async ({ page }) => {
+    await page.goto("/");
+    await page.getByRole("link", { name: "Agents" }).click();
+    await expect(page.getByTestId("agent-row-security")).toContainText("always");
+    await page.getByRole("link", { name: "Testing" }).click();
+    const editor = page.getByLabel("Prompt");
+    await expect(editor).toHaveValue(/^Look for:/);
+    await editor.fill("Look for missing tests only.");
+    await page.getByLabel("Compare with default").check();
+    await expect(page.getByTestId("prompt-diff")).toContainText("+ Look for missing tests only.");
+    await page.getByRole("button", { name: "Save as new version" }).click();
+    await expect(page.getByRole("heading", { name: /Prompt\s+version 2/ })).toBeVisible();
+    await page.getByRole("button", { name: "Reset to default" }).click();
+    await expect(page.getByRole("heading", { name: /Prompt\s+version 3/ })).toBeVisible();
+    await expect(editor).toHaveValue(/^Look for:\n- Changed or new behaviour/);
+  });
+
   test("exports the assessment and review as Markdown", async ({ page }) => {
     await page.goto("/");
     // A posted PR has left the to-review list.

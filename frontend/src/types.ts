@@ -115,6 +115,72 @@ export interface Heading {
   files_examined: string[];
 }
 
+export interface AgentSummary {
+  slug: string;
+  name: string;
+  built_in: boolean;
+  enabled: boolean;
+  /** Security and correctness: always run, cannot be disabled or scoped. */
+  required: boolean;
+  always_run: boolean;
+  categories: string[];
+  when_relevant: string;
+  repo_ids: number[];
+  /** Model override; null means the default specialist model. */
+  model: string | null;
+  version: number;
+  /** A built-in agent whose prompt differs from the shipped one. */
+  modified: boolean;
+  /** Rules that force the agent on, as sentences. */
+  rules: string[];
+  /** A custom agent's path rules, as regular expressions. */
+  path_rules: string[];
+  extra_context: string[];
+}
+
+export interface AgentVersionView {
+  version: number;
+  origin: "default" | "edited" | "reset" | "created";
+  created_at: string;
+  prompt: string;
+}
+
+export interface AgentDetail extends AgentSummary {
+  prompt: string;
+  default_prompt: string | null;
+  versions: AgentVersionView[];
+}
+
+export interface AgentList {
+  agents: AgentSummary[];
+  template: string;
+  models: string[];
+  default_model: string;
+  categories: Record<string, string>;
+}
+
+export interface AgentChanges {
+  name?: string;
+  when_relevant?: string;
+  enabled?: boolean;
+  always_run?: boolean;
+  categories?: string[];
+  repo_ids?: number[];
+  path_rules?: string[];
+  /** Empty string: back to the default model. */
+  model?: string;
+}
+
+export interface NewAgent {
+  name: string;
+  when_relevant: string;
+  categories: string[];
+  prompt: string;
+  path_rules: string[];
+  repo_ids: number[];
+  always_run: boolean;
+}
+
 export interface CallSite {
   symbol: string;
   defined_in: string;

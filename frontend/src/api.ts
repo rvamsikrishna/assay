@@ -1,6 +1,10 @@
 // The backend API. Every call carries the per-session token the server put in index.html.
 
 import type {
+  AgentChanges,
+  AgentDetail,
+  AgentList,
+  NewAgent,
   ChatContext,
   CommitInfo,
   Note,
@@ -165,6 +169,18 @@ export const relatedApi = {
   addServiceLink: (link: { from_repo: string; to_repo: string; kind: ServiceLinkView["kind"]; hint: string }) =>
     request<ServiceLinkView>("POST", "/api/service-links", link),
   deleteServiceLink: (id: number) => request<unknown>("DELETE", `/api/service-links/${id}`),
+};
+
+export const agentsApi = {
+  list: () => request<AgentList>("GET", "/api/agents"),
+  get: (slug: string) => request<AgentDetail>("GET", `/api/agents/${encodeURIComponent(slug)}`),
+  update: (slug: string, changes: AgentChanges) =>
+    request<AgentDetail>("PATCH", `/api/agents/${encodeURIComponent(slug)}`, changes),
+  savePrompt: (slug: string, prompt: string) =>
+    request<AgentDetail>("POST", `/api/agents/${encodeURIComponent(slug)}/prompt`, { prompt }),
+  reset: (slug: string) => request<AgentDetail>("POST", `/api/agents/${encodeURIComponent(slug)}/reset`),
+  create: (agent: NewAgent) => request<AgentDetail>("POST", "/api/agents", agent),
+  remove: (slug: string) => request<unknown>("DELETE", `/api/agents/${encodeURIComponent(slug)}`),
 };
 
 export function eventsUrl(since: number): string {

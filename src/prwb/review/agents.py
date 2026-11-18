@@ -377,3 +377,26 @@ def rule_reason(
 
 def _first(paths: list[str]) -> str:
     return paths[0] if len(paths) == 1 else f"{paths[0]} and {len(paths) - 1} more"
+
+
+AGENT_TEMPLATE: Final = f"""\
+Look for:
+- (the kinds of problem this agent should find)
+
+Ignore:
+- (what it should not report, such as style a linter already enforces)
+
+{_SEVERITY}"""
+
+
+def describe_rule(rule: dict[str, Any]) -> str:
+    """A rule as a person reads it."""
+    if area := rule.get("signal"):
+        return f"{area} files change"
+    if pattern := rule.get("path"):
+        return f"a changed path matches {pattern}"
+    if pattern := rule.get("added"):
+        return "the diff adds SQL" if pattern == _SQL_ADDED else f"an added line matches {pattern}"
+    if rule.get("no_test_changes"):
+        return "code changes and no test file does"
+    return "unknown rule"

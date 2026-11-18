@@ -1,0 +1,611 @@
+import { useState } from "react";
+
+import { agentsApi, contextApi } from "../api";
+import { errorMessage } from "../lib/format";
+import { navigate, useResource } from "../lib/hooks";
+import { lineDiff } from "../lib/lineDiff";
+import type { AgentChanges, AgentDetail, AgentList, RepoSummary } from "../types";
+
+function Back() {
+  return (
+    <nav className="crumbs">
+      <a
+        href="/agents"
+        onClick={(e) => {
+          e.preventDefault();
+          navigate("/agents");
+        }}
+      >
+        ← Agents
+      </a>
+    </nav>
+  );
+}
+
+function headingNames(slugs: string[], categories: Record<string, string>): string {
+  return slugs.map((slug) => categories[slug] ?? slug).join(", ");
+}
+
+export function Agents({ version }: { version: number }) {
+  const list = useResource(() => agentsApi.list(), String(version));
+  const repos = useResource(() => contextApi.repos(), String(version));
+  const data = list.data;
+  const repoName = new Map((repos.data ?? []).map((r) => [r.id, r.full_name]));
+
+  return (
+    <main className="page agents-page">
+      <h2>Agents</h2>
+      <p className="muted small">
+        Each agent reviews a PR with its own focus. Security and correctness run on every PR; rules and triage choose the
+        others. Editing a prompt saves a new version, and findings record the version that produced them.
+      </p>
+      {list.error && <p className="error">{list.error}</p>}
+      {data && (
+        <table className="agents-table">
+          <thead>
+            <tr>
+              <th>Agent</th>
+              <th>Reports under</th>
+              <th>Runs when</th>
+              <th>Prompt</th>
+              <th>Scope</th>
+            </tr>
+          </thead>
+          <tbody>
+            {data.agents.map((agent) => (
+              <tr key={agent.slug} data-testid={`agent-row-${agent.slug}`} className={agent.enabled ? "" : "disabled"}>
+                <td>
+                  <a
+                    href={`/agents/${agent.slug}`}
+                    onClick={(e) => {
+                      e.preventDefault();
+                      navigate(`/agents/${agent.slug}`);
+                    }}
+                  >
+                    {agent.name}
+                  </a>
+                  {!agent.built_in && <span className="badge">custom</span>}
+                  {!agent.enabled && <span className="badge">disabled</span>}
+                </td>
+                <td className="small">{headingNames(agent.categories, data.categories)}</td>
+                <td className="small">
+                  {agent.required || agent.always_run ? "always" : [...agent.rules, "triage"].join("; ")}
+                </td>
+                <td className="small">
+                  v{agent.version}
+                  {agent.modified && <span className="badge">edited</span>}
+                  {agent.model && <span className="muted"> · {agent.model}</span>}
+                </td>
+                <td className="small">
+                  {agent.repo_ids.length === 0
+                    ? "all repositories"
+                    : agent.repo_ids.map((id) => repoName.get(id) ?? `#${id}`).join(", ")}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      <div className="actions">
+        <button
+          type="button"
+          onClick={() => {
+            navigate("/agents/new");
+          }}
+        >
+          New agent
+        </button>
+      </div>
+    </main>
+  );
+}
+
+function RepoScope({
+  repos,
+  selected,
+  onChange,
+}: {
+  repos: RepoSummary[];
+  selected: number[];
+  onChange: (ids: number[]) => void;
+}) {
+  if (repos.length === 0) return <p className="muted small">Repositories appear once you add a PR from them.</p>;
+  return (
+    <div className="checkbox-list">
+      {repos.map((repo) => (
+        <label key={repo.id}>
+          <input
+            type="checkbox"
+            checked={selected.includes(repo.id)}
+            onChange={(e) => {
+              onChange(e.target.checked ? [...selected, repo.id] : selected.filter((id) => id !== repo.id));
+            }}
+          />{" "}
+          {repo.full_name}
+        </label>
+      ))}
+      <p className="muted small">None ticked: the agent can run on every repository.</p>
+    </div>
+  );
+}
+
+function Headings({
+  categories,
+  selected,
+  onChange,
+}: {
+  categories: Record<string, string>;
+  selected: string[];
+  onChange: (slugs: string[]) => void;
+}) {
+  return (
+    <div className="checkbox-list">
+      {Object.entries(categories).map(([slug, label]) => (
+        <label key={slug}>
+          <input
+            type="checkbox"
+            checked={selected.includes(slug)}
+            onChange={(e) => {
+              onChange(e.target.checked ? [...selected, slug] : selected.filter((s) => s !== slug));
+            }}
+          />{" "}
+          {label}
+        </label>
+      ))}
+    </div>
+  );
+}
+
+function PromptCompare({ before, after }: { before: string; after: string }) {
+  return (
+    <pre className="code prompt-diff" data-testid="prompt-diff">
+      {lineDiff(before, after).map((line, index) => (
+        <div key={index} className={`pd-${line.kind}`}>
+          {line.kind === "added" ? "+ " : line.kind === "removed" ? "- " : "  "}
+          {line.text}
+        </div>
+      ))}
+    </pre>
+  );
+}
+
+function SettingsForm({
+  agent,
+  list,
+  repos,
+  onSaved,
+}: {
+  agent: AgentDetail;
+  list: AgentList;
+  repos: RepoSummary[];
+  onSaved: (agent: AgentDetail) => void;
+}) {
+  const [changes, setChanges] = useState<AgentChanges>({});
+  const [status, setStatus] = useState<string | null>(null);
+  const value = { ...agent, ...changes };
+  const pathRules = changes.path_rules ?? agent.path_rules;
+  const model = changes.model ?? agent.model ?? "";
+  const set = (next: AgentChanges): void => {
+    setChanges({ ...changes, ...next });
+    setStatus(null);
+  };
+
+  const save = (): void => {
+    agentsApi.update(agent.slug, changes).then(
+      (saved) => {
+        setChanges({});
+        setStatus("Saved. The next analysis uses it.");
+        onSaved(saved);
+      },
+      (err: unknown) => {
+        setStatus(errorMessage(err));
+      },
+    );
+  };
+
+  return (
+    <section>
+      <h3>Settings</h3>
+      <div className="form-grid">
+        <label>
+          Name
+          <input
+            aria-label="Name"
+            value={value.name}
+            onChange={(e) => {
+              set({ name: e.target.value });
+            }}
+          />
+        </label>
+        <label>
+          <input
+            type="checkbox"
+            checked={value.enabled}
+            disabled={agent.required}
+            onChange={(e) => {
+              set({ enabled: e.target.checked });
+            }}
+          />{" "}
+          Enabled{agent.required && <span className="muted small"> (always runs; cannot be disabled)</span>}
+        </label>
+        <label>
+          When relevant <span className="muted small">(what triage reads to decide whether to run it)</span>
+          <textarea
+            aria-label="When relevant"
+            rows={2}
+            value={value.when_relevant}
+            onChange={(e) => {
+              set({ when_relevant: e.target.value });
+            }}
+          />
+        </label>
+        <label>
+          Model
+          <select
+            aria-label="Model"
+            value={model}
+            onChange={(e) => {
+              set({ model: e.target.value });
+            }}
+          >
+            <option value="">Default ({list.default_model})</option>
+            {list.models.map((m) => (
+              <option key={m} value={m}>
+                {m}
+              </option>
+            ))}
+          </select>
+          <span className="muted small">
+            Another model reads the shared PR context without the cache the other agents share, so it costs more.
+          </span>
+        </label>
+      </div>
+      {agent.built_in ? (
+        <p className="small">
+          Reports under {headingNames(agent.categories, list.categories)}.{" "}
+          {agent.rules.length > 0 && <>Forced on when {agent.rules.join(", or ")}. </>}
+          {agent.extra_context.includes("database_schema") && "Also reads the schema file or recent migrations."}
+        </p>
+      ) : (
+        <>
+          <h4>Reports under</h4>
+          <Headings
+            categories={list.categories}
+            selected={value.categories}
+            onChange={(categories) => {
+              set({ categories });
+            }}
+          />
+          <label>
+            Path rules <span className="muted small">(one regular expression per line; a match forces the agent on)</span>
+            <textarea
+              aria-label="Path rules"
+              rows={3}
+              value={pathRules.join("\n")}
+              onChange={(e) => {
+                set({ path_rules: e.target.value.split("\n") });
+              }}
+            />
+          </label>
+          <label>
+            <input
+              type="checkbox"
+              checked={value.always_run}
+              onChange={(e) => {
+                set({ always_run: e.target.checked });
+              }}
+            />{" "}
+            Run on every PR
+          </label>
+        </>
+      )}
+      {!agent.required && (
+        <>
+          <h4>Repositories</h4>
+          <RepoScope
+            repos={repos}
+            selected={value.repo_ids}
+            onChange={(repo_ids) => {
+              set({ repo_ids });
+            }}
+          />
+        </>
+      )}
+      <div className="actions">
+        <button type="button" className="primary" disabled={Object.keys(changes).length === 0} onClick={save}>
+          Save settings
+        </button>
+        {status && <span className="small">{status}</span>}
+      </div>
+    </section>
+  );
+}
+
+function PromptEditor({ agent, onSaved }: { agent: AgentDetail; onSaved: (agent: AgentDetail) => void }) {
+  const [draft, setDraft] = useState<string | null>(null);
+  const [compare, setCompare] = useState(false);
+  const [viewing, setViewing] = useState<number | null>(null);
+  const [status, setStatus] = useState<string | null>(null);
+  const text = draft ?? agent.prompt;
+  const shown = agent.versions.find((v) => v.version === viewing);
+
+  const done = (promise: Promise<AgentDetail>, message: string): void => {
+    promise.then(
+      (saved) => {
+        setDraft(null);
+        setStatus(message);
+        onSaved(saved);
+      },
+      (err: unknown) => {
+        setStatus(errorMessage(err));
+      },
+    );
+  };
+
+  return (
+    <section>
+      <h3>
+        Prompt <span className="muted small">version {agent.version}</span>
+      </h3>
+      <p className="muted small">
+        The agent&apos;s focus and rules. The output format and the PR itself are added by the app, so an edit cannot
+        break parsing or anchors.
+      </p>
+      <textarea
+        aria-label="Prompt"
+        className="prompt-editor"
+        rows={18}
+        value={text}
+        onChange={(e) => {
+          setDraft(e.target.value);
+          setStatus(null);
+        }}
+      />
+      <div className="actions">
+        <button
+          type="button"
+          className="primary"
+          disabled={draft === null || draft.trim() === agent.prompt.trim()}
+          onClick={() => {
+            done(agentsApi.savePrompt(agent.slug, text), "Saved as a new version.");
+          }}
+        >
+          Save as new version
+        </button>
+        {draft !== null && (
+          <button
+            type="button"
+            onClick={() => {
+              setDraft(null);
+              setStatus(null);
+            }}
+          >
+            Discard changes
+          </button>
+        )}
+        {agent.default_prompt !== null && (
+          <>
+            <button
+              type="button"
+              disabled={!agent.modified && draft === null}
+              onClick={() => {
+                done(agentsApi.reset(agent.slug), "Reset to the default prompt.");
+              }}
+            >
+              Reset to default
+            </button>
+            <label>
+              <input
+                type="checkbox"
+                checked={compare}
+                onChange={(e) => {
+                  setCompare(e.target.checked);
+                }}
+              />{" "}
+              Compare with default
+            </label>
+          </>
+        )}
+        {status && <span className="small">{status}</span>}
+      </div>
+      {compare && agent.default_prompt !== null && <PromptCompare before={agent.default_prompt} after={text} />}
+      <h4>Versions</h4>
+      <ul className="versions">
+        {agent.versions.map((v) => (
+          <li key={v.version}>
+            <button
+              type="button"
+              className="link-button"
+              aria-expanded={viewing === v.version}
+              onClick={() => {
+                setViewing(viewing === v.version ? null : v.version);
+              }}
+            >
+              v{v.version}
+            </button>{" "}
+            <span className="muted small">
+              {v.origin} · {new Date(v.created_at).toLocaleString()}
+              {v.version === agent.version && " · current"}
+            </span>
+          </li>
+        ))}
+      </ul>
+      {shown && (
+        <div className="version-view">
+          <PromptCompare before={shown.prompt} after={text} />
+          <button
+            type="button"
+            onClick={() => {
+              setDraft(shown.prompt);
+              setViewing(null);
+            }}
+          >
+            Load v{shown.version} into the editor
+          </button>
+        </div>
+      )}
+    </section>
+  );
+}
+
+export function AgentPage({ slug, version }: { slug: string; version: number }) {
+  const agent = useResource(() => agentsApi.get(slug), `${slug}:${version}`);
+  const list = useResource(() => agentsApi.list(), String(version));
+  const repos = useResource(() => contextApi.repos(), String(version));
+  const [error, setError] = useState<string | null>(null);
+
+  if (agent.error && !agent.data) {
+    return (
+      <main className="page">
+        <Back />
+        <p className="error">{agent.error}</p>
+      </main>
+    );
+  }
+  if (!agent.data || !list.data) return <main className="page"><p className="muted">Loading…</p></main>;
+  const data = agent.data;
+
+  return (
+    <main className="page agent-page">
+      <Back />
+      <h2>
+        {data.name} {!data.built_in && <span className="badge">custom</span>}
+      </h2>
+      <PromptEditor key={data.version} agent={data} onSaved={agent.reload} />
+      <SettingsForm key={`${data.slug}:${data.version}`} agent={data} list={list.data} repos={repos.data ?? []} onSaved={agent.reload} />
+      {!data.built_in && (
+        <section>
+          <button
+            type="button"
+            className="danger"
+            onClick={() => {
+              if (!window.confirm(`Delete ${data.name}? Past results keep its findings.`)) return;
+              agentsApi.remove(data.slug).then(
+                () => {
+                  navigate("/agents");
+                },
+                (err: unknown) => {
+                  setError(errorMessage(err));
+                },
+              );
+            }}
+          >
+            Delete agent
+          </button>
+          {error && <span className="error small"> {error}</span>}
+        </section>
+      )}
+    </main>
+  );
+}
+
+export function NewAgentPage() {
+  const list = useResource(() => agentsApi.list(), "new");
+  const repos = useResource(() => contextApi.repos(), "new");
+  const [name, setName] = useState("");
+  const [whenRelevant, setWhenRelevant] = useState("");
+  const [categories, setCategories] = useState<string[]>([]);
+  const [prompt, setPrompt] = useState<string | null>(null);
+  const [pathRules, setPathRules] = useState("");
+  const [repoIds, setRepoIds] = useState<number[]>([]);
+  const [alwaysRun, setAlwaysRun] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  if (!list.data) return <main className="page"><p className="muted">Loading…</p></main>;
+  const text = prompt ?? list.data.template;
+
+  const create = (): void => {
+    setError(null);
+    agentsApi
+      .create({
+        name,
+        when_relevant: whenRelevant,
+        categories,
+        prompt: text,
+        path_rules: pathRules.split("\n"),
+        repo_ids: repoIds,
+        always_run: alwaysRun,
+      })
+      .then(
+        (created) => {
+          navigate(`/agents/${created.slug}`);
+        },
+        (err: unknown) => {
+          setError(errorMessage(err));
+        },
+      );
+  };
+
+  return (
+    <main className="page agent-page">
+      <Back />
+      <h2>New agent</h2>
+      <div className="form-grid">
+        <label>
+          Name
+          <input
+            aria-label="Name"
+            value={name}
+            onChange={(e) => {
+              setName(e.target.value);
+            }}
+          />
+        </label>
+        <label>
+          When relevant <span className="muted small">(what triage reads to decide whether to run it)</span>
+          <textarea
+            aria-label="When relevant"
+            rows={2}
+            value={whenRelevant}
+            onChange={(e) => {
+              setWhenRelevant(e.target.value);
+            }}
+          />
+        </label>
+      </div>
+      <h4>Reports under</h4>
+      <Headings categories={list.data.categories} selected={categories} onChange={setCategories} />
+      <label>
+        Prompt
+        <textarea
+          aria-label="Prompt"
+          className="prompt-editor"
+          rows={14}
+          value={text}
+          onChange={(e) => {
+            setPrompt(e.target.value);
+          }}
+        />
+      </label>
+      <label>
+        Path rules <span className="muted small">(optional; one regular expression per line)</span>
+        <textarea
+          aria-label="Path rules"
+          rows={3}
+          value={pathRules}
+          onChange={(e) => {
+            setPathRules(e.target.value);
+          }}
+        />
+      </label>
+      <label>
+        <input
+          type="checkbox"
+          checked={alwaysRun}
+          onChange={(e) => {
+            setAlwaysRun(e.target.checked);
+          }}
+        />{" "}
+        Run on every PR
+      </label>
+      <h4>Repositories</h4>
+      <RepoScope repos={repos.data ?? []} selected={repoIds} onChange={setRepoIds} />
+      <div className="actions">
+        <button type="button" className="primary" disabled={!name.trim() || categories.length === 0} onClick={create}>
+          Create agent
+        </button>
+        {error && <span className="error small">{error}</span>}
+      </div>
+    </main>
+  );
+}

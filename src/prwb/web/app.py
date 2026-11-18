@@ -11,6 +11,7 @@ from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse, HTMLResponse, Response
 
 from prwb.services import Services
+from prwb.web.agents_api import router as agents_router
 from prwb.web.api import router
 from prwb.web.security import SecurityConfig, security_middleware
 
@@ -49,6 +50,7 @@ def create_app(
     app.state.notify = on_job_queued or (lambda: None)
     app.middleware("http")(security_middleware(security))
     app.include_router(router)
+    app.include_router(agents_router)
     _mount_frontend(app, security, static_dir)
     return app
 
