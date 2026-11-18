@@ -308,6 +308,41 @@ class Explanation(Base):
     created_at: Mapped[datetime] = mapped_column(default=utcnow)
 
 
+class Conversation(Base):
+    """A chat about one PR (feature 7). It reads the code of one snapshot."""
+
+    __tablename__ = "conversations"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(default=LOCAL_USER_ID)
+    pr_id: Mapped[int] = mapped_column(ForeignKey("pull_requests.id"))
+    snapshot_id: Mapped[int] = mapped_column(ForeignKey("pr_snapshots.id"))
+    # The last turn's failure, shown in the panel; cleared by the next question.
+    error: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(default=utcnow)
+
+    messages: Mapped[list[ChatMessage]] = relationship(order_by="ChatMessage.id")
+
+
+class ChatMessage(Base):
+    """One API message, stored exactly as sent or received so history replays unchanged.
+
+    Assistant content keeps thinking blocks and tool calls; a user message either holds the
+    question or the results of the tools the assistant asked for.
+    """
+
+    __tablename__ = "chat_messages"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    conversation_id: Mapped[int] = mapped_column(ForeignKey("conversations.id"))
+    role: Mapped[str] = mapped_column(String(16))
+    content: Mapped[list[Any]] = mapped_column(default=list)
+    # For a question: the lines it is about ({"path", "side", "start_line", "end_line"}).
+    context: Mapped[dict[str, Any] | None] = mapped_column(JSON)
+    cost_usd: Mapped[float] = mapped_column(default=0.0)
+    created_at: Mapped[datetime] = mapped_column(default=utcnow)
+
+
 class RawFinding(Base):
     """An agent's output before anchoring, kept for audit."""
 

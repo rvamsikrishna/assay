@@ -14,6 +14,7 @@ from typing import Any
 
 from sqlalchemy import select, update
 
+from prwb.chat.conversation import CHAT_JOB, answer
 from prwb.db.engine import session_scope
 from prwb.db.models import Job, JobStatus
 from prwb.db.types import utcnow
@@ -29,6 +30,7 @@ Handler = Callable[[Services, dict[str, Any]], None]
 DEFAULT_HANDLERS: dict[str, Handler] = {
     ANALYSE_JOB: lambda services, payload: run_analysis(services, int(payload["run_id"])),
     GENERATE_JOB: lambda services, payload: generate_drafts(services, int(payload["run_id"])),
+    CHAT_JOB: lambda services, payload: answer(services, int(payload["conversation_id"])),
 }
 
 

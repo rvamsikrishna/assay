@@ -3,7 +3,7 @@ import { Fragment, useEffect, useMemo, useState, type ReactNode } from "react";
 import { api } from "../api";
 import { expandGap, filePath, gaps, gapSize, hunkRows, inOneHunk, rowSide, toSplit, type Gap, type LineRow } from "../lib/diff";
 import { highlightLines, languageForPath, type Token } from "../lib/highlight";
-import type { DiffFileData, Draft, Finding, Side, Thread } from "../types";
+import type { ChatContext, DiffFileData, Draft, Finding, Side, Thread } from "../types";
 import { FindingCard } from "./FindingCard";
 import { Markdown } from "./Markdown";
 
@@ -29,6 +29,8 @@ interface Props {
   open: boolean;
   focusLine: { side: Side; line: number } | null;
   onChanged: () => void;
+  /** Send the selected lines to the chat. */
+  onAsk?: (context: ChatContext) => void;
 }
 
 type Contents = Partial<Record<Side, string[] | null>>;
@@ -78,6 +80,7 @@ export function DiffFileView({
   open,
   focusLine,
   onChanged,
+  onAsk,
 }: Props) {
   const path = filePath(file);
   const tooBig = file.additions + file.deletions > 1500;
@@ -116,7 +119,10 @@ export function DiffFileView({
 
   useEffect(() => {
     if (focusLine === null || collapsed) return;
-    const element = document.getElementById(anchorId(path, focusLine.side, focusLine.line));
+    // A line outside the diff has no row: fall back to the file itself.
+    const element =
+      document.getElementById(anchorId(path, focusLine.side, focusLine.line)) ??
+      document.querySelector(`[data-path="${CSS.escape(path)}"]`);
     element?.scrollIntoView({ block: "center" });
   }, [focusLine, collapsed, path, contents]);
 
@@ -238,6 +244,17 @@ export function DiffFileView({
         <button type="button" className="primary" onClick={() => void saveDraft()} disabled={!draftText.trim()}>
           Add to review
         </button>
+        {onAsk && selection && (
+          <button
+            type="button"
+            onClick={() => {
+              onAsk({ path, side: selection.side, start_line: selection.start, end_line: selection.end });
+              setSelection(null);
+            }}
+          >
+            Ask about these lines
+          </button>
+        )}
         <button
           type="button"
           onClick={() => {

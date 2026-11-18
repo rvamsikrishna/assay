@@ -140,6 +140,8 @@ export interface PrDetail {
     id: number;
     head_sha: string;
     merge_base_sha: string;
+    /** Paths of the files in the diff. */
+    paths: string[];
     signals: {
       languages?: string[];
       sensitive?: Record<string, string[]>;
@@ -203,6 +205,31 @@ export interface FileContent {
   binary: boolean;
   lines: string[];
   language: string | null;
+}
+
+export interface ChatContext {
+  path: string;
+  side: Side;
+  start_line: number;
+  end_line: number;
+}
+
+export interface ChatItem {
+  kind: "question" | "answer" | "activity";
+  text: string;
+  context?: ChatContext | null;
+  cost_usd?: number;
+}
+
+export interface ChatView {
+  conversation_id: number | null;
+  items: ChatItem[];
+  pending: boolean;
+  error: string | null;
+  head_sha?: string | null;
+  /** Newer analysed code exists; the next question starts a fresh conversation. */
+  stale: boolean;
+  cost_usd?: number;
 }
 
 export interface ReviewPlanResponse {

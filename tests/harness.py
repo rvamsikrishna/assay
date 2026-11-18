@@ -93,6 +93,8 @@ class Scenario:
     writer_reply: Reply | None = None
     verdict_reply: Reply | None = None
     explain_reply: Reply | None = None
+    # Replies for chat turns, used in order; when empty, the default script below runs.
+    chat_replies: list[Reply] = field(default_factory=list)
     existing_comments: list[dict[str, Any]] = field(default_factory=list)
 
 
@@ -156,6 +158,8 @@ class Harness:
         return sha
 
     def respond(self, body: dict[str, Any]) -> Reply:
+        if "tools" in body:
+            return self.chat_reply(body)
         properties = body["output_config"]["format"]["schema"]["properties"]
         if "findings" in properties:
             return self.scenario.review_reply or Reply.json(
@@ -236,3 +240,29 @@ class Harness:
                 model="claude-haiku-5-5",
             )
         raise AssertionError(f"unexpected request schema: {list(properties)}")
+
+    def chat_reply(self, body: dict[str, Any]) -> Reply:
+        """Default script: read the changed file once, then answer citing it."""
+        if self.scenario.chat_replies:
+            return self.scenario.chat_replies.pop(0)
+        last = body["messages"][-1]["content"]
+        answered_tool = any(isinstance(b, dict) and b.get("type") == "tool_result" for b in last)
+        if not answered_tool:
+            call = {
+                "id": f"toolu_{len(body['messages'])}",
+                "name": "read_file",
+                "input": {"path": "api.py", "start_line": 1, "end_line": 11, "version": "head"},
+            }
+            return Reply(
+                blocks=[
+                    ("thinking", ""),
+                    ("text", "Let me read the file."),
+                    ("tool_use", json.dumps(call)),
+                ],
+                stop_reason="tool_use",
+                cache_read=4000,
+            )
+        return Reply(
+            blocks=[("text", "The sort value goes straight into the query at `api.py:6`.")],
+            cache_read=4500,
+        )

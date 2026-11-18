@@ -2,21 +2,23 @@ import { useState } from "react";
 
 import { api } from "../api";
 import { Assessment } from "../components/Assessment";
+import { ChatPanel } from "../components/ChatPanel";
 import { RiskBadge, RunState, VerdictBadge } from "../components/Badges";
 import { DiffView, type DiffFocus } from "../components/DiffView";
 import { Markdown } from "../components/Markdown";
 import { Overview } from "../components/Overview";
 import { ReviewPanel } from "../components/ReviewPanel";
 import { navigate, useResource } from "../lib/hooks";
-import type { Finding } from "../types";
+import type { ChatContext, Finding } from "../types";
 
-type Tab = "overview" | "assessment" | "changes" | "review";
+type Tab = "overview" | "assessment" | "changes" | "chat" | "review";
 
 export function PrPage({ prId, version }: { prId: number; version: number }) {
   const detail = useResource(() => api.getPr(prId), `${prId}:${version}`);
   const [tab, setTab] = useState<Tab>("overview");
   const [focus, setFocus] = useState<DiffFocus | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [chatContext, setChatContext] = useState<ChatContext | null>(null);
 
   if (detail.error && !detail.data) return <main className="page"><p className="error">{detail.error}</p></main>;
   if (!detail.data) return <main className="page"><p className="muted">Loading…</p></main>;
@@ -113,6 +115,7 @@ export function PrPage({ prId, version }: { prId: number; version: number }) {
             ["overview", "Overview"],
             ["assessment", `Assessment (${openFindings})`],
             ["changes", "Changes"],
+            ["chat", "Chat"],
             ["review", `Review (${pendingDrafts})`],
           ] as const
         ).map(([key, label]) => (
@@ -143,10 +146,33 @@ export function PrPage({ prId, version }: { prId: number; version: number }) {
       {tab === "assessment" && <Assessment detail={data} onChanged={detail.reload} onShowInDiff={showInDiff} />}
       {tab === "changes" &&
         (data.snapshot ? (
-          <DiffView detail={data} focus={focus} onChanged={detail.reload} />
+          <DiffView
+            detail={data}
+            focus={focus}
+            onChanged={detail.reload}
+            onAsk={(context) => {
+              setChatContext(context);
+              setTab("chat");
+            }}
+          />
         ) : (
           <p className="muted">The diff appears once the PR has been fetched.</p>
         ))}
+      {tab === "chat" && (
+        <ChatPanel
+          prId={prId}
+          version={version}
+          diffPaths={new Set(data.snapshot?.paths ?? [])}
+          context={chatContext}
+          onClearContext={() => {
+            setChatContext(null);
+          }}
+          onOpenCitation={(citation) => {
+            setFocus({ path: citation.path, side: citation.side, line: citation.start, nonce: Date.now() });
+            setTab("changes");
+          }}
+        />
+      )}
       {tab === "review" && <ReviewPanel detail={data} onChanged={detail.reload} />}
     </main>
   );

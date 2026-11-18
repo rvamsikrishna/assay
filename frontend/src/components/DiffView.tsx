@@ -3,7 +3,7 @@ import { useEffect, useMemo, useState } from "react";
 import { api } from "../api";
 import { filePath } from "../lib/diff";
 import { useResource } from "../lib/hooks";
-import type { PrDetail, Side } from "../types";
+import type { ChatContext, PrDetail, Side } from "../types";
 import { DiffFileView, type DiffMode } from "./DiffFileView";
 
 export interface DiffFocus {
@@ -18,9 +18,10 @@ interface Props {
   detail: PrDetail;
   focus: DiffFocus | null;
   onChanged: () => void;
+  onAsk?: (context: ChatContext) => void;
 }
 
-export function DiffView({ detail, focus, onChanged }: Props) {
+export function DiffView({ detail, focus, onChanged, onAsk }: Props) {
   const prId = detail.pr.id;
   const snapshotId = detail.snapshot?.id ?? 0;
   const diff = useResource(() => api.getDiff(prId), `${prId}:${snapshotId}`);
@@ -103,6 +104,7 @@ export function DiffView({ detail, focus, onChanged }: Props) {
               generatedReason={generated[path] ?? null}
               note={notes.get(path) ?? ""}
               open={focused}
+              {...(onAsk ? { onAsk } : {})}
               focusLine={focusLine}
               onChanged={onChanged}
             />

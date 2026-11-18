@@ -73,6 +73,11 @@ def sse_body(reply: Reply) -> str:
         elif block_type == "thinking":
             start = {"type": "thinking", "thinking": "", "signature": ""}
             delta = {"type": "thinking_delta", "thinking": text}
+        elif block_type == "tool_use":
+            # text is JSON: {"id", "name", "input"}; the input streams as partial JSON.
+            call = json.loads(text)
+            start = {"type": "tool_use", "id": call["id"], "name": call["name"], "input": {}}
+            delta = {"type": "input_json_delta", "partial_json": json.dumps(call["input"])}
         else:  # fallback marker
             start = {
                 "type": "fallback",

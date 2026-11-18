@@ -9,6 +9,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from prwb.analysis.risk import risk_parts
+from prwb.chat.conversation import chat_job_active, latest_conversation
 from prwb.db.models import (
     AgentRun,
     AnalysisRun,
@@ -23,41 +24,15 @@ from prwb.db.models import (
     PrSnapshot,
     PrThread,
     PullRequest,
-    RunStatus,
 )
 from prwb.pipeline.analysis import agent_facts
+from prwb.pipeline.common import latest_run, review_snapshot
 from prwb.review.categories import CATEGORIES
 from prwb.review.verdict import FindingFacts, heading_states
 
 
 def _time(value: datetime | None) -> str | None:
     return value.isoformat() if value is not None else None
-
-
-def latest_run(session: Session, pr_id: int, *, done_only: bool = False) -> AnalysisRun | None:
-    query = select(AnalysisRun).where(AnalysisRun.pr_id == pr_id)
-    if done_only:
-        query = query.where(AnalysisRun.status == RunStatus.DONE)
-    return session.scalar(query.order_by(AnalysisRun.id.desc()).limit(1))
-
-
-def latest_snapshot(session: Session, pr_id: int) -> PrSnapshot | None:
-    return session.scalar(
-        select(PrSnapshot).where(PrSnapshot.pr_id == pr_id).order_by(PrSnapshot.id.desc()).limit(1)
-    )
-
-
-def review_snapshot(session: Session, pr_id: int) -> PrSnapshot | None:
-    """The snapshot everything the user sees and posts belongs to.
-
-    That is the snapshot of the latest finished analysis, so a re-analysis in progress does not
-    swap the diff and drafts under the user (posting uses the same rule). Before any analysis has
-    finished, the newest snapshot, so the diff can be read early.
-    """
-    done = latest_run(session, pr_id, done_only=True)
-    if done is not None and done.snapshot_id is not None:
-        return session.get(PrSnapshot, done.snapshot_id)
-    return latest_snapshot(session, pr_id)
 
 
 def active_jobs(session: Session) -> dict[int, str]:
@@ -194,6 +169,64 @@ def draft_view(draft: DraftComment) -> dict[str, Any]:
     }
 
 
+def _answer_text(content: list[Any]) -> str:
+    """Text after the last fallback block, as in the gateway: earlier text was declined."""
+    start = 0
+    for index, block in enumerate(content):
+        if isinstance(block, dict) and block.get("type") == "fallback":
+            start = index + 1
+    return "".join(
+        str(b.get("text", ""))
+        for b in content[start:]
+        if isinstance(b, dict) and b.get("type") == "text"
+    )
+
+
+def chat_view(session: Session, pr_id: int) -> dict[str, Any]:
+    """The latest conversation as the panel shows it: questions, activity, answers."""
+    conversation = latest_conversation(session, pr_id)
+    current = review_snapshot(session, pr_id)
+    if conversation is None:
+        return {
+            "conversation_id": None,
+            "items": [],
+            "pending": False,
+            "error": None,
+            "stale": False,
+        }
+    items: list[dict[str, Any]] = []
+    for message in conversation.messages:
+        context = message.context or {}
+        if message.role == "user" and "activity" in context:
+            items += [{"kind": "activity", "text": text} for text in context["activity"]]
+        elif message.role == "user":
+            selection = {k: v for k, v in context.items() if k != "question"} or None
+            items.append(
+                {
+                    "kind": "question",
+                    "text": context.get("question") or _answer_text(message.content),
+                    "context": selection,
+                }
+            )
+        else:
+            text = _answer_text(message.content)
+            if text.strip():
+                items.append(
+                    {"kind": "answer", "text": text, "cost_usd": round(message.cost_usd, 4)}
+                )
+    snapshot = session.get(PrSnapshot, conversation.snapshot_id)
+    return {
+        "conversation_id": conversation.id,
+        "items": items,
+        "pending": chat_job_active(session, conversation.id),
+        "error": conversation.error,
+        "head_sha": snapshot.head_sha if snapshot else None,
+        # Newer analysed code exists; the next question starts a fresh conversation.
+        "stale": current is not None and current.id != conversation.snapshot_id,
+        "cost_usd": round(sum(m.cost_usd for m in conversation.messages), 4),
+    }
+
+
 def explanation_view(session: Session, run: AnalysisRun | None) -> dict[str, Any] | None:
     if run is None:
         return None
@@ -275,6 +308,7 @@ def pr_detail(session: Session, pr: PullRequest) -> dict[str, Any]:
             "id": snapshot.id,
             "head_sha": snapshot.head_sha,
             "merge_base_sha": snapshot.merge_base_sha,
+            "paths": [f.get("new_path") or f.get("old_path") for f in snapshot.files],
             "signals": snapshot.signals,
             "stats": snapshot.stats,
         }

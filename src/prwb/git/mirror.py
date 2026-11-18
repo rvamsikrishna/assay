@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping
+from dataclasses import dataclass
 from pathlib import Path
 
 from prwb.git.diff_parse import DiffFile, parse_diff
@@ -43,6 +44,24 @@ def _check_path(path: str) -> str:
     if not path or path.startswith(("/", "-")) or "\x00" in path or ".." in path.split("/"):
         raise MirrorError(f"invalid repository path: {path!r}")
     return path
+
+
+def _check_prefix(prefix: str) -> str:
+    """A directory or file prefix for a pathspec. Empty means the whole tree.
+
+    A leading ":" would switch on git's pathspec magic, so it is refused like "-" and "..".
+    """
+    cleaned = prefix.strip().strip("/")
+    if cleaned and (cleaned.startswith(":") or "*" in cleaned or "?" in cleaned or "[" in cleaned):
+        raise MirrorError(f"invalid path prefix: {prefix!r}")
+    return _check_path(cleaned) if cleaned else ""
+
+
+@dataclass(frozen=True)
+class GrepHit:
+    path: str
+    line: int
+    text: str
 
 
 class Mirror:
@@ -152,3 +171,53 @@ class Mirror:
         )
         out = result.stdout.decode().strip()
         return out if result.returncode == 0 and out else None
+
+    def list_files(self, sha: str, prefix: str = "", limit: int = 500) -> tuple[list[str], bool]:
+        """Files at a commit under `prefix`. Returns (paths, truncated)."""
+        spec = _check_prefix(prefix)
+        args = ["ls-tree", "-r", "--name-only", "-z", check_sha(sha), "--"]
+        if spec:
+            args.append(spec)
+        out = run_git(args, git_dir=self.path).stdout.decode("utf-8", errors="replace")
+        paths = [p for p in out.split("\x00") if p]
+        return paths[:limit], len(paths) > limit
+
+    def grep(
+        self,
+        sha: str,
+        pattern: str,
+        *,
+        regex: bool = False,
+        prefix: str = "",
+        limit: int = 80,
+    ) -> tuple[list[GrepHit], bool]:
+        """Search the tree at a commit. Returns (hits, truncated). Binary files are skipped.
+
+        Raises MirrorError for a pattern git cannot compile.
+        """
+        if not pattern or "\x00" in pattern or len(pattern) > 500:
+            raise MirrorError("the search pattern must be 1 to 500 characters")
+        spec = _check_prefix(prefix)
+        args = ["grep", "-n", "-I", "-z", "--no-color", "-E" if regex else "-F", "-e", pattern]
+        args += [check_sha(sha), "--"]
+        if spec:
+            args.append(spec)
+        result = run_git(args, git_dir=self.path, ok_codes=(0, 1, 128))
+        if result.returncode == 128:
+            message = result.stderr.decode("utf-8", errors="replace").strip()
+            raise MirrorError(f"invalid search pattern: {message[:200]}")
+        hits: list[GrepHit] = []
+        truncated = False
+        # With -z each hit is "<sha>:<path>\0<line>\0<text>\n".
+        for record in result.stdout.decode("utf-8", errors="replace").split("\n"):
+            parts = record.split("\x00")
+            if len(parts) < 3:
+                continue
+            path = parts[0].split(":", 1)[1] if ":" in parts[0] else parts[0]
+            if not parts[1].isdigit():
+                continue
+            if len(hits) == limit:
+                truncated = True
+                break
+            hits.append(GrepHit(path, int(parts[1]), "\x00".join(parts[2:])))
+        return hits, truncated

@@ -112,3 +112,20 @@ Write one sentence explaining a pull request verdict to the reviewer. The verdic
 already decided by rules; do not change it or argue with it. Name the most important reasons, \
 using the findings and facts given. No preamble.
 """
+
+CHAT = """\
+You answer a reviewer's questions about this pull request.
+
+Use the tools to read code beyond the diff whenever the answer depends on it: callers, \
+definitions, tests, configuration. Read rather than guess.
+
+When you refer to code, cite it in backticks as `path:line` or `path:start-end`, using line \
+numbers at the PR's head commit, so the reviewer can click through. For the version before the \
+change, add " (base)" inside the backticks: `path:12 (base)`.
+
+Keep what you read apart from what you infer. If the answer depends on something you could \
+not find in the repository, such as a business rule, how another service behaves, or \
+production data, say so plainly instead of guessing.
+
+Be direct and brief: the reviewer is an experienced engineer. Answer the question asked.
+"""

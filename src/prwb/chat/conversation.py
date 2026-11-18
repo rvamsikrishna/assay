@@ -1,0 +1,220 @@
+"""Asking a question and answering it.
+
+`ask` stores the question and queues a job; `answer` runs that job: model turn, tools, model
+turn, until the model answers or the tool budget is spent. Every message is stored as soon as
+it exists, so the panel can show progress and the history replays exactly next time.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from prwb.analysis.secret_scan import mask_secrets
+from prwb.chat.tools import TOOL_DEFINITIONS, ChatTools
+from prwb.db.engine import session_scope
+from prwb.db.models import ChatMessage, Conversation, Job, JobStatus
+from prwb.git.diff_parse import DiffSide
+from prwb.llm.gateway import LlmError, SystemBlock, ToolTurnRequest
+from prwb.pipeline.common import (
+    LineReader,
+    PipelineError,
+    context_pack_for,
+    load_snapshot_view,
+    local_mirror,
+    review_snapshot,
+)
+from prwb.review.prompts import CHAT, SHARED_PREAMBLE
+from prwb.services import Services
+
+CHAT_JOB = "chat"
+MAX_TOOL_ROUNDS = 10
+MAX_QUOTED_LINES = 80
+
+
+class ChatError(Exception):
+    pass
+
+
+def latest_conversation(session: Session, pr_id: int) -> Conversation | None:
+    return session.scalar(
+        select(Conversation)
+        .where(Conversation.pr_id == pr_id)
+        .order_by(Conversation.id.desc())
+        .limit(1)
+    )
+
+
+def chat_job_active(session: Session, conversation_id: int) -> bool:
+    jobs = session.scalars(
+        select(Job).where(
+            Job.type == CHAT_JOB, Job.status.in_([JobStatus.QUEUED, JobStatus.RUNNING])
+        )
+    )
+    return any(int(job.payload.get("conversation_id", 0)) == conversation_id for job in jobs)
+
+
+def _quote(services: Services, session: Session, snapshot_id: int, context: dict[str, Any]) -> str:
+    """The selected lines, quoted into the question so the model sees exactly what was meant."""
+    view = load_snapshot_view(session, snapshot_id)
+    side = DiffSide(context["side"])
+    lines = LineReader(local_mirror(services, view), view)(side, context["path"])
+    start, end = int(context["start_line"]), int(context["end_line"])
+    if lines is None or start < 1 or end < start or end > len(lines):
+        raise ChatError("those lines are not in the file")
+    end = min(end, start + MAX_QUOTED_LINES - 1)
+    numbered = "\n".join(f"{n:>6} | {lines[n - 1]}" for n in range(start, end + 1))
+    version = "head" if side is DiffSide.RIGHT else "base"
+    return f"About `{context['path']}:{start}-{end}` ({version}):\n```\n{numbered}\n```\n\n"
+
+
+def ask(
+    session: Session,
+    services: Services,
+    pr_id: int,
+    question: str,
+    *,
+    context: dict[str, Any] | None = None,
+    new_conversation: bool = False,
+) -> Conversation:
+    """Store a question and queue the job that answers it."""
+    if not question.strip():
+        raise ChatError("the question is empty")
+    snapshot = review_snapshot(session, pr_id)
+    if snapshot is None:
+        raise ChatError("analyse the PR before asking about it")
+    conversation = None if new_conversation else latest_conversation(session, pr_id)
+    # A conversation reads one version of the code; new commits start a new one.
+    if conversation is None or conversation.snapshot_id != snapshot.id:
+        conversation = Conversation(pr_id=pr_id, snapshot_id=snapshot.id)
+        session.add(conversation)
+        session.flush()
+    elif chat_job_active(session, conversation.id):
+        raise ChatError("wait for the current answer before asking again")
+
+    text = question.strip()
+    if context is not None:
+        text = _quote(services, session, conversation.snapshot_id, context) + text
+        # Kept apart so the panel shows what was typed, not the quoted code in front of it.
+        context = {**context, "question": mask_secrets(question.strip())}
+    conversation.error = None
+    session.add(
+        ChatMessage(
+            conversation_id=conversation.id,
+            role="user",
+            content=[{"type": "text", "text": mask_secrets(text)}],
+            context=context,
+        )
+    )
+    session.add(Job(type=CHAT_JOB, payload={"conversation_id": conversation.id}))
+    session.flush()
+    return conversation
+
+
+def _history(session: Session, conversation_id: int) -> list[dict[str, Any]]:
+    rows = session.scalars(
+        select(ChatMessage)
+        .where(ChatMessage.conversation_id == conversation_id)
+        .order_by(ChatMessage.id)
+    )
+    return [{"role": row.role, "content": row.content} for row in rows]
+
+
+def _set_error(services: Services, conversation_id: int, message: str) -> None:
+    with session_scope(services.sessions) as session:
+        conversation = session.get(Conversation, conversation_id)
+        if conversation is not None:
+            conversation.error = message
+    services.events.bump()
+
+
+def answer(services: Services, conversation_id: int) -> None:
+    with session_scope(services.sessions) as session:
+        conversation = session.get(Conversation, conversation_id)
+        if conversation is None:
+            raise PipelineError(f"conversation {conversation_id} not found")
+        view = load_snapshot_view(session, conversation.snapshot_id)
+    # Byte-identical to the review's context pack, so it is read from the prompt cache.
+    pack = context_pack_for(services, view)
+    system = [
+        SystemBlock(SHARED_PREAMBLE + "\n" + pack.text, cache=True),
+        SystemBlock(CHAT),
+    ]
+    tools = ChatTools(local_mirror(services, view), view.head_sha, view.merge_base_sha)
+
+    for round_number in range(MAX_TOOL_ROUNDS):
+        with session_scope(services.sessions) as session:
+            history = _history(session, conversation_id)
+        request = ToolTurnRequest(
+            purpose="chat",
+            model=services.settings.specialist_model,
+            system=system,
+            messages=history,
+            tools=TOOL_DEFINITIONS,
+            max_tokens=16000,
+            effort="medium",
+            # The last round must answer with what it has.
+            allow_tools=round_number < MAX_TOOL_ROUNDS - 1,
+        )
+        try:
+            result = services.llm.complete_tools(request)
+        except LlmError as exc:
+            _set_error(services, conversation_id, str(exc))
+            return
+
+        if result.content:
+            with session_scope(services.sessions) as session:
+                session.add(
+                    ChatMessage(
+                        conversation_id=conversation_id,
+                        role="assistant",
+                        content=result.content,
+                        cost_usd=result.cost_usd,
+                    )
+                )
+            services.events.bump()
+        if result.refused:
+            category = f" ({result.refusal_category})" if result.refusal_category else ""
+            _set_error(services, conversation_id, f"The model declined to answer{category}.")
+            return
+        if result.stop_reason == "max_tokens":
+            _set_error(
+                services, conversation_id, "The answer was cut off. Ask a narrower question."
+            )
+            return
+        calls = [b for b in result.content if b.get("type") == "tool_use"]
+        if result.stop_reason != "tool_use" or not calls:
+            return
+
+        results: list[dict[str, Any]] = []
+        activity: list[str] = []
+        for call in calls:
+            outcome = tools.run(str(call.get("name")), dict(call.get("input") or {}))
+            results.append(
+                {
+                    "type": "tool_result",
+                    "tool_use_id": call["id"],
+                    "content": outcome.text,
+                    "is_error": outcome.is_error,
+                }
+            )
+            activity.append(outcome.summary)
+        # All results go back in one message, as the API expects for parallel tool calls.
+        with session_scope(services.sessions) as session:
+            session.add(
+                ChatMessage(
+                    conversation_id=conversation_id,
+                    role="user",
+                    content=results,
+                    context={"activity": activity},
+                )
+            )
+        services.events.bump()
+    _set_error(
+        services,
+        conversation_id,
+        f"Stopped after {MAX_TOOL_ROUNDS} rounds of reading code without an answer. "
+        "Ask a narrower question.",
+    )

@@ -122,6 +122,30 @@ test.describe.serial("review a pull request end to end", () => {
     await expect(apiFile.getByText("Should count_orders be cached?")).toBeVisible();
   });
 
+  test("asks about selected lines and follows a citation into the diff", async ({ page }) => {
+    await page.goto("/");
+    await page.getByRole("row", { name: /acme\/shop#1/ }).getByRole("link").click();
+    await page.getByRole("tab", { name: "Changes" }).click();
+    const apiFile = page.locator('[data-path="api.py"]');
+    await apiFile.locator("#L-RIGHT-5-api\\.py").click();
+    await apiFile.locator("#L-RIGHT-6-api\\.py").click({ modifiers: ["Shift"] });
+    await page.getByRole("button", { name: "Ask about these lines" }).click();
+
+    await expect(page.getByRole("tab", { name: "Chat" })).toHaveAttribute("aria-selected", "true");
+    await expect(page.getByText("About api.py:5-6")).toBeVisible();
+    await page.getByLabel("Question").fill("Where does sort reach the database?");
+    await page.getByRole("button", { name: "Ask", exact: true }).click();
+
+    await expect(page.getByText("↳ read api.py:1-11")).toBeVisible();
+    const citation = page.getByRole("button", { name: "api.py:6" });
+    await expect(citation).toBeVisible();
+    await expect(page.locator(".chat-question").first()).toContainText("Where does sort reach the database?");
+
+    await citation.click();
+    await expect(page.getByRole("tab", { name: "Changes" })).toHaveAttribute("aria-selected", "true");
+    await expect(apiFile.locator("#L-RIGHT-6-api\\.py")).toBeInViewport();
+  });
+
   test("generates, previews and posts a review", async ({ page }) => {
     await page.goto("/");
     await page.getByRole("row", { name: /acme\/shop#1/ }).getByRole("link").click();

@@ -13,6 +13,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from prwb.analysis.paths import is_secret_path, language
+from prwb.chat.conversation import ChatError, ask
 from prwb.db.engine import session_scope
 from prwb.db.models import (
     DraftComment,
@@ -27,16 +28,17 @@ from prwb.db.models import (
     Side,
 )
 from prwb.git.diff_parse import DiffFile, DiffSide
+from prwb.git.mirror import MirrorError
 from prwb.github.posting import PostingBlockedError, ReviewPlan, plan_review, post_review
 from prwb.github.rest import GitHubError
 from prwb.github.urls import PrUrlError, parse_pr_ref
 from prwb.pipeline.analysis import get_or_create_pr, queue_analysis
-from prwb.pipeline.common import load_snapshot_view, local_mirror
+from prwb.pipeline.common import latest_run, load_snapshot_view, local_mirror, review_snapshot
 from prwb.pipeline.drafts import GENERATE_JOB
 from prwb.review.anchor import split_lines
 from prwb.secrets import SecretMissingError
 from prwb.services import Services
-from prwb.web.views import latest_run, list_prs, pr_detail, review_snapshot
+from prwb.web.views import chat_view, list_prs, pr_detail
 
 SSE_HEARTBEAT_SECONDS = 15.0
 MAX_FILE_BYTES = 2_000_000
@@ -93,6 +95,19 @@ class DraftPatchBody(BaseModel):
 
 class ReviewBodyBody(BaseModel):
     body: str = Field(max_length=65000)
+
+
+class ChatContext(BaseModel):
+    path: str = Field(min_length=1)
+    side: Literal["LEFT", "RIGHT"] = "RIGHT"
+    start_line: int = Field(ge=1)
+    end_line: int = Field(ge=1)
+
+
+class AskBody(BaseModel):
+    question: str = Field(min_length=1, max_length=20000)
+    context: ChatContext | None = None
+    new_conversation: bool = False
 
 
 class ReviewRequestBody(BaseModel):
@@ -360,6 +375,39 @@ def post(pr_id: int, body: PostRequestBody, services: ServicesDep) -> dict[str, 
         "html_url": posted.html_url,
         "github_review_id": posted.github_review_id,
     }
+
+
+@router.get("/prs/{pr_id}/chat")
+def get_chat(pr_id: int, session: SessionDep) -> dict[str, Any]:
+    _get_pr(session, pr_id)
+    return chat_view(session, pr_id)
+
+
+@router.post("/prs/{pr_id}/chat")
+def post_chat(
+    pr_id: int, body: AskBody, session: SessionDep, services: ServicesDep, notify: NotifyDep
+) -> dict[str, Any]:
+    _get_pr(session, pr_id)
+    context = None
+    if body.context is not None:
+        start, end = sorted((body.context.start_line, body.context.end_line))
+        context = {**body.context.model_dump(), "start_line": start, "end_line": end}
+    try:
+        conversation = ask(
+            session,
+            services,
+            pr_id,
+            body.question,
+            context=context,
+            new_conversation=body.new_conversation,
+        )
+    except ChatError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except MirrorError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    session.commit()
+    _changed(services, notify)
+    return {"conversation_id": conversation.id}
 
 
 @router.get("/events")

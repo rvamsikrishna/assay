@@ -5,10 +5,11 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from prwb.analysis.context_pack import ContextPack, PrDescription, build_context_pack
-from prwb.db.models import PrSnapshot, PullRequest, Repo
+from prwb.db.models import AnalysisRun, PrSnapshot, PullRequest, Repo, RunStatus
 from prwb.git.diff_parse import DiffFile, DiffSide
 from prwb.git.mirror import Mirror
 from prwb.github.urls import PrRef
@@ -119,3 +120,29 @@ def context_pack_for(services: Services, view: SnapshotView) -> ContextPack:
 
 def mirror_seed(repo: Repo) -> Path | None:
     return Path(repo.local_clone_path) if repo.local_clone_path else None
+
+
+def latest_run(session: Session, pr_id: int, *, done_only: bool = False) -> AnalysisRun | None:
+    query = select(AnalysisRun).where(AnalysisRun.pr_id == pr_id)
+    if done_only:
+        query = query.where(AnalysisRun.status == RunStatus.DONE)
+    return session.scalar(query.order_by(AnalysisRun.id.desc()).limit(1))
+
+
+def latest_snapshot(session: Session, pr_id: int) -> PrSnapshot | None:
+    return session.scalar(
+        select(PrSnapshot).where(PrSnapshot.pr_id == pr_id).order_by(PrSnapshot.id.desc()).limit(1)
+    )
+
+
+def review_snapshot(session: Session, pr_id: int) -> PrSnapshot | None:
+    """The snapshot everything the user sees and posts belongs to.
+
+    That is the snapshot of the latest finished analysis, so a re-analysis in progress does not
+    swap the diff and drafts under the user (posting uses the same rule). Before any analysis has
+    finished, the newest snapshot, so the diff can be read early.
+    """
+    done = latest_run(session, pr_id, done_only=True)
+    if done is not None and done.snapshot_id is not None:
+        return session.get(PrSnapshot, done.snapshot_id)
+    return latest_snapshot(session, pr_id)

@@ -1,6 +1,8 @@
 // The backend API. Every call carries the per-session token the server put in index.html.
 
 import type {
+  ChatContext,
+  ChatView,
   DiffResponse,
   FileContent,
   PrDetail,
@@ -102,6 +104,16 @@ export const api = {
       body,
       expected_plan: expectedPlan,
       allow_duplicates: allowDuplicates,
+    }),
+};
+
+export const chatApi = {
+  get: (id: number) => request<ChatView>("GET", `/api/prs/${id}/chat`),
+  ask: (id: number, question: string, context: ChatContext | null, newConversation: boolean) =>
+    request<{ conversation_id: number }>("POST", `/api/prs/${id}/chat`, {
+      question,
+      context,
+      new_conversation: newConversation,
     }),
 };
 
