@@ -18,14 +18,28 @@ What was checked, how, and what it changed. Dated 2026-11-17.
 - **Git authentication uses the read-only token, not Git Credential Manager.** SSH to GitHub is refused from this machine, and Credential Manager is signed in to a different account and would prompt from a background process. The read token is handed to git through environment variables only: never in a remote URL, never in a config file, and credential helpers are disabled for those calls so nothing can prompt. The token needs `Contents: read`.
 - **One test review exists on sandbox PR #3**, from the pending-review check. Its text says it is a test artifact.
 
-## Still open (needs your tokens)
+## Confirmed with the real tokens (2026-11-18)
 
-These were checked with your `gh` login standing in. They need repeating with the fine-grained tokens:
+| Check | Result |
+|---|---|
+| Both fine-grained tokens and the Anthropic key work | `prwb secrets check`: all ok; all three models available. |
+| Read token fetches over git | Mirror fetched PR #1 with it. |
+| Read token **cannot** post | GitHub refused a review with 403. |
+| Write token can post | Created a pending review, then deleted it. |
+| Analysis posts nothing | After two analyses of PR #1: 0 reviews, 0 inline comments, 0 conversation comments. |
+| Live analysis | PR #1: SQL injection (critical), committed password, missing-parameter error, missing tests. $0.02-0.03 per run. |
+| Live post matches the preview | One review with 6 inline comments on PR #1; lines, sides and bodies matched the preview. The same preview could not post a second time (409). |
+| Stale-head guard | After a new commit on the PR branch, preview refused: "The PR has new commits". GitHub's API reports the new head a few seconds after a push; until then nothing can detect it. |
 
-1. Fine-grained tokens work for `rvamsikrishna/prwb-sandbox` (`uv run prwb secrets check`).
-2. The read token can fetch over git (`Contents: read`) and read PRs, comments, checks and statuses.
-3. The read token **cannot** post (try posting with it once; GitHub should return 403).
-4. Your organisation allows fine-grained tokens for the work repos (risk 2 in the plan).
+Two bugs found by the live run, both fixed with tests:
+
+- A finding about a masked secret quoted the `[REDACTED ...]` placeholder and was wrongly marked unanchored. The anchor check now treats a placeholder as matching the hidden text.
+- GitHub's per-review comment listing omits `line` and `side`, so posted comment links were never recorded. Posting now reads the PR-wide listing, filtered to the review.
+
+## Still open
+
+1. Whether your organisation allows fine-grained tokens for the work repos (risk 2 in the plan).
+2. The model and the local secret scanner can report the same committed secret twice. Merging overlapping findings is stage 5, planned for Phase 3.
 
 ## Not started
 

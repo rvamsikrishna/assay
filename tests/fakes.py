@@ -127,7 +127,15 @@ class FakeGitHub:
         review_comments = re.fullmatch(r"/reviews/(\d+)/comments", rest)
         if review_comments and request.method == "GET":
             review_id = int(review_comments[1])
-            items = [c for c in pull.comments if c.get("pull_request_review_id") == review_id]
+            items = [
+                {
+                    k: v
+                    for k, v in c.items()
+                    if k not in ("line", "side", "start_line", "start_side")
+                }
+                for c in pull.comments
+                if c.get("pull_request_review_id") == review_id
+            ]
             return self._page(request, items)
         return httpx2.Response(404, json={"message": "Not Found"})
 

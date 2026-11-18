@@ -352,3 +352,19 @@ class TestWhitespace:
         assert finding.quote == "    x = 1"
         assert (finding.title, finding.path) == ("t", "a.py")
         assert parse_items(RawFindingModel, [{**base, "title": "   "}])[1] == 1
+
+
+class TestMaskedQuotes:
+    def test_placeholder_in_quote_matches_the_real_secret(self) -> None:
+        lines = ["from app.db import connect", "", 'DB_PASSWORD = "s3cret-Passw0rd-123"']
+        quote = 'DB_PASSWORD = "[REDACTED hard-coded credential]"'
+        assert locate(lines, quote, 3, 3) == (3, 3, True)
+
+    def test_placeholder_does_not_match_unrelated_lines(self) -> None:
+        lines = ['OTHER = "value"', 'DB_PASSWORD = ""']
+        assert locate(lines, 'DB_PASSWORD = "[REDACTED hard-coded credential]"', 1, 1) is None
+
+    def test_regex_characters_around_placeholder_are_literal(self) -> None:
+        lines = ['url = "postgres://u:hunter2@db(1).internal"']
+        quote = 'url = "postgres://u:[REDACTED password in URL]@db(1).internal"'
+        assert locate(lines, quote, 1, 1) == (1, 1, True)

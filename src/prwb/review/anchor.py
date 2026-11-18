@@ -19,6 +19,7 @@ from prwb.git.diff_parse import DiffFile, DiffSide
 _LINE_NUMBER_PREFIX = re.compile(r"^\s*\d+\s*\|\s?")
 _DIFF_MARKER_PREFIX = re.compile(r"^[+-](?=\s|\S)")
 _MIN_QUOTE_CHARS = 3
+_REDACTED_RE = re.compile(r"\[REDACTED [^\]]*\]")
 
 # side, path -> lines of that file version, or None when unavailable
 ReadLines = Callable[[DiffSide, str], list[str] | None]
@@ -60,10 +61,23 @@ def _quote_variants(quote: str) -> list[list[str]]:
     return [[line.strip() for line in v] for v in variants if v]
 
 
+def _line_matches(quote_line: str, file_line: str) -> bool:
+    """Substring match, where a masking placeholder in the quote matches any text.
+
+    Secrets are masked before the model sees the code, so a finding about a secret quotes
+    "[REDACTED ...]" where the file holds the real value.
+    """
+    if "[REDACTED " not in quote_line:
+        return quote_line in file_line
+    parts = _REDACTED_RE.split(quote_line)
+    pattern = ".+?".join(re.escape(part) for part in parts)
+    return re.search(pattern, file_line) is not None
+
+
 def _matches_at(file_lines: list[str], quote: list[str], position: int) -> bool:
     if position < 0 or position + len(quote) > len(file_lines):
         return False
-    return all(q in file_lines[position + i].strip() for i, q in enumerate(quote) if q)
+    return all(_line_matches(q, file_lines[position + i].strip()) for i, q in enumerate(quote) if q)
 
 
 def locate(file_lines: list[str], quote: str, start: int, end: int) -> tuple[int, int, bool] | None:

@@ -357,19 +357,21 @@ def _post_locked(
         ).json()
     review_id = int(response["id"])
 
-    comment_ids: dict[tuple[str, int, str], tuple[int, str]] = {}
+    # The PR-wide listing, filtered to this review: the per-review endpoint omits line and
+    # side. The body is part of the key because two comments can share a line.
+    comment_ids: dict[tuple[str, int, str, str], tuple[int, str]] = {}
     try:
         with services.github(ref.owner) as rest:
-            for item in rest.paginate(
-                f"/repos/{ref.owner}/{ref.repo}/pulls/{ref.number}/reviews/{review_id}/comments"
-            ):
+            for item in rest.paginate(f"/repos/{ref.owner}/{ref.repo}/pulls/{ref.number}/comments"):
                 line = item.get("line") or item.get("original_line")
-                if isinstance(line, int):
-                    key = (str(item.get("path")), line, str(item.get("side") or "RIGHT"))
-                    comment_ids[key] = (
-                        int(item["id"]),
-                        str(item.get("html_url", "")),
+                if item.get("pull_request_review_id") == review_id and isinstance(line, int):
+                    key = (
+                        str(item.get("path")),
+                        line,
+                        str(item.get("side") or "RIGHT"),
+                        str(item.get("body")),
                     )
+                    comment_ids[key] = (int(item["id"]), str(item.get("html_url", "")))
     except GitHubError:
         pass  # the review is posted; comment links are a convenience
 
@@ -386,7 +388,7 @@ def _post_locked(
         session.flush()
         for comment in plan.comments:
             github_id, url = comment_ids.get(
-                (comment.path, comment.end_line, comment.side.value), (None, "")
+                (comment.path, comment.end_line, comment.side.value, comment.body), (None, "")
             )
             session.add(
                 PostedComment(
