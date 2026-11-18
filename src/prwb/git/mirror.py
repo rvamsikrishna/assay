@@ -197,6 +197,7 @@ class Mirror:
         pattern: str,
         *,
         regex: bool = False,
+        word: bool = False,
         prefix: str = "",
         limit: int = 80,
     ) -> tuple[list[GrepHit], bool]:
@@ -207,7 +208,10 @@ class Mirror:
         if not pattern or "\x00" in pattern or len(pattern) > 500:
             raise MirrorError("the search pattern must be 1 to 500 characters")
         spec = _check_prefix(prefix)
-        args = ["grep", "-n", "-I", "-z", "--no-color", "-E" if regex else "-F", "-e", pattern]
+        args = ["grep", "-n", "-I", "-z", "--no-color", "-E" if regex else "-F"]
+        if word:
+            args.append("-w")
+        args += ["-e", pattern]
         args += [check_sha(sha), "--"]
         if spec:
             args.append(spec)

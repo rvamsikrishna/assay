@@ -4,6 +4,7 @@ import pytest
 
 from prwb.analysis.context_pack import (
     OVER_BUDGET,
+    PackExtras,
     PrDescription,
     build_context_pack,
     render_file_diff,
@@ -233,7 +234,7 @@ class TestContextPack:
             "tests/test_login.py": b"def test(): pass\n",
         }
         pack = build_context_pack(
-            PR, _diff(SAMPLE_DIFF), head_files.get, repo_instructions="Use type hints."
+            PR, _diff(SAMPLE_DIFF), head_files.get, PackExtras(repo_instructions="Use type hints.")
         )
         assert pack.files_included == ["src/auth/login.py", "tests/test_login.py"]
         assert pack.files_skipped == {

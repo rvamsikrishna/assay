@@ -6,7 +6,7 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 
-from prwb.analysis.context_pack import PrDescription, build_context_pack
+from prwb.analysis.context_pack import PackExtras, PrDescription, build_context_pack
 from prwb.analysis.conventions import MAX_FILE_CHARS, MAX_TOTAL_CHARS, read_conventions
 from prwb.db.engine import session_scope
 from prwb.db.models import AnalysisRun, KnowledgeNote, Repo
@@ -46,9 +46,11 @@ def test_pack_puts_reviewer_context_first() -> None:
         pr,
         [],
         lambda _p: None,
-        repo_instructions="Be strict.",
-        knowledge_notes=["Note A", " ", "Note B"],
-        conventions=found,
+        PackExtras(
+            repo_instructions="Be strict.",
+            knowledge_notes=["Note A", " ", "Note B"],
+            conventions=found,
+        ),
     )
     order = [
         pack.text.index(tag)

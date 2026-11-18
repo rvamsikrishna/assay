@@ -13,6 +13,7 @@ export function Overview({ detail, onOpenFile }: Props) {
 
   const reviewed = explanation?.walkthrough.filter((w) => !w.skipped) ?? [];
   const skipped = explanation?.walkthrough.filter((w) => w.skipped) ?? [];
+  const callSites = detail.snapshot?.call_sites ?? [];
 
   return (
     <div className="overview">
@@ -72,6 +73,33 @@ export function Overview({ detail, onOpenFile }: Props) {
             )}
           </section>
         </>
+      )}
+      {callSites.length > 0 && (
+        <section data-testid="call-sites">
+          <h3>Code outside the diff that uses what changed</h3>
+          <p className="muted small">Found by name, so some may be unrelated; the reviewers saw this list.</p>
+          <ul className="call-sites">
+            {callSites.map((site) => (
+              <li key={site.symbol}>
+                <span className="mono">{site.symbol}</span> <span className="muted small">({site.defined_in})</span>:{" "}
+                {site.too_common
+                  ? `${site.total} references, too common to list`
+                  : site.total === 0
+                    ? "no references outside the diff"
+                    : `${site.total} reference${site.total === 1 ? "" : "s"}`}
+                {site.hits.length > 0 && (
+                  <ul>
+                    {site.hits.map((hit) => (
+                      <li key={`${hit.path}:${hit.line}`} className="mono small">
+                        {hit.path}:{hit.line} <span className="muted">{hit.text}</span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </li>
+            ))}
+          </ul>
+        </section>
       )}
     </div>
   );

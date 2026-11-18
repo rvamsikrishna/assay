@@ -2,13 +2,19 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from prwb.analysis.context_pack import ContextPack, PrDescription, build_context_pack
+from prwb.analysis.context_pack import (
+    ContextPack,
+    PackExtras,
+    PrDescription,
+    build_context_pack,
+)
 from prwb.analysis.conventions import read_conventions
 from prwb.db.models import AnalysisRun, KnowledgeNote, PrSnapshot, PullRequest, Repo, RunStatus
 from prwb.git.diff_parse import DiffFile, DiffSide
@@ -42,6 +48,8 @@ class SnapshotView:
     head_sha: str
     merge_base_sha: str
     files: list[DiffFile]
+    # References outside the diff to changed symbols, found at ingest (analysis.call_sites).
+    call_sites: list[dict[str, Any]] = field(default_factory=list)
 
     @property
     def full_name(self) -> str:
@@ -79,6 +87,7 @@ def load_snapshot_view(session: Session, snapshot_id: int) -> SnapshotView:
         head_sha=snapshot.head_sha,
         merge_base_sha=snapshot.merge_base_sha,
         files=[DiffFile.from_json(f) for f in snapshot.files],
+        call_sites=list(snapshot.signals.get("call_sites", [])),
     )
 
 
@@ -129,9 +138,12 @@ def context_pack_for(services: Services, view: SnapshotView) -> ContextPack:
         ),
         view.files,
         lambda path: mirror.read_file(view.head_sha, path),
-        repo_instructions=view.instructions,
-        knowledge_notes=notes,
-        conventions=conventions,
+        PackExtras(
+            repo_instructions=view.instructions,
+            knowledge_notes=notes,
+            conventions=conventions,
+            call_sites=view.call_sites,
+        ),
         max_chars=services.settings.max_context_chars,
     )
 

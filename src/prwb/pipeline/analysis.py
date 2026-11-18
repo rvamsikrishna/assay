@@ -14,6 +14,7 @@ from typing import Any
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
+from prwb.analysis.call_sites import TOO_COMMON, find_call_sites
 from prwb.analysis.context_pack import OVER_BUDGET
 from prwb.analysis.risk import risk_score
 from prwb.analysis.secret_scan import mask_secrets
@@ -42,7 +43,8 @@ from prwb.db.models import (
     Verdict,
 )
 from prwb.db.types import utcnow
-from prwb.git.diff_parse import DiffSide, LineKind
+from prwb.git.diff_parse import DiffFile, DiffSide, LineKind
+from prwb.git.mirror import GrepHit, Mirror
 from prwb.github.reader import GitHubReader, PullInfo
 from prwb.github.urls import PrRef
 from prwb.llm.gateway import LlmError, LlmRequest, SystemBlock
@@ -58,7 +60,7 @@ from prwb.pipeline.common import (
 from prwb.pipeline.merge import stage_merge
 from prwb.pipeline.specialists import clear_agent_runs, stage_review, stage_triage
 from prwb.pipeline.verify import stage_verify
-from prwb.review.anchor import check_anchor, fingerprint
+from prwb.review.anchor import check_anchor, fingerprint, split_lines
 from prwb.review.prompts import EXPLAIN_TASK, EXPLAINER, SHARED_PREAMBLE, VERDICT_REASON
 from prwb.review.schema import (
     EXPLANATION_SCHEMA,
@@ -204,10 +206,12 @@ def stage_ingest(services: Services, run_id: int) -> None:
         merge_base = mirror.merge_base(info.base_sha, info.head_sha)
         files = mirror.diff(merge_base, info.head_sha)
         mirror.pin(info.head_sha)
+        call_sites = call_sites_at_head(mirror, files, info.head_sha)
         comments = reader.review_comments(ref)
         ci_status = reader.ci_status(ref, info.head_sha)
 
     signals = compute_signals(files, ci_status)
+    signals["call_sites"] = call_sites
     with session_scope(services.sessions) as session:
         run = _get_run(session, run_id)
         pr = session.get(PullRequest, run.pr_id)
@@ -254,6 +258,20 @@ def stage_ingest(services: Services, run_id: int) -> None:
                     created_at_github=comment.created_at,
                 )
             )
+
+
+def call_sites_at_head(
+    mirror: Mirror, files: list[DiffFile], head_sha: str
+) -> list[dict[str, Any]]:
+    def read_head(path: str) -> list[str] | None:
+        content = mirror.read_file(head_sha, path)
+        return split_lines(content) if content is not None else None
+
+    def grep(name: str) -> list[GrepHit]:
+        hits, _truncated = mirror.grep(head_sha, name, word=True, limit=TOO_COMMON * 3)
+        return hits
+
+    return find_call_sites(files, read_head, grep)
 
 
 def _update_pr(pr: PullRequest, info: PullInfo, ci_status: str) -> None:

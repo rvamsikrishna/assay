@@ -57,6 +57,10 @@ test.describe.serial("review a pull request end to end", () => {
     const order = page.locator(".reading-order li");
     await expect(order).toHaveCount(2);
     await expect(order.first()).toContainText("config.py");
+    // The callers outside the diff that the reviewers were shown.
+    const callers = page.getByTestId("call-sites");
+    await expect(callers).toContainText("routes.py:5 return list_orders(request)");
+    await expect(callers).toContainText("count_orders (api.py): no references outside the diff");
     await page.getByRole("tab", { name: /Assessment/ }).click();
 
     const security = page.getByTestId("heading-security");

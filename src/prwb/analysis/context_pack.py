@@ -8,7 +8,9 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from typing import Any
 
+from prwb.analysis.call_sites import render as render_call_sites
 from prwb.analysis.conventions import Convention
 from prwb.analysis.conventions import render as render_conventions
 from prwb.analysis.paths import generated_reason, is_secret_path
@@ -117,21 +119,32 @@ def render_surrounding(diff_file: DiffFile, content: bytes) -> str | None:
     return "\n".join(out)
 
 
+@dataclass(frozen=True)
+class PackExtras:
+    """Context beyond the PR itself: the reviewer's rules, then what the repository says."""
+
+    repo_instructions: str = ""
+    knowledge_notes: list[str] = field(default_factory=list)
+    conventions: list[Convention] = field(default_factory=list)
+    call_sites: list[dict[str, Any]] = field(default_factory=list)
+
+
 def build_context_pack(
     pr: PrDescription,
     files: list[DiffFile],
     read_head_file: ReadFile,
+    extras: PackExtras | None = None,
     *,
-    repo_instructions: str = "",
-    knowledge_notes: list[str] | None = None,
-    conventions: list[Convention] | None = None,
     max_chars: int = 400_000,
 ) -> ContextPack:
     """The pack, in two parts: what the reviewer wrote (trusted), then what the repository and
     the PR author wrote (data). The order never changes, so the bytes stay cacheable.
     """
-    notes = [n.strip() for n in knowledge_notes or [] if n.strip()]
-    rules = conventions or []
+    extras = extras or PackExtras()
+    repo_instructions = extras.repo_instructions
+    notes = [n.strip() for n in extras.knowledge_notes if n.strip()]
+    rules = extras.conventions
+    call_sites = extras.call_sites
     skipped: dict[str, str] = {}
     reviewable: list[DiffFile] = []
     for diff_file in files:
@@ -211,6 +224,8 @@ def build_context_pack(
         *(surrounding or ["(none)"]),
         "</surrounding_code>",
     ]
+    if call_sites:
+        sections += ["<call_sites>", render_call_sites(call_sites), "</call_sites>"]
     return ContextPack(
         text="\n".join(sections) + "\n",
         files_included=[f.path for f in included],

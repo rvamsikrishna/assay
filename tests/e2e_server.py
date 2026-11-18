@@ -33,7 +33,11 @@ def main() -> None:
     args = parser.parse_args()
     args.data.mkdir(parents=True, exist_ok=True)
 
-    harness = Harness(args.data, Scenario())
+    # An untouched caller, so the overview lists code outside the diff that uses a change.
+    routes = (
+        "from api import list_orders\n\n\ndef orders(request):\n    return list_orders(request)\n"
+    )
+    harness = Harness(args.data, Scenario(base_files={"routes.py": routes}))
     harness.pull.body = (
         "Adds sorting.\n\n![tracking pixel](https://evil.example.com/pixel.png?leak=1)\n\n"
         "<script>window.__pwned = true</script>"

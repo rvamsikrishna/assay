@@ -18,6 +18,36 @@ describe("Overview", () => {
     expect(open).toHaveBeenCalledWith("api.py");
   });
 
+  it("lists the code outside the diff that uses what changed", () => {
+    const detail = makeDetail({
+      snapshot: {
+        id: 1,
+        head_sha: "a".repeat(40),
+        merge_base_sha: "b".repeat(40),
+        paths: ["api.py"],
+        signals: {},
+        stats: {},
+        call_sites: [
+          {
+            symbol: "list_orders",
+            defined_in: "api.py",
+            total: 1,
+            too_common: false,
+            hits: [{ path: "routes.py", line: 5, text: "return list_orders(request)" }],
+          },
+          { symbol: "count_orders", defined_in: "api.py", total: 0, too_common: false, hits: [] },
+          { symbol: "value", defined_in: "api.py", total: 99, too_common: true, hits: [] },
+        ],
+      },
+    });
+    render(<Overview detail={detail} onOpenFile={vi.fn()} />);
+    const section = screen.getByTestId("call-sites");
+    expect(section).toHaveTextContent("list_orders (api.py): 1 reference");
+    expect(section).toHaveTextContent("routes.py:5 return list_orders(request)");
+    expect(section).toHaveTextContent("count_orders (api.py): no references outside the diff");
+    expect(section).toHaveTextContent("value (api.py): 99 references, too common to list");
+  });
+
   it("says why there is no explanation", () => {
     const failed = makeDetail({ explanation: { why: "", how: "", walkthrough: [], error: "rate limited" } });
     render(<Overview detail={failed} onOpenFile={vi.fn()} />);

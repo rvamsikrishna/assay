@@ -325,8 +325,9 @@ def pr_detail(session: Session, pr: PullRequest) -> dict[str, Any]:
             "head_sha": snapshot.head_sha,
             "merge_base_sha": snapshot.merge_base_sha,
             "paths": [f.get("new_path") or f.get("old_path") for f in snapshot.files],
-            "signals": snapshot.signals,
+            "signals": {k: v for k, v in snapshot.signals.items() if k != "call_sites"},
             "stats": snapshot.stats,
+            "call_sites": snapshot.signals.get("call_sites", []),
         }
         if snapshot
         else None,

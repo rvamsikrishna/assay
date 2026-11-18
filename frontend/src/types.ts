@@ -115,6 +115,14 @@ export interface Heading {
   files_examined: string[];
 }
 
+export interface CallSite {
+  symbol: string;
+  defined_in: string;
+  total: number;
+  too_common: boolean;
+  hits: { path: string; line: number; text: string }[];
+}
+
 export interface AgentView {
   slug: string;
   name: string;
@@ -159,6 +167,8 @@ export interface PrDetail {
     merge_base_sha: string;
     /** Paths of the files in the diff. */
     paths: string[];
+    /** References outside the diff to the functions and classes the PR changes. */
+    call_sites?: CallSite[];
     signals: {
       languages?: string[];
       sensitive?: Record<string, string[]>;
