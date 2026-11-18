@@ -357,6 +357,24 @@ class FileView(Base):
     created_at: Mapped[datetime] = mapped_column(default=utcnow)
 
 
+class KnowledgeNote(Base):
+    """A business rule or fact the code does not state, written by the user.
+
+    repo_id None means the whole workspace. Notes go into every review and chat for their scope.
+    """
+
+    __tablename__ = "knowledge_notes"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(default=LOCAL_USER_ID)
+    repo_id: Mapped[int | None] = mapped_column(ForeignKey("repos.id"))
+    text: Mapped[str] = mapped_column(Text)
+    # "written" by hand, or "chat" when saved from an answer with "Remember this".
+    origin: Mapped[str] = mapped_column(String(16), default="written")
+    created_at: Mapped[datetime] = mapped_column(default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(default=utcnow, onupdate=utcnow)
+
+
 class RawFinding(Base):
     """An agent's output before anchoring, kept for audit."""
 

@@ -85,6 +85,16 @@ export function PrPage({ prId, version }: { prId: number; version: number }) {
             {pr.repo}#{pr.number}
           </a>
         </h2>
+        <a
+          className="small"
+          href={`/repos/${data.repo_id}`}
+          onClick={(e) => {
+            e.preventDefault();
+            navigate(`/repos/${data.repo_id}`);
+          }}
+        >
+          Repository instructions and notes
+        </a>
         <div className="pr-meta small">
           {pr.author && <span>by {pr.author}</span>}
           {pr.head_ref && (
@@ -202,6 +212,8 @@ export function PrPage({ prId, version }: { prId: number; version: number }) {
       {tab === "chat" && (
         <ChatPanel
           prId={prId}
+          repoId={data.repo_id}
+          repoName={pr.repo}
           version={version}
           diffPaths={new Set(data.snapshot?.paths ?? [])}
           context={chatContext}

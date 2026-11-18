@@ -9,7 +9,8 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from prwb.analysis.context_pack import ContextPack, PrDescription, build_context_pack
-from prwb.db.models import AnalysisRun, PrSnapshot, PullRequest, Repo, RunStatus
+from prwb.analysis.conventions import read_conventions
+from prwb.db.models import AnalysisRun, KnowledgeNote, PrSnapshot, PullRequest, Repo, RunStatus
 from prwb.git.diff_parse import DiffFile, DiffSide
 from prwb.git.mirror import Mirror
 from prwb.github.urls import PrRef
@@ -26,6 +27,7 @@ class SnapshotView:
     """A detached copy of what a stage needs, so no session stays open during network calls."""
 
     pr_id: int
+    repo_id: int
     repo_owner: str
     repo_name: str
     remote_url: str
@@ -62,6 +64,7 @@ def load_snapshot_view(session: Session, snapshot_id: int) -> SnapshotView:
     repo: Repo = pr.repo
     return SnapshotView(
         pr_id=pr.id,
+        repo_id=repo.id,
         repo_owner=repo.owner,
         repo_name=repo.name,
         remote_url=repo.remote_url,
@@ -100,8 +103,21 @@ class LineReader:
         return self._cache[key]
 
 
+def knowledge_for(session: Session, repo_id: int) -> list[str]:
+    """Workspace notes, then this repository's notes, oldest first: a stable order for caching."""
+    notes = session.scalars(
+        select(KnowledgeNote)
+        .where((KnowledgeNote.repo_id.is_(None)) | (KnowledgeNote.repo_id == repo_id))
+        .order_by(KnowledgeNote.repo_id.is_not(None), KnowledgeNote.id)
+    )
+    return [note.text for note in notes]
+
+
 def context_pack_for(services: Services, view: SnapshotView) -> ContextPack:
     mirror = local_mirror(services, view)
+    with services.sessions() as session:
+        notes = knowledge_for(session, view.repo_id)
+    conventions = read_conventions(lambda path: mirror.read_file(view.merge_base_sha, path))
     return build_context_pack(
         PrDescription(
             title=view.title,
@@ -114,6 +130,8 @@ def context_pack_for(services: Services, view: SnapshotView) -> ContextPack:
         view.files,
         lambda path: mirror.read_file(view.head_sha, path),
         repo_instructions=view.instructions,
+        knowledge_notes=notes,
+        conventions=conventions,
         max_chars=services.settings.max_context_chars,
     )
 

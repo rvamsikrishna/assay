@@ -252,6 +252,13 @@ code.citation.outside { color: var(--fg-muted); }
 .tree-item.viewed { color: var(--fg-muted); }
 .key-help { position: fixed; right: 1rem; bottom: 1rem; background: var(--bg); border: 1px solid var(--border); border-radius: 8px; padding: 0.75rem 1rem; box-shadow: 0 4px 16px rgb(0 0 0 / 20%); z-index: 10; }
 .key-help kbd, kbd { font-family: var(--code-font); border: 1px solid var(--border); border-radius: 4px; padding: 0 0.3rem; background: var(--bg-soft); }
+.app-header { display: flex; justify-content: space-between; align-items: center; }
+.app-nav a { color: var(--fg); text-decoration: none; }
+.notes { list-style: none; padding: 0; }
+.note { border: 1px solid var(--border); border-radius: 8px; padding: 0.4rem 0.7rem; margin-bottom: 0.5rem; }
+.remember { border-top: 1px dashed var(--border); margin-top: 0.4rem; padding-top: 0.4rem; }
+.repo-list li { margin: 0.3rem 0; }
+.settings section { margin-bottom: 1.5rem; max-width: 60rem; }
 .outside-diff { padding: 0.5rem; border-top: 1px solid var(--border); }
 .no-newline { color: var(--fg-muted); }
 

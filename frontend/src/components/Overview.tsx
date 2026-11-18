@@ -54,6 +54,17 @@ export function Overview({ detail, onOpenFile }: Props) {
                 </li>
               ))}
             </ol>
+            {(detail.context_used.conventions_read.length > 0 || detail.context_used.knowledge_notes > 0) && (
+              <p className="muted small">
+                Also used:{" "}
+                {[
+                  ...detail.context_used.conventions_read,
+                  ...(detail.context_used.knowledge_notes > 0
+                    ? [`${detail.context_used.knowledge_notes} knowledge note${detail.context_used.knowledge_notes === 1 ? "" : "s"}`]
+                    : []),
+                ].join(", ")}
+              </p>
+            )}
             {skipped.length > 0 && (
               <p className="muted small">
                 Not reviewed: {skipped.map((s) => `${s.path} (${s.skipped ?? ""})`).join(", ")}

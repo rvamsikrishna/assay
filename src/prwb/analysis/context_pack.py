@@ -9,6 +9,8 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
+from prwb.analysis.conventions import Convention
+from prwb.analysis.conventions import render as render_conventions
 from prwb.analysis.paths import generated_reason, is_secret_path
 from prwb.git.diff_parse import DiffFile, FileStatus, LineKind
 
@@ -33,6 +35,8 @@ class ContextPack:
     text: str
     files_included: list[str]
     files_skipped: dict[str, str] = field(default_factory=dict)
+    conventions_read: list[str] = field(default_factory=list)
+    notes_used: int = 0
 
     @property
     def complete(self) -> bool:
@@ -119,8 +123,15 @@ def build_context_pack(
     read_head_file: ReadFile,
     *,
     repo_instructions: str = "",
+    knowledge_notes: list[str] | None = None,
+    conventions: list[Convention] | None = None,
     max_chars: int = 400_000,
 ) -> ContextPack:
+    """The pack, in two parts: what the reviewer wrote (trusted), then what the repository and
+    the PR author wrote (data). The order never changes, so the bytes stay cacheable.
+    """
+    notes = [n.strip() for n in knowledge_notes or [] if n.strip()]
+    rules = conventions or []
     skipped: dict[str, str] = {}
     reviewable: list[DiffFile] = []
     for diff_file in files:
@@ -158,7 +169,26 @@ def build_context_pack(
         + (f" [not reviewed: {skipped[f.path]}]" if f.path in skipped else "")
         for f in files
     ]
-    sections = [
+    sections: list[str] = []
+    if repo_instructions.strip():
+        sections += [
+            "<reviewer_instructions>",
+            repo_instructions.strip(),
+            "</reviewer_instructions>",
+        ]
+    if notes:
+        sections += [
+            "<team_knowledge>",
+            *(f"- {note}" for note in notes),
+            "</team_knowledge>",
+        ]
+    if rules:
+        sections += [
+            "<repository_conventions>",
+            render_conventions(rules),
+            "</repository_conventions>",
+        ]
+    sections += [
         "<pull_request>",
         f"Repository: {pr.repo_full_name}",
         f"Title: {pr.title}",
@@ -168,12 +198,6 @@ def build_context_pack(
         pr.body.strip() or "(empty)",
         "</pull_request>",
     ]
-    if repo_instructions.strip():
-        sections += [
-            "<repository_instructions>",
-            repo_instructions.strip(),
-            "</repository_instructions>",
-        ]
     sections += [
         "<changed_files>",
         *file_list,
@@ -191,4 +215,6 @@ def build_context_pack(
         text="\n".join(sections) + "\n",
         files_included=[f.path for f in included],
         files_skipped=skipped,
+        conventions_read=[c.path for c in rules],
+        notes_used=len(notes),
     )

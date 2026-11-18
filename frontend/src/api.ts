@@ -3,6 +3,9 @@
 import type {
   ChatContext,
   CommitInfo,
+  Note,
+  RepoDetail,
+  RepoSummary,
   ChatView,
   DiffResponse,
   FileContent,
@@ -120,6 +123,18 @@ export const chatApi = {
       context,
       new_conversation: newConversation,
     }),
+};
+
+export const contextApi = {
+  repos: () => request<RepoSummary[]>("GET", "/api/repos"),
+  repo: (id: number) => request<RepoDetail>("GET", `/api/repos/${id}`),
+  setInstructions: (id: number, instructions: string) =>
+    request<unknown>("PUT", `/api/repos/${id}`, { instructions }),
+  workspaceNotes: () => request<Note[]>("GET", "/api/notes"),
+  addNote: (repoId: number | null, text: string, origin: "written" | "chat" = "written") =>
+    request<Note>("POST", "/api/notes", { repo_id: repoId, text, origin }),
+  editNote: (id: number, text: string) => request<Note>("PATCH", `/api/notes/${id}`, { text }),
+  deleteNote: (id: number) => request<unknown>("DELETE", `/api/notes/${id}`),
 };
 
 export function eventsUrl(since: number): string {

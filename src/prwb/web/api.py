@@ -10,7 +10,7 @@ from typing import Annotated, Any, Literal
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from prwb.analysis.mechanical import classify as classify_mechanical
@@ -25,9 +25,11 @@ from prwb.db.models import (
     Finding,
     FindingState,
     Job,
+    KnowledgeNote,
     MyStatus,
     PrSnapshot,
     PullRequest,
+    Repo,
     ReviewEvent,
     Side,
 )
@@ -510,6 +512,124 @@ def post_chat(
     session.commit()
     _changed(services, notify)
     return {"conversation_id": conversation.id}
+
+
+class RepoBody(BaseModel):
+    instructions: str = Field(max_length=20000)
+
+
+class NewNoteBody(BaseModel):
+    repo_id: int | None = None
+    text: str = Field(min_length=1, max_length=5000)
+    origin: Literal["written", "chat"] = "written"
+
+
+class NoteBody(BaseModel):
+    text: str = Field(min_length=1, max_length=5000)
+
+
+def _note_view(note: KnowledgeNote) -> dict[str, Any]:
+    return {
+        "id": note.id,
+        "repo_id": note.repo_id,
+        "text": note.text,
+        "origin": note.origin,
+        "updated_at": note.updated_at.isoformat(),
+    }
+
+
+def _get_repo(session: Session, repo_id: int) -> Repo:
+    repo = session.get(Repo, repo_id)
+    if repo is None:
+        raise HTTPException(404, "repository not found")
+    return repo
+
+
+@router.get("/repos")
+def repos(session: SessionDep) -> list[dict[str, Any]]:
+    out = []
+    for repo in session.scalars(select(Repo).order_by(Repo.owner, Repo.name)):
+        notes = session.scalar(
+            select(func.count()).select_from(KnowledgeNote).where(KnowledgeNote.repo_id == repo.id)
+        )
+        out.append(
+            {
+                "id": repo.id,
+                "full_name": repo.full_name,
+                "has_instructions": bool(repo.instructions.strip()),
+                "note_count": int(notes or 0),
+                "pr_count": len(repo.pull_requests),
+            }
+        )
+    return out
+
+
+@router.get("/repos/{repo_id}")
+def repo_detail(repo_id: int, session: SessionDep) -> dict[str, Any]:
+    repo = _get_repo(session, repo_id)
+    notes = session.scalars(
+        select(KnowledgeNote).where(KnowledgeNote.repo_id == repo_id).order_by(KnowledgeNote.id)
+    )
+    return {
+        "id": repo.id,
+        "full_name": repo.full_name,
+        "instructions": repo.instructions,
+        "notes": [_note_view(n) for n in notes],
+    }
+
+
+@router.put("/repos/{repo_id}")
+def update_repo(
+    repo_id: int, body: RepoBody, session: SessionDep, services: ServicesDep
+) -> dict[str, Any]:
+    repo = _get_repo(session, repo_id)
+    repo.instructions = body.instructions
+    session.commit()
+    _changed(services)
+    return {"id": repo.id, "instructions": repo.instructions}
+
+
+@router.get("/notes")
+def workspace_notes(session: SessionDep) -> list[dict[str, Any]]:
+    notes = session.scalars(
+        select(KnowledgeNote).where(KnowledgeNote.repo_id.is_(None)).order_by(KnowledgeNote.id)
+    )
+    return [_note_view(n) for n in notes]
+
+
+@router.post("/notes")
+def add_note(body: NewNoteBody, session: SessionDep, services: ServicesDep) -> dict[str, Any]:
+    if body.repo_id is not None:
+        _get_repo(session, body.repo_id)
+    note = KnowledgeNote(repo_id=body.repo_id, text=body.text.strip(), origin=body.origin)
+    session.add(note)
+    session.commit()
+    _changed(services)
+    return _note_view(note)
+
+
+@router.patch("/notes/{note_id}")
+def edit_note(
+    note_id: int, body: NoteBody, session: SessionDep, services: ServicesDep
+) -> dict[str, Any]:
+    note = session.get(KnowledgeNote, note_id)
+    if note is None:
+        raise HTTPException(404, "note not found")
+    note.text = body.text.strip()
+    session.commit()
+    _changed(services)
+    return _note_view(note)
+
+
+@router.delete("/notes/{note_id}")
+def delete_note(note_id: int, session: SessionDep, services: ServicesDep) -> dict[str, Any]:
+    note = session.get(KnowledgeNote, note_id)
+    if note is None:
+        raise HTTPException(404, "note not found")
+    session.delete(note)
+    session.commit()
+    _changed(services)
+    return {"deleted": note_id}
 
 
 @router.get("/events")

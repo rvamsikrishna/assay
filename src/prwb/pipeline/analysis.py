@@ -347,8 +347,14 @@ def stage_review(services: Services, run_id: int) -> None:
             call = session.get(LlmCall, call_id)
             if call is not None:
                 call.agent_run_id = agent_run.id
+        run = _get_run(session, run_id)
+        run.config = {
+            **run.config,
+            "conventions_read": pack.conventions_read,
+            "knowledge_notes": pack.notes_used,
+        }
         if output is not None:
-            _get_run(session, run_id).summary = output.summary
+            run.summary = output.summary
             for item in output.findings:
                 session.add(RawFinding(agent_run_id=agent_run.id, payload=item))
 

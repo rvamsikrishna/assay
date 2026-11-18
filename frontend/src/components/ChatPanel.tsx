@@ -1,6 +1,6 @@
 import { useState } from "react";
 
-import { chatApi } from "../api";
+import { chatApi, contextApi } from "../api";
 import { parseCitation, type Citation } from "../lib/citations";
 import { errorMessage } from "../lib/format";
 import { useResource } from "../lib/hooks";
@@ -9,6 +9,9 @@ import { Markdown } from "./Markdown";
 
 interface Props {
   prId: number;
+  /** Where "Remember this" saves notes. */
+  repoId: number;
+  repoName: string;
   version: number;
   /** Paths in this PR's diff: citations to them open the diff. */
   diffPaths: ReadonlySet<string>;
@@ -23,7 +26,74 @@ function contextLabel(context: ChatContext): string {
   return `${context.path}:${lines}${context.side === "LEFT" ? " (base)" : ""}`;
 }
 
-export function ChatPanel({ prId, version, diffPaths, context, onClearContext, onOpenCitation }: Props) {
+function RememberThis({ answer, repoId, repoName }: { answer: string; repoId: number; repoName: string }) {
+  const [open, setOpen] = useState(false);
+  const [text, setText] = useState(answer);
+  const [status, setStatus] = useState<string | null>(null);
+
+  if (!open) {
+    return (
+      <div className="actions small">
+        <button
+          type="button"
+          className="link-button"
+          onClick={() => {
+            setText(answer);
+            setOpen(true);
+            setStatus(null);
+          }}
+        >
+          Remember this
+        </button>
+        {status && <span className="muted">{status}</span>}
+      </div>
+    );
+  }
+  return (
+    <div className="remember">
+      <p className="muted small">Edit this into the rule worth keeping. It is added to {repoName}'s notes and every later review reads it.</p>
+      <textarea
+        aria-label="Note to remember"
+        value={text}
+        rows={4}
+        onChange={(e) => {
+          setText(e.target.value);
+        }}
+      />
+      <div className="actions">
+        <button
+          type="button"
+          className="primary"
+          disabled={!text.trim()}
+          onClick={() => {
+            contextApi.addNote(repoId, text, "chat").then(
+              () => {
+                setOpen(false);
+                setStatus(`Saved to ${repoName} notes.`);
+              },
+              (err: unknown) => {
+                setStatus(errorMessage(err));
+              },
+            );
+          }}
+        >
+          Save note
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            setOpen(false);
+          }}
+        >
+          Cancel
+        </button>
+        {status && <span className="error">{status}</span>}
+      </div>
+    </div>
+  );
+}
+
+export function ChatPanel({ prId, repoId, repoName, version, diffPaths, context, onClearContext, onOpenCitation }: Props) {
   const chat = useResource(() => chatApi.get(prId), `${prId}:${version}`);
   const [question, setQuestion] = useState("");
   const [sending, setSending] = useState(false);
@@ -103,6 +173,7 @@ export function ChatPanel({ prId, version, diffPaths, context, onClearContext, o
           return (
             <div key={index} className="chat-answer">
               <Markdown text={item.text} renderInlineCode={renderCode} />
+              <RememberThis answer={item.text} repoId={repoId} repoName={repoName} />
             </div>
           );
         })}

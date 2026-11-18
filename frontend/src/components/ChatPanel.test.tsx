@@ -22,6 +22,8 @@ const answered: ChatView = {
 function renderPanel(overrides: Partial<Parameters<typeof ChatPanel>[0]> = {}) {
   const props = {
     prId: 1,
+    repoId: 7,
+    repoName: "acme/shop",
     version: 0,
     diffPaths: new Set(["api.py"]),
     context: null,

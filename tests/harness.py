@@ -93,6 +93,9 @@ class Scenario:
     writer_reply: Reply | None = None
     verdict_reply: Reply | None = None
     explain_reply: Reply | None = None
+    # Extra files committed on the base branch, and changed or added by the PR.
+    base_files: dict[str, str] = field(default_factory=dict)
+    head_files: dict[str, str] = field(default_factory=dict)
     # Replies for chat turns, used in order; when empty, the default script below runs.
     chat_replies: list[Reply] = field(default_factory=list)
     existing_comments: list[dict[str, Any]] = field(default_factory=list)
@@ -104,10 +107,14 @@ class Harness:
         self.remote = WorkRepo(tmp_path / "remote")
         self.remote.write("api.py", BASE_API)
         self.remote.write("package-lock.json", '{"lockfileVersion": 1}\n')
+        for rel, content in self.scenario.base_files.items():
+            self.remote.write(rel, content)
         self.base_sha = self.remote.commit("base")
         self.remote.checkout_new("feature")
         self.remote.write("api.py", HEAD_API)
         self.remote.write("package-lock.json", '{"lockfileVersion": 2}\n')
+        for rel, content in self.scenario.head_files.items():
+            self.remote.write(rel, content)
         if self.scenario.with_secret:
             self.remote.write("config.py", f'GITHUB_TOKEN = "{LEAKED_TOKEN}"\n')
         self.head_sha = self.remote.commit("feature")

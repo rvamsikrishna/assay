@@ -195,6 +195,30 @@ test.describe.serial("review a pull request end to end", () => {
     await expect(apiFile.locator("#L-RIGHT-6-api\\.py")).toBeInViewport();
   });
 
+  test("remembers a chat answer as a note and edits repository settings", async ({ page }) => {
+    await page.goto("/");
+    await page.getByRole("row", { name: /acme\/shop#1/ }).getByRole("link").click();
+    await page.keyboard.press("4");
+    await page.getByRole("button", { name: "Remember this" }).first().click();
+    await page.getByLabel("Note to remember").fill("The sort column must come from an allow-list.");
+    await page.getByRole("button", { name: "Save note" }).click();
+    await expect(page.getByText("Saved to acme/shop notes.")).toBeVisible();
+
+    await page.getByRole("link", { name: "Repository instructions and notes" }).click();
+    await expect(page.getByRole("heading", { name: "acme/shop" })).toBeVisible();
+    await expect(page.getByText("The sort column must come from an allow-list.")).toBeVisible();
+    await expect(page.getByText("saved from chat")).toBeVisible();
+    await page.getByLabel("Review instructions").fill("Flag any raw SQL.");
+    await page.getByRole("button", { name: "Save instructions" }).click();
+    await expect(page.getByText("Saved. The next analysis uses it.")).toBeVisible();
+
+    await page.getByRole("link", { name: "Settings", exact: true }).click();
+    await page.getByLabel("New note").fill("All money is in cents.");
+    await page.getByRole("button", { name: "Add note" }).click();
+    await expect(page.getByText("All money is in cents.")).toBeVisible();
+    await expect(page.getByText("1 PR · 1 note · has instructions")).toBeVisible();
+  });
+
   test("generates, previews and posts a review", async ({ page }) => {
     await page.goto("/");
     await page.getByRole("row", { name: /acme\/shop#1/ }).getByRole("link").click();

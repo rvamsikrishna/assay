@@ -296,6 +296,13 @@ def pr_detail(session: Session, pr: PullRequest) -> dict[str, Any]:
             "review_body": pr.review_body,
         },
         "done_run": run_view(done),
+        "repo_id": pr.repo_id,
+        "context_used": {
+            "conventions_read": list((done.config or {}).get("conventions_read", []))
+            if done
+            else [],
+            "knowledge_notes": int((done.config or {}).get("knowledge_notes", 0)) if done else 0,
+        },
         "explanation": explanation_view(session, done),
         "risk": [
             {"reason": part.reason, "points": part.points}

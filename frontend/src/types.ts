@@ -129,6 +129,9 @@ export interface PrDetail {
   };
   done_run: RunView | null;
   risk: { reason: string; points: number }[];
+  repo_id: number;
+  /** Context the finished review had beyond the PR itself. */
+  context_used: { conventions_read: string[]; knowledge_notes: number };
   explanation: {
     why: string;
     how: string;
@@ -218,6 +221,29 @@ export interface FileContent {
   binary: boolean;
   lines: string[];
   language: string | null;
+}
+
+export interface Note {
+  id: number;
+  repo_id: number | null;
+  text: string;
+  origin: "written" | "chat";
+  updated_at: string;
+}
+
+export interface RepoSummary {
+  id: number;
+  full_name: string;
+  has_instructions: boolean;
+  note_count: number;
+  pr_count: number;
+}
+
+export interface RepoDetail {
+  id: number;
+  full_name: string;
+  instructions: string;
+  notes: Note[];
 }
 
 export interface ChatContext {
