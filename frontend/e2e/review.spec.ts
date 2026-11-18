@@ -365,6 +365,32 @@ test.describe.serial("review a pull request end to end", () => {
     await expect(page.getByTestId("cost-by-purpose")).toContainText("Specialist reviews");
   });
 
+  test("asks before an analysis estimated above the limit", async ({ page }) => {
+    await page.goto("/settings");
+    const askAbove = page.getByLabel("Ask first above");
+    await askAbove.fill("0");
+    await page.getByRole("button", { name: "Save spending limits" }).click();
+    await expect(page.getByText("Saved. New analyses use it.")).toBeVisible();
+
+    await page.goto("/");
+    await page.getByLabel("Show").selectOption("all");
+    await page.getByRole("row", { name: /acme\/shop#1/ }).getByRole("link").click();
+    await page.getByRole("button", { name: "Re-analyse" }).click();
+    const prompt = page.getByTestId("estimate-prompt");
+    await expect(prompt).toContainText("This analysis may cost about $");
+    await prompt.getByRole("button", { name: "Security and correctness only" }).click();
+    await expect(prompt).toBeHidden();
+    await expect(page.getByText("analysed", { exact: true })).toBeVisible({ timeout: 20_000 });
+    await page.getByRole("tab", { name: /Assessment/ }).click();
+    await page.getByText(/Checks: \d+ ran, \d+ skipped/).click();
+    await expect(page.getByTestId("agent-database")).toContainText("you chose to run only security and correctness");
+
+    await page.goto("/settings");
+    await page.getByLabel("Ask first above").fill("1");
+    await page.getByRole("button", { name: "Save spending limits" }).click();
+    await expect(page.getByText("Saved. New analyses use it.")).toBeVisible();
+  });
+
   test("refuses API calls without the session token or from another origin", async ({ page }) => {
     await page.goto("/");
     const results = await page.evaluate(async () => {

@@ -49,8 +49,12 @@ class MyStatus(StrEnum):
 class RunStatus(StrEnum):
     QUEUED = "queued"
     RUNNING = "running"
+    # A large PR whose estimated cost needs the user's go-ahead before any model call.
+    WAITING = "waiting"
     DONE = "done"
     FAILED = "failed"
+    # Skipped by the user at the estimate.
+    CANCELLED = "cancelled"
 
 
 class AgentRunStatus(StrEnum):
@@ -610,6 +614,16 @@ class LlmCall(Base):
     request_id: Mapped[str | None] = mapped_column(String(100))
     error: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(default=utcnow)
+
+
+class AppSetting(Base):
+    """A setting the user changes in the app, such as the spending cap."""
+
+    __tablename__ = "app_settings"
+
+    key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    value: Mapped[dict[str, Any]] = mapped_column(default=dict)
+    updated_at: Mapped[datetime] = mapped_column(default=utcnow, onupdate=utcnow)
 
 
 class Job(Base):

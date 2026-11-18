@@ -21,6 +21,7 @@ from sqlalchemy import select
 from prwb.db.engine import session_scope
 from prwb.db.models import AnalysisRun, AnchorStatus, Finding, FindingState, Severity
 from prwb.llm.gateway import LlmError, LlmRequest, SystemBlock
+from prwb.pipeline.budget import OVER_CAP, over_cap
 from prwb.review.prompts import MERGE
 from prwb.review.schema import MERGE_SCHEMA, MergeCluster, MergeGroup, MergeOutput, parse_items
 from prwb.services import Services
@@ -253,6 +254,9 @@ def plan_clusters(
         "error": None,
     }
     if not groups:
+        return clusters, record
+    if over_cap(services, run_id):
+        record["error"] = f"overlapping findings were not compared: {OVER_CAP}"
         return clusters, record
     if len(groups) > MAX_GROUPS_PER_CALL:
         record["error"] = f"only the first {MAX_GROUPS_PER_CALL} overlapping groups were compared"

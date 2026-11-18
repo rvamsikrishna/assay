@@ -312,3 +312,5 @@ button.danger { color: var(--high); }
 .cost-table { border-collapse: collapse; }
 .cost-table th, .cost-table td { text-align: left; padding: 0.25rem 0.6rem; border-bottom: 1px solid var(--border); font-variant-numeric: tabular-nums; }
 .cost-columns { display: flex; gap: 2rem; flex-wrap: wrap; align-items: flex-start; }
+.estimate-prompt { border: 1px solid var(--border); border-left: 4px solid var(--medium); border-radius: 6px; padding: 0.5rem 0.8rem; margin: 0.5rem 0; }
+.state.waiting { color: var(--medium); }

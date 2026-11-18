@@ -1,6 +1,6 @@
 import { useState } from "react";
 
-import { contextApi, relatedApi } from "../api";
+import { contextApi, relatedApi, spendingApi } from "../api";
 import { NotesEditor } from "../components/NotesEditor";
 import { ServiceLinkList } from "../components/Related";
 import { errorMessage } from "../lib/format";
@@ -49,6 +49,70 @@ function AddServiceLink({ onAdded }: { onAdded: () => void }) {
   );
 }
 
+function SpendingForm({ version }: { version: number }) {
+  const current = useResource(() => spendingApi.get(), String(version));
+  const [draft, setDraft] = useState<{ cap: string; ask: string } | null>(null);
+  const [status, setStatus] = useState<string | null>(null);
+  if (!current.data) return null;
+  const values = draft ?? { cap: String(current.data.cap_usd), ask: String(current.data.ask_above_usd) };
+
+  const save = (): void => {
+    setStatus(null);
+    spendingApi.save({ cap_usd: Number(values.cap), ask_above_usd: Number(values.ask) }).then(
+      () => {
+        setDraft(null);
+        setStatus("Saved. New analyses use it.");
+        current.reload();
+      },
+      (err: unknown) => {
+        setStatus(errorMessage(err));
+      },
+    );
+  };
+
+  return (
+    <div className="form-grid">
+      <label>
+        Cap per analysis (USD)
+        <input
+          aria-label="Cap per analysis"
+          type="number"
+          min="0.01"
+          step="0.5"
+          value={values.cap}
+          onChange={(e) => {
+            setDraft({ ...values, cap: e.target.value });
+          }}
+        />
+        <span className="muted small">No new model call starts once an analysis has spent this much.</span>
+      </label>
+      <label>
+        Ask first above (USD)
+        <input
+          aria-label="Ask first above"
+          type="number"
+          min="0"
+          step="0.5"
+          value={values.ask}
+          onChange={(e) => {
+            setDraft({ ...values, ask: e.target.value });
+          }}
+        />
+        <span className="muted small">
+          An analysis estimated to cost more waits for you to choose: everything, security and correctness only, or
+          skip.
+        </span>
+      </label>
+      <div className="actions">
+        <button type="button" className="primary" disabled={draft === null} onClick={save}>
+          Save spending limits
+        </button>
+        {status && <span className="small">{status}</span>}
+      </div>
+    </div>
+  );
+}
+
 export function Settings({ version }: { version: number }) {
   const notes = useResource(() => contextApi.workspaceNotes(), String(version));
   const repos = useResource(() => contextApi.repos(), String(version));
@@ -63,6 +127,10 @@ export function Settings({ version }: { version: number }) {
         </p>
         {notes.error && <p className="error">{notes.error}</p>}
         <NotesEditor notes={notes.data ?? []} repoId={null} onChanged={notes.reload} />
+      </section>
+      <section>
+        <h2>Spending</h2>
+        <SpendingForm version={version} />
       </section>
       <section>
         <h2>Service map</h2>

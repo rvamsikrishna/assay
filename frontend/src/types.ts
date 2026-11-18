@@ -8,13 +8,19 @@ export type ReviewEvent = "COMMENT" | "APPROVE" | "REQUEST_CHANGES";
 
 export interface RunView {
   id: number;
-  status: "queued" | "running" | "done" | "failed";
+  /** waiting: a large PR's analysis waits for a go-ahead; cancelled: skipped at that point. */
+  status: "queued" | "running" | "waiting" | "done" | "failed" | "cancelled";
   stage: string;
   error: string | null;
   verdict: Verdict | null;
   verdict_reason: string | null;
   summary: string | null;
   cost_usd: number;
+  /** Estimated before any model call; null for runs from before estimates. */
+  estimate?: { usd: number; pack_tokens: number; agents: number; verifications: number } | null;
+  cost_cap?: number | null;
+  /** The run stopped calling models because it reached its cap. */
+  cap_reached?: boolean;
   created_at: string | null;
   finished_at: string | null;
 }
@@ -216,6 +222,11 @@ export interface TrialList {
   trials: Trial[];
   /** PRs with a finished assessment to compare with. */
   prs: { id: number; label: string }[];
+}
+
+export interface Spending {
+  cap_usd: number;
+  ask_above_usd: number;
 }
 
 export interface CostReport {

@@ -64,6 +64,9 @@ def run_view(run: AnalysisRun | None) -> dict[str, Any] | None:
         "verdict_reason": run.verdict_reason,
         "summary": run.summary,
         "cost_usd": round(run.cost_usd, 4),
+        "estimate": (run.config or {}).get("estimate"),
+        "cost_cap": (run.config or {}).get("cost_cap"),
+        "cap_reached": bool((run.config or {}).get("cap_reached")),
         "created_at": _time(run.created_at),
         "finished_at": _time(run.finished_at),
     }

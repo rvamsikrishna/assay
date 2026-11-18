@@ -37,6 +37,8 @@ from prwb.db.models import (
 from prwb.git.diff_parse import DiffFile, DiffSide
 from prwb.groups import chat_scope
 from prwb.llm.gateway import LlmError, SystemBlock, ToolTurnRequest
+from prwb.pipeline.budget import OVER_CAP
+from prwb.pipeline.budget import over_cap as spending_cap_reached
 from prwb.pipeline.common import (
     LineReader,
     PipelineError,
@@ -57,6 +59,7 @@ from prwb.review.schema import (
 from prwb.services import Services
 
 VERIFIER_SLUG = "verifier"
+SPENDING_REASON = "over the spending cap"
 MAX_ROUNDS = 6
 DECIDED = ("confirmed", "plausible", "refuted", "failed")
 _CORROBORATION = "raised independently by"
@@ -300,6 +303,14 @@ def _verify_and_store(
     ctx: _Context, finding_id: int, brief: str, on_start: Callable[[], None]
 ) -> None:
     services, view = ctx.services, ctx.view
+    if spending_cap_reached(services, ctx.run_id):
+        on_start()
+        with session_scope(services.sessions) as session:
+            finding = session.get(Finding, finding_id)
+            if finding is not None:
+                finding.verification = {"status": "not_run", "reason": SPENDING_REASON}
+                finding.confidence_basis += f"; not verified: {OVER_CAP}"
+        return
     outcome = ask_verifier(services, ctx.run_id, ctx.system, ctx.tools_for(), brief, on_start)
     read_lines = LineReader(local_mirror(services, view), view)
     with session_scope(services.sessions) as session:
@@ -349,9 +360,10 @@ def _record(services: Services, run_id: int, over_cap: int) -> None:
     with session_scope(services.sessions) as session:
         findings = list(session.scalars(select(Finding).where(Finding.run_id == run_id)))
         statuses = [str(f.verification.get("status")) for f in findings]
+        stopped = sum(1 for f in findings if f.verification.get("reason") == SPENDING_REASON)
         decided = [s for s in statuses if s in DECIDED and s != "failed"]
         failed = statuses.count("failed")
-        if not decided and not failed and not over_cap:
+        if not decided and not failed and not over_cap and not stopped:
             return
         clear_agent_runs(session, run_id, [VERIFIER_SLUG])
         counts = ", ".join(
@@ -362,6 +374,8 @@ def _record(services: Services, run_id: int, over_cap: int) -> None:
         reason = f"checks findings of medium severity or above: {counts or 'none decided'}"
         if over_cap:
             reason += f"; {over_cap} over the cap"
+        if stopped:
+            reason += f"; {stopped} not verified: {OVER_CAP}"
         cost = session.scalar(
             select(func.coalesce(func.sum(LlmCall.cost_usd), 0.0)).where(
                 LlmCall.run_id == run_id, LlmCall.purpose == "verify"
@@ -372,7 +386,7 @@ def _record(services: Services, run_id: int, over_cap: int) -> None:
             agent_slug=VERIFIER_SLUG,
             agent_version=1,
             required=False,
-            status=AgentRunStatus.PARTIAL if failed or over_cap else AgentRunStatus.DONE,
+            status=AgentRunStatus.PARTIAL if failed or over_cap or stopped else AgentRunStatus.DONE,
             selection_reason=reason,
             selected_by="rule",
             categories=[],

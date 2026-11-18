@@ -8,6 +8,7 @@ agents that had not finished.
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import threading
 from collections.abc import Callable
@@ -36,6 +37,7 @@ from prwb.db.models import (
 from prwb.git.diff_parse import DiffFile
 from prwb.git.mirror import Mirror
 from prwb.llm.gateway import LlmError, LlmRequest, SystemBlock
+from prwb.pipeline.budget import OVER_CAP, over_cap
 from prwb.pipeline.common import (
     PipelineError,
     SnapshotView,
@@ -43,7 +45,7 @@ from prwb.pipeline.common import (
     load_snapshot_view,
     local_mirror,
 )
-from prwb.review.agents import DATABASE_SCHEMA, rule_reason
+from prwb.review.agents import DATABASE_SCHEMA, REQUIRED_SLUGS, rule_reason
 from prwb.review.categories import CATEGORIES
 from prwb.review.prompts import AGENT_FRAME, REVIEW_TASK, SHARED_PREAMBLE, TRIAGE
 from prwb.review.schema import (
@@ -257,10 +259,21 @@ def stage_triage(services: Services, run_id: int) -> None:
         agents = load_agents(session)
         pr = session.get(PullRequest, run.pr_id)
         overrides = dict(pr.agent_overrides) if pr is not None else {}
+        only_required = bool(run.config.get("only_required"))
 
     decided, candidates = plan_selection(
         agents, view.repo_id, reviewable_files(view.files), signals, overrides
     )
+    if only_required:
+        # Chosen at the cost estimate: everything but the required agents is skipped.
+        reason = "you chose to run only security and correctness"
+        decided = [
+            s
+            if not s.run or s.slug in REQUIRED_SLUGS
+            else Selection(s.slug, s.version, False, False, "user", reason)
+            for s in decided
+        ] + [Selection(a.slug, a.version, False, False, "user", reason) for a in candidates]
+        candidates = []
     if candidates:
         decided += triage_decisions(
             services, run_id, triage_payload(view, signals, candidates), candidates
@@ -458,6 +471,11 @@ def _run_agent(
     on_start: Callable[[], None],
 ) -> None:
     agent = job.agent
+    if over_cap(services, run_id):
+        on_start()
+        selection = dataclasses.replace(job.selection, reason=f"not run: {OVER_CAP}")
+        _record(services, run_id, selection, agent, pack, status=AgentRunStatus.SKIPPED)
+        return
     request = agent_request(services, agent, pack, job.extra, run_id=run_id, on_start=on_start)
     output: ReviewOutput | None = None
     error: str | None = None

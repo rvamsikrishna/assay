@@ -14,11 +14,13 @@ from typing import Any
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
+from prwb.agent_registry import load_agents
 from prwb.analysis.call_sites import TOO_COMMON, find_call_sites
 from prwb.analysis.context_pack import OVER_BUDGET
 from prwb.analysis.risk import risk_score
 from prwb.analysis.secret_scan import mask_secrets
 from prwb.analysis.signals import compute_signals
+from prwb.app_settings import spending
 from prwb.db.engine import session_scope
 from prwb.db.models import (
     AgentRun,
@@ -48,6 +50,7 @@ from prwb.git.mirror import GrepHit, Mirror
 from prwb.github.reader import GitHubReader, PullInfo
 from prwb.github.urls import PrRef
 from prwb.llm.gateway import LlmError, LlmRequest, SystemBlock
+from prwb.pipeline.budget import OVER_CAP, estimate, over_cap
 from prwb.pipeline.common import (
     LineReader,
     PipelineError,
@@ -58,7 +61,13 @@ from prwb.pipeline.common import (
     mirror_seed,
 )
 from prwb.pipeline.merge import stage_merge
-from prwb.pipeline.specialists import clear_agent_runs, stage_review, stage_triage
+from prwb.pipeline.specialists import (
+    clear_agent_runs,
+    plan_selection,
+    reviewable_files,
+    stage_review,
+    stage_triage,
+)
 from prwb.pipeline.verify import stage_verify
 from prwb.review.anchor import check_anchor, fingerprint, split_lines
 from prwb.review.prompts import EXPLAIN_TASK, EXPLAINER, SHARED_PREAMBLE, VERDICT_REASON
@@ -107,16 +116,19 @@ def queue_analysis(session: Session, services: Services, pr: PullRequest) -> Ana
     active = session.scalar(
         select(AnalysisRun).where(
             AnalysisRun.pr_id == pr.id,
-            AnalysisRun.status.in_([RunStatus.QUEUED, RunStatus.RUNNING]),
+            AnalysisRun.status.in_([RunStatus.QUEUED, RunStatus.RUNNING, RunStatus.WAITING]),
         )
     )
     if active is not None:
         return active
     settings = services.settings
+    limits = spending(session)
     run = AnalysisRun(
         pr_id=pr.id,
         kind="assessment",
         config={
+            "cost_cap": limits.cap_usd,
+            "ask_above": limits.ask_above_usd,
             "models": {
                 "review": settings.specialist_model,
                 "small": settings.small_model,
@@ -151,6 +163,9 @@ def run_analysis(services: Services, run_id: int) -> None:
             with session_scope(services.sessions) as session:
                 _get_run(session, run_id).stage = stage
             services.events.bump()
+            if stage == "ingest" and _waits_for_approval(services, run_id):
+                services.events.bump()
+                return
     except Exception as exc:
         with session_scope(services.sessions) as session:
             run = _get_run(session, run_id)
@@ -159,6 +174,41 @@ def run_analysis(services: Services, run_id: int) -> None:
             run.finished_at = utcnow()
         services.events.bump()
         raise
+
+
+def _waits_for_approval(services: Services, run_id: int) -> bool:
+    """Estimate the run's cost; above the threshold, park it until the user decides."""
+    with session_scope(services.sessions) as session:
+        run = _get_run(session, run_id)
+        if run.config.get("approved") or run.snapshot_id is None:
+            return False
+        ask_above = run.config.get("ask_above")
+        view = load_snapshot_view(session, run.snapshot_id)
+        pr = session.get(PullRequest, run.pr_id)
+        overrides = dict(pr.agent_overrides) if pr is not None else {}
+        snapshot = session.get(PrSnapshot, run.snapshot_id)
+        signals = dict(snapshot.signals) if snapshot is not None else {}
+        agents = load_agents(session)
+    decided, candidates = plan_selection(
+        agents, view.repo_id, reviewable_files(view.files), signals, overrides
+    )
+    pack = context_pack_for(services, view)
+    settings = services.settings
+    guess = estimate(
+        len(pack.text),
+        sum(1 for d in decided if d.run) + len(candidates),
+        specialist_model=settings.specialist_model,
+        verifier_model=settings.verifier_model,
+        small_model=settings.small_model,
+        max_verifications=settings.max_verifications,
+    )
+    waits = ask_above is not None and guess.usd > float(ask_above)
+    with session_scope(services.sessions) as session:
+        run = _get_run(session, run_id)
+        run.config = {**run.config, "estimate": guess.to_json()}
+        if waits:
+            run.status = RunStatus.WAITING
+    return waits
 
 
 def _get_run(session: Session, run_id: int) -> AnalysisRun:
@@ -317,6 +367,11 @@ def order_walkthrough(
 def stage_explain(services: Services, run_id: int) -> None:
     """Never fails the run: without an explanation the review is still complete."""
     snapshot_id = _snapshot_id(services, run_id)
+    if over_cap(services, run_id):
+        with session_scope(services.sessions) as session:
+            session.execute(delete(Explanation).where(Explanation.run_id == run_id))
+            session.add(Explanation(run_id=run_id, error=f"skipped: {OVER_CAP}"))
+        return
     with session_scope(services.sessions) as session:
         view = load_snapshot_view(session, snapshot_id)
     pack = context_pack_for(services, view)
@@ -630,6 +685,8 @@ def _verdict_sentence(
     findings: list[FindingFacts],
 ) -> str:
     fallback = _fallback_sentence(verdict, reasons)
+    if over_cap(services, run_id):
+        return fallback
     top = sorted(
         (f for f in findings if f.state is FindingState.OPEN),
         key=lambda f: -_SEVERITY_ORDER[f.severity],

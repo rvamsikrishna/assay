@@ -5,6 +5,7 @@ import { Assessment } from "../components/Assessment";
 import { ChatPanel } from "../components/ChatPanel";
 import { RiskBadge, RunState, VerdictBadge } from "../components/Badges";
 import { DiffView, type DiffFocus } from "../components/DiffView";
+import { EstimatePrompt } from "../components/EstimatePrompt";
 import { ExportButtons } from "../components/ExportButtons";
 import { Markdown } from "../components/Markdown";
 import { Overview } from "../components/Overview";
@@ -127,6 +128,14 @@ export function PrPage({ prId, version }: { prId: number; version: number }) {
           </ul>
         )}
         {latest?.status === "failed" && <p className="error">Last run failed: {latest.error}</p>}
+        {latest?.status === "waiting" && <EstimatePrompt prId={prId} run={latest} onDecided={detail.reload} />}
+        {latest?.status === "cancelled" && <p className="muted small">{latest.error}</p>}
+        {data.done_run?.cap_reached && (
+          <p className="warn small" data-testid="cap-reached">
+            This analysis reached its spending cap of ${(data.done_run.cost_cap ?? 0).toFixed(2)}: checks that had not
+            started were skipped and are shown as not checked.
+          </p>
+        )}
         <div className="actions">
           <button type="button" onClick={() => void reanalyse()} disabled={working}>
             {working ? "Analysing…" : "Re-analyse"}

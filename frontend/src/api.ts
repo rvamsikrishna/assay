@@ -6,6 +6,7 @@ import type {
   AgentList,
   CostReport,
   NewAgent,
+  Spending,
   Trial,
   TrialList,
   ChatContext,
@@ -194,6 +195,13 @@ export const agentsApi = {
     request<Trial>("POST", `/api/agents/${encodeURIComponent(slug)}/trials`, { pr_id: prId, prompt }),
   setForPr: (prId: number, overrides: { add: string[]; remove: string[] }) =>
     request<{ add: string[]; remove: string[] }>("PUT", `/api/prs/${prId}/agents`, overrides),
+};
+
+export const spendingApi = {
+  get: () => request<Spending>("GET", "/api/settings/spending"),
+  save: (spending: Spending) => request<Spending>("PUT", "/api/settings/spending", spending),
+  decide: (prId: number, runId: number, choice: "all" | "required" | "skip") =>
+    request<{ status: string }>("POST", `/api/prs/${prId}/runs/${runId}/decision`, { choice }),
 };
 
 export function eventsUrl(since: number): string {

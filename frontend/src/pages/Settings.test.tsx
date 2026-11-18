@@ -2,7 +2,7 @@ import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 
-import { chatApi, contextApi } from "../api";
+import { chatApi, contextApi, spendingApi } from "../api";
 import { ChatPanel } from "../components/ChatPanel";
 import type { Note, RepoDetail } from "../types";
 import { RepoSettings, Settings } from "./Settings";
@@ -50,6 +50,22 @@ describe("Settings", () => {
 
     await user.click(await screen.findByRole("button", { name: "Delete" }));
     expect(remove).toHaveBeenCalledWith(4);
+  });
+
+  it("saves the spending limits", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(contextApi, "workspaceNotes").mockResolvedValue([]);
+    vi.spyOn(contextApi, "repos").mockResolvedValue([]);
+    vi.spyOn(spendingApi, "get").mockResolvedValue({ cap_usd: 3, ask_above_usd: 1 });
+    const save = vi.spyOn(spendingApi, "save").mockResolvedValue({ cap_usd: 5, ask_above_usd: 1 });
+    render(<Settings version={0} />);
+    const cap = await screen.findByLabelText("Cap per analysis");
+    expect(cap).toHaveValue(3);
+    await user.clear(cap);
+    await user.type(cap, "5");
+    await user.click(screen.getByRole("button", { name: "Save spending limits" }));
+    expect(save).toHaveBeenCalledWith({ cap_usd: 5, ask_above_usd: 1 });
+    expect(await screen.findByText("Saved. New analyses use it.")).toBeInTheDocument();
   });
 
   it("saves repository instructions", async () => {

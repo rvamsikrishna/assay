@@ -71,6 +71,8 @@ export function RunState({ status, stage, job, queuePosition = null }: RunStateP
   if (status === "running") {
     return <span className="state running">{NEXT_STEP[stage ?? ""] ?? "running"}…</span>;
   }
+  if (status === "waiting") return <span className="state waiting">waiting for your go-ahead</span>;
+  if (status === "cancelled") return <span className="state">skipped</span>;
   if (status === "failed") return <span className="state failed">failed</span>;
   if (status === "done") return <span className="state done">analysed</span>;
   return <span className="state">—</span>;

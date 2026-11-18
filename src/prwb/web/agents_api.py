@@ -25,7 +25,6 @@ from prwb.agent_registry import (
     update_agent,
 )
 from prwb.agent_stats import AgentStats, Report, build_report
-from prwb.costs import cost_report
 from prwb.db.models import Agent, AgentTrial, AgentVersion, PullRequest
 from prwb.pipeline.common import latest_run
 from prwb.pipeline.trial import TrialError, start_trial
@@ -275,11 +274,6 @@ def new_trial(
     notify()
     services.events.bump()
     return trial_view(trial, session.get(PullRequest, body.pr_id))
-
-
-@router.get("/costs")
-def costs(session: SessionDep) -> dict[str, Any]:
-    return cost_report(session)
 
 
 @router.put("/prs/{pr_id}/agents")
