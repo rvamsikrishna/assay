@@ -11,6 +11,13 @@ const STATE_LABEL = {
   partial: "Partly checked",
 } as const;
 
+const SELECTED_BY: Record<string, string> = {
+  rule: "Rule",
+  triage: "Triage",
+  settings: "Settings",
+  user: "You",
+};
+
 function bySeverity(a: Finding, b: Finding): number {
   return SEVERITY_ORDER.indexOf(a.severity) - SEVERITY_ORDER.indexOf(b.severity);
 }
@@ -27,6 +34,8 @@ export function Assessment({ detail, onChanged, onShowInDiff }: Props) {
   const visible = findings.filter((f) => f.state !== "dismissed" && (showSpeculative || f.confidence !== "speculative"));
   const hiddenSpeculative = findings.filter((f) => f.confidence === "speculative" && f.state !== "dismissed").length;
   const dismissed = findings.filter((f) => f.state === "dismissed");
+  const ran = detail.agents.filter((a) => a.status !== "skipped");
+  const skipped = detail.agents.filter((a) => a.status === "skipped");
 
   if (!detail.done_run) {
     return <p className="muted">No finished assessment yet.</p>;
@@ -84,27 +93,34 @@ export function Assessment({ detail, onChanged, onShowInDiff }: Props) {
         </details>
       )}
       <details className="agents">
-        <summary>Checks that ran</summary>
+        <summary>
+          Checks: {ran.length} ran, {skipped.length} skipped
+        </summary>
+        {detail.merge?.error && <p className="warn small">{detail.merge.error}</p>}
         <table>
           <thead>
             <tr>
               <th>Check</th>
               <th>Status</th>
+              <th>Why</th>
               <th>Files</th>
               <th>Not reviewed</th>
               <th>Cost</th>
             </tr>
           </thead>
           <tbody>
-            {detail.agents.map((a) => (
-              <tr key={a.slug}>
+            {[...ran, ...skipped].map((a) => (
+              <tr key={a.slug} data-testid={`agent-${a.slug}`}>
                 <td>
-                  {a.slug}
+                  {a.name}
                   {a.required && <span className="muted"> (required)</span>}
                 </td>
                 <td>
                   {a.status}
                   {a.error && <div className="muted small">{a.error}</div>}
+                </td>
+                <td className="small">
+                  <span className="muted">{SELECTED_BY[a.selected_by] ?? a.selected_by}:</span> {a.selection_reason}
                 </td>
                 <td>{a.files_examined.length}</td>
                 <td className="small">

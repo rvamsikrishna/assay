@@ -275,7 +275,8 @@ class TestCrossRepoChat:
         answer(h.services, conversation_id)
         first, second = h.anthropic.requests[before], h.anthropic.requests[before + 1]
         assert "<related_changes>" in first["system"][1]["text"]
-        assert first["system"][0] == h.anthropic.requests[0]["system"][0]  # cached pack untouched
+        # The cached pack is untouched.
+        assert first["system"][0] == h.agent_requests()["security"]["system"][0]
         result = second["messages"][-1]["content"][0]
         assert "event['total']" in result["content"]
         assert result.get("is_error") is False

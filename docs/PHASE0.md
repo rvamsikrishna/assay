@@ -39,7 +39,7 @@ Two bugs found by the live run, both fixed with tests:
 ## Still open
 
 1. Whether your organisation allows fine-grained tokens for the work repos (risk 2 in the plan).
-2. The model and the local secret scanner can report the same committed secret twice. Merging overlapping findings is stage 5, planned for Phase 3.
+2. ~~The model and the local secret scanner can report the same committed secret twice.~~ Resolved in Phase 3 step 1: overlapping findings are merged (stage 5), and the scanner's finding absorbs the model's. Live on PR #1, the hard-coded password appears once, sourced from `secret-scan` and `security`.
 
 ## Not started
 

@@ -1,4 +1,4 @@
-import type { Draft, Finding, PrDetail } from "./types";
+import type { AgentView, Draft, Finding, PrDetail } from "./types";
 
 export function makeFinding(overrides: Partial<Finding> = {}): Finding {
   return {
@@ -19,7 +19,7 @@ export function makeFinding(overrides: Partial<Finding> = {}): Finding {
     evidence: [],
     assumptions: ["sort comes from the query string"],
     suggested_fix: null,
-    sources: [{ agent: "general", agent_version: 1 }],
+    sources: [{ agent: "security", agent_version: 1 }],
     state: "open",
     ...overrides,
   };
@@ -41,6 +41,24 @@ export function makeDraft(overrides: Partial<Draft> = {}): Draft {
     severity: "high",
     category: "security",
     state: "draft",
+    ...overrides,
+  };
+}
+
+export function makeAgent(overrides: Partial<AgentView> = {}): AgentView {
+  return {
+    slug: "security",
+    name: "Security",
+    version: 1,
+    status: "done",
+    required: true,
+    error: null,
+    selected_by: "rule",
+    selection_reason: "always runs",
+    categories_checked: ["security"],
+    files_examined: ["api.py"],
+    files_skipped: [],
+    cost_usd: 0.05,
     ...overrides,
   };
 }
@@ -102,6 +120,7 @@ export function makeDetail(overrides: Partial<PrDetail> = {}): PrDetail {
     snapshot: null,
     headings: [],
     agents: [],
+    merge: null,
     findings: [makeFinding()],
     threads: [],
     drafts: [],

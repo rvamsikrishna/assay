@@ -16,7 +16,9 @@ from prwb.git.diff_parse import DiffSide, parse_diff
 from prwb.review.anchor import Anchor, check_anchor, fingerprint, locate, split_lines
 from prwb.review.categories import CATEGORIES, CATEGORY_SLUGS
 from prwb.review.schema import (
-    REVIEW_SCHEMA,
+    AGENT_REVIEW_SCHEMA,
+    MERGE_SCHEMA,
+    TRIAGE_SCHEMA,
     WRITER_SCHEMA,
     ExtraRemark,
     RawFindingModel,
@@ -168,7 +170,7 @@ class TestFingerprint:
 class TestSchemas:
     def test_categories(self) -> None:
         assert len(CATEGORIES) == 9
-        assert REVIEW_SCHEMA["properties"]["categories_checked"]["items"]["enum"] == list(
+        assert AGENT_REVIEW_SCHEMA["properties"]["categories_checked"]["items"]["enum"] == list(
             CATEGORY_SLUGS
         )
 
@@ -184,9 +186,9 @@ class TestSchemas:
                 self._strict(value)
 
     def test_every_object_is_strict(self) -> None:
-        self._strict(REVIEW_SCHEMA)
-        self._strict(WRITER_SCHEMA)
-        json.dumps(REVIEW_SCHEMA)
+        for schema in (AGENT_REVIEW_SCHEMA, WRITER_SCHEMA, TRIAGE_SCHEMA, MERGE_SCHEMA):
+            self._strict(schema)
+            json.dumps(schema)
 
     def test_raw_finding_validation(self) -> None:
         good = {
@@ -322,6 +324,19 @@ class TestHeadingStates:
         assert states["correctness"].state == "not_checked"
         assert states["correctness"].reason == "'general' failed: timeout"
         assert states["security"].state == "findings"
+
+    def test_skipped_agent_gives_its_reason(self) -> None:
+        design = _agent(
+            AgentRunStatus.SKIPPED,
+            slug="design",
+            required=False,
+            categories=["design"],
+            categories_checked=None,
+            reason="renames only",
+        )
+        states = heading_states([], [design])
+        assert states["design"].state == "not_checked"
+        assert states["design"].reason == "'design' skipped: renames only"
 
     def test_no_agents(self) -> None:
         states = heading_states([], [])

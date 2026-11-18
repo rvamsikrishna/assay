@@ -1,4 +1,4 @@
-"""The assessment run: ingest, review, anchor, verdict.
+"""The assessment run: ingest, triage, specialist review, explain, anchor, merge, verdict.
 
 Every stage writes its result before the next starts, and the run records the last finished
 stage, so a run interrupted by a crash resumes instead of restarting.
@@ -55,32 +55,22 @@ from prwb.pipeline.common import (
     local_mirror,
     mirror_seed,
 )
+from prwb.pipeline.merge import stage_merge
+from prwb.pipeline.specialists import clear_agent_runs, stage_review, stage_triage
 from prwb.review.anchor import check_anchor, fingerprint
-from prwb.review.categories import CATEGORY_SLUGS
-from prwb.review.prompts import (
-    EXPLAIN_TASK,
-    EXPLAINER,
-    GENERAL_REVIEWER,
-    REVIEW_TASK,
-    SHARED_PREAMBLE,
-    VERDICT_REASON,
-)
+from prwb.review.prompts import EXPLAIN_TASK, EXPLAINER, SHARED_PREAMBLE, VERDICT_REASON
 from prwb.review.schema import (
     EXPLANATION_SCHEMA,
-    REVIEW_SCHEMA,
     VERDICT_REASON_SCHEMA,
     ExplanationOutput,
     RawFindingModel,
-    ReviewOutput,
     parse_items,
 )
 from prwb.review.verdict import AgentFacts, FindingFacts, compute_verdict
 from prwb.services import Services
 
-GENERAL_AGENT = "general"
 SECRET_AGENT = "secret-scan"  # noqa: S105 - an agent name, not a credential
-AGENT_VERSION = 1
-STAGES = ("ingest", "review", "explain", "anchor", "verdict")
+STAGES = ("ingest", "triage", "review", "explain", "anchor", "merge", "verdict")
 ANALYSE_JOB = "analyse"
 
 
@@ -124,7 +114,6 @@ def queue_analysis(session: Session, services: Services, pr: PullRequest) -> Ana
         pr_id=pr.id,
         kind="assessment",
         config={
-            "agents": {GENERAL_AGENT: AGENT_VERSION},
             "models": {"review": settings.specialist_model, "small": settings.small_model},
             "effort": settings.review_effort,
         },
@@ -280,85 +269,6 @@ def _update_pr(pr: PullRequest, info: PullInfo, ci_status: str) -> None:
         pr.url = info.html_url
 
 
-# --- stage 4 (the general agent) ------------------------------------------------------------
-
-
-def stage_review(services: Services, run_id: int) -> None:
-    snapshot_id = _snapshot_id(services, run_id)
-    with session_scope(services.sessions) as session:
-        view = load_snapshot_view(session, snapshot_id)
-    pack = context_pack_for(services, view)
-    request = LlmRequest(
-        purpose=f"review:{GENERAL_AGENT}",
-        model=services.settings.specialist_model,
-        system=[
-            SystemBlock(SHARED_PREAMBLE + "\n" + pack.text, cache=True),
-            SystemBlock(GENERAL_REVIEWER),
-        ],
-        user=REVIEW_TASK,
-        schema=REVIEW_SCHEMA,
-        max_tokens=services.settings.review_max_tokens,
-        effort=services.settings.review_effort,
-        run_id=run_id,
-    )
-    status, error, output, call_id, cost = AgentRunStatus.DONE, None, None, None, 0.0
-    try:
-        result = services.llm.complete_json(request)
-    except LlmError as exc:
-        status, error = AgentRunStatus.FAILED, str(exc)
-    else:
-        call_id, cost = result.call_id, result.cost_usd
-        if result.refused:
-            status = AgentRunStatus.REFUSED
-            error = f"the model declined ({result.refusal_category or 'no category'})"
-        else:
-            output = ReviewOutput.model_validate(result.data)
-
-    skipped = [{"path": p, "reason": r} for p, r in sorted(pack.files_skipped.items())]
-    if status is AgentRunStatus.DONE and not pack.complete:
-        status = AgentRunStatus.PARTIAL
-
-    with session_scope(services.sessions) as session:
-        old = select(AgentRun.id).where(
-            AgentRun.run_id == run_id, AgentRun.agent_slug == GENERAL_AGENT
-        )
-        session.execute(delete(RawFinding).where(RawFinding.agent_run_id.in_(old)))
-        session.execute(
-            delete(AgentRun).where(AgentRun.run_id == run_id, AgentRun.agent_slug == GENERAL_AGENT)
-        )
-        agent_run = AgentRun(
-            run_id=run_id,
-            agent_slug=GENERAL_AGENT,
-            agent_version=AGENT_VERSION,
-            required=True,
-            status=status,
-            selection_reason="Phase 1 runs one general agent on every PR",
-            selected_by="rule",
-            categories=list(CATEGORY_SLUGS),
-            categories_checked=list(output.categories_checked) if output else None,
-            files_examined=pack.files_included if output else [],
-            files_skipped=skipped,
-            error=error,
-            cost_usd=cost,
-        )
-        session.add(agent_run)
-        session.flush()
-        if call_id is not None:
-            call = session.get(LlmCall, call_id)
-            if call is not None:
-                call.agent_run_id = agent_run.id
-        run = _get_run(session, run_id)
-        run.config = {
-            **run.config,
-            "conventions_read": pack.conventions_read,
-            "knowledge_notes": pack.notes_used,
-        }
-        if output is not None:
-            run.summary = output.summary
-            for item in output.findings:
-                session.add(RawFinding(agent_run_id=agent_run.id, payload=item))
-
-
 # --- explanation (feature 4) ----------------------------------------------------------------
 
 
@@ -401,6 +311,7 @@ def stage_explain(services: Services, run_id: int) -> None:
         run_id=run_id,
     )
     explanation = Explanation(run_id=run_id)
+    summary: str | None = None
     try:
         result = services.llm.complete_json(request)
     except LlmError as exc:
@@ -410,6 +321,7 @@ def stage_explain(services: Services, run_id: int) -> None:
             explanation.error = "the model declined to explain this PR"
         else:
             output = ExplanationOutput.model_validate(result.data)
+            summary = output.summary.strip() or None
             explanation.why = output.why.strip()
             explanation.how = output.how.strip()
             explanation.walkthrough = order_walkthrough(
@@ -418,6 +330,8 @@ def stage_explain(services: Services, run_id: int) -> None:
     with session_scope(services.sessions) as session:
         session.execute(delete(Explanation).where(Explanation.run_id == run_id))
         session.add(explanation)
+        if explanation.error is None:
+            _get_run(session, run_id).summary = summary
 
 
 # --- stage 6: anchor check ------------------------------------------------------------------
@@ -429,14 +343,16 @@ def stage_anchor(services: Services, run_id: int) -> None:
         view = load_snapshot_view(session, snapshot_id)
         snapshot = session.get(PrSnapshot, snapshot_id)
         committed = list(snapshot.signals.get("committed_secrets", [])) if snapshot else []
-        raws = list(
-            session.scalars(
-                select(RawFinding.payload)
-                .join(AgentRun, RawFinding.agent_run_id == AgentRun.id)
-                .where(AgentRun.run_id == run_id, AgentRun.agent_slug == GENERAL_AGENT)
-                .order_by(RawFinding.id)
-            )
+        raws: dict[int, tuple[dict[str, Any], list[dict[str, Any]]]] = {}
+        rows = session.execute(
+            select(AgentRun.id, AgentRun.agent_slug, AgentRun.agent_version, RawFinding.payload)
+            .join(RawFinding, RawFinding.agent_run_id == AgentRun.id)
+            .where(AgentRun.run_id == run_id, AgentRun.agent_slug != SECRET_AGENT)
+            .order_by(RawFinding.id)
         )
+        for agent_run_id, slug, version, payload in rows:
+            source = {"agent": slug, "agent_version": version}
+            raws.setdefault(agent_run_id, (source, []))[1].append(payload)
         dismissed = set(
             session.scalars(
                 select(Finding.fingerprint).where(
@@ -448,14 +364,16 @@ def stage_anchor(services: Services, run_id: int) -> None:
         )
 
     read_lines = LineReader(local_mirror(services, view), view)
-    findings, dropped = _anchor_agent_findings(view, raws, read_lines)
+    findings: list[Finding] = []
+    dropped: dict[int, int] = {}
+    for agent_run_id, (source, payloads) in raws.items():
+        anchored, dropped[agent_run_id] = _anchor_agent_findings(view, payloads, read_lines, source)
+        findings += anchored
     findings += _secret_findings(view, committed)
 
     with session_scope(services.sessions) as session:
         session.execute(delete(Finding).where(Finding.run_id == run_id))
-        session.execute(
-            delete(AgentRun).where(AgentRun.run_id == run_id, AgentRun.agent_slug == SECRET_AGENT)
-        )
+        clear_agent_runs(session, run_id, [SECRET_AGENT])
         session.add(
             AgentRun(
                 run_id=run_id,
@@ -469,14 +387,10 @@ def stage_anchor(services: Services, run_id: int) -> None:
                 files_examined=[f.path for f in view.files if not f.binary],
             )
         )
-        if dropped:
-            general = session.scalar(
-                select(AgentRun).where(
-                    AgentRun.run_id == run_id, AgentRun.agent_slug == GENERAL_AGENT
-                )
-            )
-            if general is not None:
-                general.error = f"{dropped} malformed finding(s) dropped"
+        for agent_run_id, count in dropped.items():
+            agent_run = session.get(AgentRun, agent_run_id)
+            if agent_run is not None and count:
+                agent_run.error = f"{count} malformed finding(s) dropped"
         for finding in findings:
             finding.run_id = run_id
             finding.pr_id = view.pr_id
@@ -486,7 +400,10 @@ def stage_anchor(services: Services, run_id: int) -> None:
 
 
 def _anchor_agent_findings(
-    view: SnapshotView, raws: list[dict[str, Any]], read_lines: LineReader
+    view: SnapshotView,
+    raws: list[dict[str, Any]],
+    read_lines: LineReader,
+    source: dict[str, Any],
 ) -> tuple[list[Finding], int]:
     models, dropped = parse_items(RawFindingModel, raws)
     files = view.files_by_path
@@ -551,7 +468,7 @@ def _anchor_agent_findings(
                 ],
                 assumptions=raw.assumptions,
                 suggested_fix=fix,
-                sources=[{"agent": GENERAL_AGENT, "agent_version": AGENT_VERSION}],
+                sources=[dict(source)],
                 verification={"status": "not_run"},
                 fingerprint=fingerprint(view.full_name, raw.path, raw.quote, raw.category),
             )
@@ -675,6 +592,7 @@ def agent_facts(agent: AgentRun) -> AgentFacts:
         files_examined=list(agent.files_examined),
         files_skipped=over_budget,
         error=agent.error,
+        reason=agent.selection_reason,
     )
 
 
@@ -737,8 +655,10 @@ def _fallback_sentence(verdict: Verdict, reasons: list[str]) -> str:
 
 _STAGE_FUNCTIONS: dict[str, Callable[[Services, int], None]] = {
     "ingest": stage_ingest,
+    "triage": stage_triage,
     "review": stage_review,
     "explain": stage_explain,
     "anchor": stage_anchor,
+    "merge": stage_merge,
     "verdict": stage_verdict,
 }

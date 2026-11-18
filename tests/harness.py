@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from prwb.analysis.secret_scan import mask_secrets
 from prwb.config import Settings
 from prwb.db.engine import make_engine, make_session_factory, migrate
 from prwb.github.rest import GitHubRest
@@ -37,18 +39,33 @@ HEAD_API = (
 SQL_QUOTE = 'query = f"SELECT * FROM orders ORDER BY {sort}"'
 SORT_QUOTE = 'sort = request.args["sort"]'
 SQL_FIX = '    query = f"SELECT * FROM orders ORDER BY {ALLOWED[sort]}"'
+MERGED_SQL_TITLE = "Sort parameter is injected into SQL"
+ALL_CATEGORIES = [
+    "security",
+    "correctness",
+    "design",
+    "performance",
+    "breaking",
+    "tests",
+    "error_handling",
+    "dependencies",
+    "maintainability",
+]
+_AGENT_RE = re.compile(r"\(agent `([a-z0-9-]+)`\)")
+
+_BASE_FINDING: dict[str, Any] = {
+    "why_it_matters": "It matters.",
+    "detail": "Details.",
+    "assumptions": [],
+    "suggested_fix": None,
+}
 
 
-def review_findings() -> list[dict[str, Any]]:
-    base: dict[str, Any] = {
-        "why_it_matters": "It matters.",
-        "detail": "Details.",
-        "assumptions": [],
-        "suggested_fix": None,
-    }
+def security_findings() -> list[dict[str, Any]]:
+    """The security agent: the injection, and the committed token the scanner also finds."""
     return [
         {
-            **base,
+            **_BASE_FINDING,
             "category": "security",
             "severity": "high",
             "title": "SQL injection through sort",
@@ -59,6 +76,37 @@ def review_findings() -> list[dict[str, Any]]:
             "quote": SQL_QUOTE,
             "suggested_fix": {"code": SQL_FIX},
             "assumptions": ["sort comes from the query string"],
+        },
+        {
+            **_BASE_FINDING,
+            "category": "security",
+            "severity": "high",
+            "title": "Hard-coded GitHub token",
+            "path": "config.py",
+            "side": "RIGHT",
+            "start_line": 1,
+            "end_line": 1,
+            # The model only ever sees the masked line, so it quotes the placeholder.
+            "quote": mask_secrets(f'GITHUB_TOKEN = "{LEAKED_TOKEN}"'),
+        },
+    ]
+
+
+def review_findings() -> list[dict[str, Any]]:
+    """The correctness agent's findings, including an invented and a malformed one."""
+    base = _BASE_FINDING
+    return [
+        {
+            **base,
+            "category": "correctness",
+            "severity": "medium",
+            "title": "Unvalidated sort value reaches the query",
+            "path": "api.py",
+            "side": "RIGHT",
+            "start_line": 6,
+            "end_line": 6,
+            "quote": SQL_QUOTE,
+            "assumptions": ["callers pass arbitrary strings"],
         },
         {
             **base,
@@ -89,7 +137,13 @@ def review_findings() -> list[dict[str, Any]]:
 @dataclass
 class Scenario:
     with_secret: bool = True
+    # Every specialist agent's reply; per-agent replies in agent_replies win.
     review_reply: Reply | None = None
+    agent_replies: dict[str, Reply] = field(default_factory=dict)
+    triage_reply: Reply | None = None
+    merge_reply: Reply | None = None
+    # Optional agents triage selects; the others it skips.
+    triage_runs: tuple[str, ...] = ("maintainability",)
     writer_reply: Reply | None = None
     verdict_reply: Reply | None = None
     explain_reply: Reply | None = None
@@ -169,24 +223,11 @@ class Harness:
             return self.chat_reply(body)
         properties = body["output_config"]["format"]["schema"]["properties"]
         if "findings" in properties:
-            return self.scenario.review_reply or Reply.json(
-                {
-                    "summary": "Adds sorting to the orders list.",
-                    "findings": review_findings(),
-                    "files_examined": ["api.py", "config.py"],
-                    "categories_checked": [
-                        "security",
-                        "correctness",
-                        "design",
-                        "performance",
-                        "breaking",
-                        "error_handling",
-                        "dependencies",
-                        "maintainability",
-                    ],
-                },
-                cache_write=5000,
-            )
+            return self.agent_reply(body)
+        if "decisions" in properties:
+            return self.scenario.triage_reply or self.triage(body)
+        if "groups" in properties:
+            return self.scenario.merge_reply or self.merge(body)
         if "comments" in properties:
             if self.scenario.writer_reply is not None:
                 return self.scenario.writer_reply
@@ -194,7 +235,7 @@ class Harness:
             findings = json.loads(text[text.index("\n") + 1 :])
             comments = []
             for item in findings:
-                code = SQL_FIX if item["title"].startswith("SQL") else None
+                code = SQL_FIX if "SQL" in item["title"] else None
                 comment_body = (
                     "Validate the sort parameter against an allow-list."
                     if item["title"].startswith("Missing sort")
@@ -230,6 +271,7 @@ class Harness:
         if "reading_order" in properties:
             return self.scenario.explain_reply or Reply.json(
                 {
+                    "summary": "Adds sorting to the orders list.",
                     "why": "Lets clients sort the orders list.",
                     "how": "Reads a sort parameter and puts it in the query.",
                     "files": [
@@ -247,6 +289,74 @@ class Harness:
                 model="claude-haiku-5-5",
             )
         raise AssertionError(f"unexpected request schema: {list(properties)}")
+
+    def agent_requests(self) -> dict[str, dict[str, Any]]:
+        """The first request each specialist agent was sent, by slug."""
+        found: dict[str, dict[str, Any]] = {}
+        for request in self.anthropic.requests:
+            system = request.get("system", [])
+            if len(system) > 1 and (match := _AGENT_RE.search(system[1]["text"])):
+                found.setdefault(match.group(1), request)
+        return found
+
+    def agent_reply(self, body: dict[str, Any]) -> Reply:
+        match = _AGENT_RE.search(body["system"][1]["text"])
+        assert match is not None, "agent request without an agent role"
+        slug = match.group(1)
+        if slug in self.scenario.agent_replies:
+            return self.scenario.agent_replies[slug]
+        if self.scenario.review_reply is not None:
+            return self.scenario.review_reply
+        findings = {"security": security_findings, "correctness": review_findings}.get(slug)
+        checked = [c for c in ALL_CATEGORIES if c != "tests" or slug != "correctness"]
+        return Reply.json(
+            {
+                "findings": findings() if findings else [],
+                "files_examined": ["api.py", "config.py"],
+                "categories_checked": checked,
+            },
+            cache_write=5000 if slug == "security" else 0,
+            cache_read=0 if slug == "security" else 5000,
+        )
+
+    def triage(self, body: dict[str, Any]) -> Reply:
+        payload = json.loads(body["messages"][0]["content"])
+        decisions = [
+            {
+                "slug": reviewer["slug"],
+                "run": reviewer["slug"] in self.scenario.triage_runs,
+                "reason": f"triage says {reviewer['slug']}",
+            }
+            for reviewer in payload["reviewers"]
+        ]
+        return Reply.json({"decisions": decisions}, model="claude-haiku-5-5")
+
+    def merge(self, body: dict[str, Any]) -> Reply:
+        """Findings about the query are one problem; anything else stays alone."""
+        payload = json.loads(body["messages"][0]["content"])
+        groups = []
+        for group in payload["groups"]:
+            query = [
+                f["id"]
+                for f in group["findings"]
+                if "sql" in f["title"].lower() or "query" in f["title"].lower()
+            ]
+            clusters = [
+                {"finding_ids": [f["id"]], "title": "", "why_it_matters": "", "detail": ""}
+                for f in group["findings"]
+                if f["id"] not in query
+            ]
+            if query:
+                clusters.append(
+                    {
+                        "finding_ids": query,
+                        "title": MERGED_SQL_TITLE,
+                        "why_it_matters": "Any caller can inject SQL.",
+                        "detail": "Merged detail.",
+                    }
+                )
+            groups.append({"group": group["group"], "clusters": clusters})
+        return Reply.json({"groups": groups}, model="claude-haiku-5-5")
 
     def chat_reply(self, body: dict[str, Any]) -> Reply:
         """Default script: read the changed file once, then answer citing it."""

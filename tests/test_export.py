@@ -216,7 +216,7 @@ def test_export_endpoint(client: TestClient, h: Harness) -> None:
     assert "**Needs changes** · risk " in text
     assert "### Why\n\nLets clients sort the orders list." in text
     assert "### Reading order\n\n1. `config.py`" in text
-    assert "| Tests | Not checked |" in text
+    assert "| Design problems | Not checked |" in text
     assert "## Findings (3)" in text
     assert "Evidence at `api.py:6`:" in text
     assert f"- [{dismissed['severity']}] {dismissed['title']} (dismissed)" in text

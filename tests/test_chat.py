@@ -265,7 +265,7 @@ class TestConversation:
         assert result["type"] == "tool_result"
         assert '    query = f"SELECT * FROM orders ORDER BY {sort}"' in result["content"]
         # Cached context pack identical to the review's.
-        assert chat_requests[0]["system"][0] == h.anthropic.requests[0]["system"][0]
+        assert chat_requests[0]["system"][0] == h.agent_requests()["security"]["system"][0]
         assert chat_requests[0]["tools"][0]["name"] == "read_file"
 
         with h.sessions() as session:

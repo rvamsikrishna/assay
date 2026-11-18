@@ -53,9 +53,8 @@ FINDING_SCHEMA = _strict_object(
     }
 )
 
-REVIEW_SCHEMA = _strict_object(
+AGENT_REVIEW_SCHEMA = _strict_object(
     {
-        "summary": _STRING,
         "findings": {"type": "array", "items": FINDING_SCHEMA},
         "files_examined": _STRINGS,
         "categories_checked": {
@@ -95,8 +94,44 @@ WRITER_SCHEMA = _strict_object(
 
 VERDICT_REASON_SCHEMA = _strict_object({"reason": _STRING})
 
+TRIAGE_SCHEMA = _strict_object(
+    {
+        "decisions": {
+            "type": "array",
+            "items": _strict_object(
+                {"slug": _STRING, "run": {"type": "boolean"}, "reason": _STRING}
+            ),
+        }
+    }
+)
+
+MERGE_SCHEMA = _strict_object(
+    {
+        "groups": {
+            "type": "array",
+            "items": _strict_object(
+                {
+                    "group": _INTEGER,
+                    "clusters": {
+                        "type": "array",
+                        "items": _strict_object(
+                            {
+                                "finding_ids": {"type": "array", "items": _INTEGER},
+                                "title": _STRING,
+                                "why_it_matters": _STRING,
+                                "detail": _STRING,
+                            }
+                        ),
+                    },
+                }
+            ),
+        }
+    }
+)
+
 EXPLANATION_SCHEMA = _strict_object(
     {
+        "summary": _STRING,
         "why": _STRING,
         "how": _STRING,
         "files": {"type": "array", "items": _strict_object({"path": _STRING, "summary": _STRING})},
@@ -159,7 +194,6 @@ class RawFindingModel(AnchorFields):
 
 
 class ReviewOutput(_Model):
-    summary: str = ""
     findings: list[dict[str, Any]] = Field(default_factory=list)
     files_examined: list[str] = Field(default_factory=list)
     categories_checked: list[str] = Field(default_factory=list)
@@ -188,6 +222,7 @@ class FileNote(_Model):
 
 
 class ExplanationOutput(_Model):
+    summary: str = ""
     why: str = ""
     how: str = ""
     files: list[FileNote] = Field(default_factory=list)
@@ -198,6 +233,34 @@ class WriterOutput(_Model):
     comments: list[dict[str, Any]] = Field(default_factory=list)
     extra_remarks: list[dict[str, Any]] = Field(default_factory=list)
     summary: str = ""
+
+
+class TriageDecision(_Model):
+    slug: str
+    run: bool
+    reason: str = ""
+    _reason = field_validator("reason", mode="before")(_strip)
+
+
+class TriageOutput(_Model):
+    decisions: list[dict[str, Any]] = Field(default_factory=list)
+
+
+class MergeCluster(_Model):
+    finding_ids: list[int] = Field(default_factory=list)
+    title: str = ""
+    why_it_matters: str = ""
+    detail: str = ""
+    _title = field_validator("title", mode="before")(_strip)
+
+
+class MergeGroup(_Model):
+    group: int
+    clusters: list[dict[str, Any]] = Field(default_factory=list)
+
+
+class MergeOutput(_Model):
+    groups: list[dict[str, Any]] = Field(default_factory=list)
 
 
 def parse_items[T: BaseModel](model: type[T], items: list[dict[str, Any]]) -> tuple[list[T], int]:

@@ -8,6 +8,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from prwb.agent_registry import agent_names
 from prwb.analysis.risk import risk_parts
 from prwb.chat.conversation import chat_job_active, latest_conversation
 from prwb.db.models import (
@@ -25,7 +26,7 @@ from prwb.db.models import (
     PrThread,
     PullRequest,
 )
-from prwb.pipeline.analysis import agent_facts
+from prwb.pipeline.analysis import SECRET_AGENT, agent_facts
 from prwb.pipeline.common import latest_run, review_snapshot
 from prwb.review.categories import CATEGORIES
 from prwb.review.verdict import FindingFacts, heading_states
@@ -241,12 +242,18 @@ def explanation_view(session: Session, run: AnalysisRun | None) -> dict[str, Any
     }
 
 
-def agent_view(agent: AgentRun) -> dict[str, Any]:
+_FIXED_NAMES = {SECRET_AGENT: "Secret scan"}
+
+
+def agent_view(agent: AgentRun, names: dict[str, str]) -> dict[str, Any]:
     return {
         "slug": agent.agent_slug,
+        "name": names.get(agent.agent_slug) or _FIXED_NAMES.get(agent.agent_slug, agent.agent_slug),
+        "version": agent.agent_version,
         "status": agent.status.value,
         "required": agent.required,
         "error": agent.error,
+        "selected_by": agent.selected_by,
         "selection_reason": agent.selection_reason,
         "categories_checked": agent.categories_checked,
         "files_examined": agent.files_examined,
@@ -262,6 +269,7 @@ def pr_detail(session: Session, pr: PullRequest) -> dict[str, Any]:
     snapshot = review_snapshot(session, pr.id)
     findings = list(done.findings) if done else []
     agents = list(done.agent_runs) if done else []
+    names = agent_names(session)
     states = heading_states(
         [
             FindingFacts(f.category, f.severity, f.confidence_tier, f.state, f.title)
@@ -332,7 +340,8 @@ def pr_detail(session: Session, pr: PullRequest) -> dict[str, Any]:
             }
             for slug, label in CATEGORIES.items()
         ],
-        "agents": [agent_view(a) for a in agents],
+        "agents": [agent_view(a, names) for a in agents],
+        "merge": (done.config or {}).get("merge") if done else None,
         "findings": [finding_view(f) for f in findings],
         "threads": [thread_view(t) for t in pr.threads],
         "drafts": [draft_view(d) for d in drafts],

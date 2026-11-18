@@ -108,9 +108,14 @@ export interface Heading {
 
 export interface AgentView {
   slug: string;
+  name: string;
+  /** Prompt version that ran. */
+  version: number;
   status: "done" | "skipped" | "failed" | "refused" | "partial";
   required: boolean;
   error: string | null;
+  /** Who decided whether it ran: a rule, triage, settings or the user. */
+  selected_by: string;
   selection_reason: string;
   categories_checked: string[] | null;
   files_examined: string[];
@@ -156,6 +161,8 @@ export interface PrDetail {
   } | null;
   headings: Heading[];
   agents: AgentView[];
+  /** How overlapping findings from different checks were merged; null before Phase 3 runs. */
+  merge: { same_code: number; groups: number; merged: number; error: string | null } | null;
   findings: Finding[];
   threads: Thread[];
   drafts: Draft[];

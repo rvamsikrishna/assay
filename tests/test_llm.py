@@ -239,6 +239,21 @@ class TestGateway:
         result = LlmGateway(fake.client(), sessions).complete_json(_request())
         assert result.call_id == _calls(sessions)[0].id
 
+    def test_stream_start_is_signalled_once_and_the_answer_is_complete(
+        self, sessions: sessionmaker[Session]
+    ) -> None:
+        fake = FakeAnthropic()
+        fake.queue.append(
+            Reply(blocks=[("thinking", ""), ("text", '{"answer": "yes"}')], output_tokens=7)
+        )
+        started: list[int] = []
+        request = _request(on_stream_start=lambda: started.append(len(_calls(sessions))))
+        result = LlmGateway(fake.client(), sessions).complete_json(request)
+        # Signalled while streaming, before the call was finished and logged.
+        assert started == [0]
+        assert result.data == {"answer": "yes"}
+        assert result.usage.output_tokens == 7
+
     def test_default_client(self) -> None:
         client = make_anthropic_client("sk-ant-x")
         assert client.max_retries == 4

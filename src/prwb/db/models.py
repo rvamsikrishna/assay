@@ -272,6 +272,54 @@ class AnalysisRun(Base):
     findings: Mapped[list[Finding]] = relationship(order_by="Finding.id")
 
 
+class Agent(Base):
+    """A specialist reviewer in the registry (PLAN.md section 4, "Default agents").
+
+    Built-in agents are seeded from code (review.agents); their prompt lives in versions.
+    """
+
+    __tablename__ = "agents"
+    __table_args__ = (UniqueConstraint("user_id", "slug"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(default=LOCAL_USER_ID)
+    slug: Mapped[str] = mapped_column(String(64))
+    name: Mapped[str] = mapped_column(String(200))
+    # Shown to triage: when this agent is worth running.
+    when_relevant: Mapped[str] = mapped_column(Text, default="")
+    categories: Mapped[list[Any]] = mapped_column(default=list)
+    always_run: Mapped[bool] = mapped_column(default=False)
+    # Rules that force the agent on (see review.agents.rule_reason).
+    rules: Mapped[list[Any]] = mapped_column(default=list)
+    # Extra context beyond the shared pack, such as "database_schema".
+    extra_context: Mapped[list[Any]] = mapped_column(default=list)
+    enabled: Mapped[bool] = mapped_column(default=True)
+    built_in: Mapped[bool] = mapped_column(default=True)
+    # Repository ids the agent is limited to; empty means every repository.
+    repo_ids: Mapped[list[Any]] = mapped_column(default=list)
+    model_override: Mapped[str | None] = mapped_column(String(64))
+    current_version: Mapped[int] = mapped_column(default=1)
+    created_at: Mapped[datetime] = mapped_column(default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(default=utcnow, onupdate=utcnow)
+
+    versions: Mapped[list[AgentVersion]] = relationship(order_by="AgentVersion.version")
+
+
+class AgentVersion(Base):
+    """One saved prompt. Editing creates a new version; findings record the one that ran."""
+
+    __tablename__ = "agent_versions"
+    __table_args__ = (UniqueConstraint("agent_id", "version"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    agent_id: Mapped[int] = mapped_column(ForeignKey("agents.id"))
+    version: Mapped[int]
+    prompt: Mapped[str] = mapped_column(Text)
+    # Where the text came from: the shipped default, the user's edit, or a reset to default.
+    origin: Mapped[str] = mapped_column(String(16), default="default")
+    created_at: Mapped[datetime] = mapped_column(default=utcnow)
+
+
 class AgentRun(Base):
     """Separates "checked and clean" from "not checked"."""
 

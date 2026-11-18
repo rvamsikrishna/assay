@@ -144,9 +144,19 @@ class TestApi:
         assert len(detail["findings"]) == 4
         headings = {item["slug"]: item for item in detail["headings"]}
         assert headings["security"]["state"] == "findings"
-        assert headings["design"]["state"] == "clean"
-        assert headings["tests"]["state"] == "not_checked"
-        assert {a["slug"] for a in detail["agents"]} == {"general", "secret-scan"}
+        assert headings["performance"]["state"] == "clean"
+        assert headings["tests"]["state"] == "clean"
+        assert headings["design"]["state"] == "not_checked"
+        assert headings["design"]["reason"] == "'design' skipped: triage says design"
+        agents = {a["slug"]: a for a in detail["agents"]}
+        assert {"security", "correctness", "design", "secret-scan"} <= set(agents)
+        assert (agents["database"]["name"], agents["database"]["selected_by"]) == (
+            "Database and migrations",
+            "rule",
+        )
+        assert agents["secret-scan"]["name"] == "Secret scan"
+        assert agents["security"]["version"] == 1
+        assert detail["merge"]["merged"] == 1
         assert detail["snapshot"]["head_sha"] == h.head_sha
         assert detail["explanation"]["why"] == "Lets clients sort the orders list."
         assert [w["path"] for w in detail["explanation"]["walkthrough"]] == [

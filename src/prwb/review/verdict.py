@@ -31,6 +31,8 @@ class AgentFacts:
     files_examined: list[str] = field(default_factory=list)
     files_skipped: dict[str, str] = field(default_factory=dict)
     error: str | None = None
+    # Why the agent was or was not selected; shown when it was skipped.
+    reason: str = ""
 
     @property
     def full_coverage(self) -> bool:
@@ -131,6 +133,9 @@ def _not_checked_reason(covering: list[AgentFacts], slug: str) -> str:
         if agent.status is AgentRunStatus.DONE and agent.categories_checked is not None:
             if slug not in agent.categories_checked:
                 return f"'{agent.slug}' did not report assessing it"
+        elif agent.status is AgentRunStatus.SKIPPED:
+            detail = f": {agent.reason}" if agent.reason else ""
+            return f"'{agent.slug}' skipped{detail}"
         elif agent.status is not AgentRunStatus.DONE:
             detail = f": {agent.error}" if agent.error else ""
             return f"'{agent.slug}' {agent.status.value}{detail}"

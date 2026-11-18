@@ -53,7 +53,11 @@ export function FindingCard({ finding, onChanged, onShowInDiff, compact = false 
         <span className="finding-badges">
           <SeverityBadge severity={finding.severity} />
           <ConfidenceBadge confidence={finding.confidence} />
-          {finding.sources.length > 1 && <span className="badge corroborated">corroborated</span>}
+          {new Set(finding.sources.map((s) => s.agent)).size > 1 && (
+            <span className="badge corroborated" title="Raised independently by more than one check">
+              corroborated
+            </span>
+          )}
           {dismissed && <span className="badge">dismissed</span>}
           {finding.state === "converted" && <span className="badge">drafted</span>}
         </span>

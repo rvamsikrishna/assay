@@ -58,6 +58,8 @@ class LlmRequest:
     effort: str | None = None
     run_id: int | None = None
     agent_run_id: int | None = None
+    # Called once, when the response starts streaming: from then on its cache entry is readable.
+    on_stream_start: Callable[[], None] | None = None
 
 
 @dataclass(frozen=True)
@@ -250,13 +252,24 @@ class LlmGateway:
                     raise LlmError(str(exc)) from exc
             return self._client
 
-    def _call(self, params: dict[str, Any], meta: _CallMeta) -> _Response:
+    def _call(
+        self,
+        params: dict[str, Any],
+        meta: _CallMeta,
+        on_stream_start: Callable[[], None] | None = None,
+    ) -> _Response:
         """Send one request under the concurrency cap and log it, success or failure."""
         client = self._get_client()
         started = self._clock()
         with self._slots:
             try:
                 with client.beta.messages.stream(**params) as stream:
+                    if on_stream_start is not None:
+                        # The first event means the server has started answering; the rest of
+                        # the stream is read by get_final_message.
+                        for _event in stream:
+                            on_stream_start()
+                            break
                     message = stream.get_final_message()
                     request_id = stream.request_id
             except anthropic.APIError as exc:
@@ -301,7 +314,7 @@ class LlmGateway:
 
     def complete_json(self, request: LlmRequest) -> LlmResult:
         meta = _CallMeta(request.purpose, request.model, request.run_id, request.agent_run_id)
-        response = self._call(build_params(request), meta)
+        response = self._call(build_params(request), meta, request.on_stream_start)
         message, counted, cost = response.message, response.usage, response.cost
         served_by, stop, request_id = message.model, response.stop_reason, response.request_id
         call_id = response.call_id

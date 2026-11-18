@@ -113,7 +113,7 @@ class TestInReview:
             )
             session.get(Repo, repo_id).instructions = "Flag any raw SQL."  # type: ignore[union-attr]
         pr_id, run_id = _analyse(h)
-        system = h.anthropic.requests[0]["system"][0]["text"]
+        system = h.agent_requests()["security"]["system"][0]["text"]
         assert "Every change needs a test." in system
         assert "### CONTRIBUTING.md" in system
         conventions = system[

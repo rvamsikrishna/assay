@@ -61,10 +61,20 @@ test.describe.serial("review a pull request end to end", () => {
 
     const security = page.getByTestId("heading-security");
     await expect(security.getByText("Findings (2)")).toBeVisible();
-    await expect(security.getByText("SQL injection through sort")).toBeVisible();
+    // Two checks reported the injection; merging left one finding, marked as corroborated.
+    const sql = security.locator(".finding").filter({ hasText: "Sort parameter is injected into SQL" });
+    await expect(sql.getByText("corroborated")).toBeVisible();
+    await expect(sql.getByText("· security, correctness")).toBeVisible();
     await expect(security.getByText("GitHub token committed in config.py")).toBeVisible();
-    await expect(page.getByTestId("heading-design").getByText("Checked, nothing found")).toBeVisible();
-    await expect(page.getByTestId("heading-tests").getByText("Not checked")).toBeVisible();
+    await expect(page.getByTestId("heading-tests").getByText("Checked, nothing found")).toBeVisible();
+    const design = page.getByTestId("heading-design");
+    await expect(design.getByText("Not checked")).toBeVisible();
+    await expect(design.getByText("'design' skipped: triage says design")).toBeVisible();
+
+    // Every check is listed with who chose it and why.
+    await page.getByText("Checks: 7 ran, 5 skipped").click();
+    await expect(page.getByTestId("agent-database")).toContainText("Rule: the diff adds SQL");
+    await expect(page.getByTestId("agent-ui")).toContainText("skipped");
 
     // The unanchored finding is speculative and hidden until asked for.
     await expect(page.getByText("Invented problem")).toBeHidden();
@@ -105,7 +115,7 @@ test.describe.serial("review a pull request end to end", () => {
 
     const apiFile = page.locator('[data-path="api.py"]');
     await expect(apiFile.locator(".hljs-keyword").first()).toBeVisible();
-    await expect(apiFile.getByText("SQL injection through sort")).toBeVisible();
+    await expect(apiFile.getByText("Sort parameter is injected into SQL")).toBeVisible();
     await expect(apiFile.getByText("bob commented on GitHub")).toBeVisible();
 
     // The lock file is collapsed: it is never reviewed.
@@ -245,7 +255,7 @@ test.describe.serial("review a pull request end to end", () => {
     await page.getByRole("tab", { name: /Review/ }).click();
 
     await page.getByRole("button", { name: /Generate review|Regenerate/ }).click();
-    const sqlDraft = page.locator(".draft").filter({ hasText: "Comment: SQL injection through sort" });
+    const sqlDraft = page.locator(".draft").filter({ hasText: "Comment: Sort parameter is injected into SQL" });
     await expect(sqlDraft).toBeVisible();
     await expect(sqlDraft.getByText("Suggested change")).toBeVisible();
     await expect(page.getByLabel("Review summary")).toHaveValue("Two problems to fix.");
