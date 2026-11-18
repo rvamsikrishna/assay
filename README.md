@@ -49,6 +49,19 @@ uv run prwb secrets set github-read --owner <owner>     # set or replace one val
 uv run prwb secrets delete github-write --owner <owner>
 ```
 
+## Optional: PR-Agent
+
+PR-Agent can run as one more agent, a second opinion whose findings are merged with the others.
+It is off by default. To use it:
+
+```powershell
+uv run prwb pr-agent install   # PR-Agent 0.50.0 in its own environment under the data folder
+uv run prwb pr-agent status
+```
+
+Then enable "PR-Agent baseline" on the Agents page. It reviews the same masked diff as the
+other agents, without access to GitHub, and adds about $0.01–0.02 per PR.
+
 ## Live checks with the sandbox
 
 `rvamsikrishna/prwb-sandbox` has four fixture PRs (created by `scripts/seed_sandbox.py`):

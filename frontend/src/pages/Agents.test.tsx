@@ -55,6 +55,7 @@ const LIST: AgentList = {
     summary({ slug: "payments", name: "Payments", built_in: false, enabled: false, categories: ["correctness"], rules: [] }),
   ],
   misses: {},
+  pr_agent: { installed: null, expected: "0.50.0" },
   template: "Look for:\n- (things)",
   models: ["claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5"],
   default_model: "claude-sonnet-5-5",
@@ -254,6 +255,19 @@ describe("AgentPage", () => {
     expect(screen.getByText("Earlier trials (1)")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Try this text" }));
     expect(await screen.findByText("That PR has no finished assessment to compare with.")).toBeInTheDocument();
+  });
+
+  it("labels PR-Agent's prompt as extra instructions and says how to install it", async () => {
+    vi.spyOn(agentsApi, "get").mockResolvedValue(detail({ slug: "pr-agent", name: "PR-Agent baseline" }));
+    const { unmount } = render(<AgentPage slug="pr-agent" version={0} />);
+    expect(await screen.findByText("Extra instructions for PR-Agent")).toBeInTheDocument();
+    expect(screen.getByTestId("pr-agent-status")).toHaveTextContent("uv run prwb pr-agent install");
+    unmount();
+    vi.spyOn(agentsApi, "list").mockResolvedValue({ ...LIST, pr_agent: { installed: "0.49.0", expected: "0.50.0" } });
+    render(<AgentPage slug="pr-agent" version={1} />);
+    expect(await screen.findByTestId("pr-agent-status")).toHaveTextContent(
+      "PR-Agent 0.49.0 is installed (the app expects 0.50.0).",
+    );
   });
 
   it("shows a missing agent", async () => {

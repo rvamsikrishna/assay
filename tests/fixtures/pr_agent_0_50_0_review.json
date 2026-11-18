@@ -1,0 +1,46 @@
+{
+  "review": {
+    "estimated_effort_to_review_[1-5]": 2,
+    "relevant_tests": "No\n",
+    "key_issues_to_review": [
+      {
+        "relevant_file": "app/orders.py\n",
+        "issue_header": "SQL Injection\n",
+        "issue_content": "The `sort` value comes straight from `request.args[\"sort\"]` and is interpolated into the SQL string with an f-string. A request such as `?sort=id; DROP TABLE orders` or a subquery-based expression lets an attacker run arbitrary SQL or leak data. `ORDER BY` clauses cannot be parameterized, so validate `sort` against an allowlist of column names (for example `{\"id\", \"total\"}`) and fall back to a default.\n",
+        "start_line": 7,
+        "end_line": 10
+      },
+      {
+        "relevant_file": "app/orders.py\n",
+        "issue_header": "Hard-coded Credential\n",
+        "issue_content": "`DB_PASSWORD` is added as a module-level constant holding a hard-coded credential. It ends up in version control and is exposed to anyone with repo access. It is also unused in the visible code. Load it from an environment variable or a secrets manager instead, and rotate the credential if it is real.\n",
+        "start_line": 3,
+        "end_line": 3
+      },
+      {
+        "relevant_file": "app/orders.py\n",
+        "issue_header": "Missing Input Handling\n",
+        "issue_content": "`request.args[\"sort\"]` raises a `KeyError` (typically a 400 or 500 response) when the `sort` parameter is absent. The previous version always used `ORDER BY id`, so existing callers that omit `sort` now fail. Use `request.args.get(\"sort\", \"id\")` combined with allowlist validation.\n",
+        "start_line": 7,
+        "end_line": 7
+      },
+      {
+        "relevant_file": "app/orders.py\n",
+        "issue_header": "Signature Change\n",
+        "issue_content": "`list_orders()` previously took no arguments and now requires `request`. Any existing caller that invokes `list_orders()` without arguments will raise a `TypeError`. Callers are not shown in the diff, so this cannot be confirmed here. Also, the diff's old and new hunks suggest the `def` line may have been altered in a way that leaves the function body indentation inconsistent, so please verify the file parses.\n",
+        "start_line": 6,
+        "end_line": 10
+      }
+    ],
+    "security_concerns": "SQL injection: user-controlled `sort` from `request.args` is concatenated into the SQL query in `list_orders`, allowing arbitrary SQL execution or data exfiltration. Sensitive information exposure: a hard-coded database credential (`DB_PASSWORD`) is committed to source code.\n"
+  },
+  "usage": {
+    "prompt_tokens": 2730,
+    "completion_tokens": 887,
+    "total_tokens": 3617
+  },
+  "coverage": {
+    "files_not_reviewed": [],
+    "files_partially_reviewed": []
+  }
+}

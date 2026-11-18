@@ -41,6 +41,19 @@ Two bugs found by the live run, both fixed with tests:
 1. Whether your organisation allows fine-grained tokens for the work repos (risk 2 in the plan).
 2. ~~The model and the local secret scanner can report the same committed secret twice.~~ Resolved in Phase 3 step 1: overlapping findings are merged (stage 5), and the scanner's finding absorbs the model's. Live on PR #1, the hard-coded password appears once, sourced from `secret-scan` and `security`.
 
-## Not started
+## PR-Agent (checked in Phase 3 step 7)
 
-PR-Agent (Phase 3) is not installed or tested; nothing in Phases 1–2 depends on it.
+- PR-Agent 0.50.0 installs and runs on Windows (Python 3.12, in its own virtual environment).
+- It is run in its plain-diff mode (`--diff-file`), not with a PR URL: the app writes the masked
+  diff and the changed files at the head into a private temporary folder. PR-Agent then never
+  contacts GitHub, needs no token, and has nothing to post to.
+- Two things found on the way: the diff file must have LF line endings (CRLF fails to parse
+  with "Hunk is longer than expected"), and plain-diff mode reads files for context from its
+  working directory, so it must run in that private folder. Some settings
+  (`fallback_models`) are refused as arguments and go in a config file passed with
+  `--extra_config_url`.
+- Its JSON has file and lines but no quoted code, severity or heading, and reports token usage
+  (prompt and completion totals). The recorded output is kept in
+  `tests/fixtures/pr_agent_0_50_0_review.json` as a contract test.
+- Live on sandbox PR #1: 4 findings in about 30 seconds for $0.014; all merged with the
+  specialists' findings on the same lines.

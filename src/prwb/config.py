@@ -46,6 +46,8 @@ class Settings:
     verify_effort: str = "medium"
     # Findings of medium severity or above are verified, most severe first, up to this many.
     max_verifications: int = 10
+    # How to start PR-Agent; None means the app's own environment (prwb pr-agent install).
+    pr_agent_command: tuple[str, ...] | None = None
     # Above this many characters of diff, the PR is not sent in one pack (PLAN.md section 4).
     max_context_chars: int = 400_000
 

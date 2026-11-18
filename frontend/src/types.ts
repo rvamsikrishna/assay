@@ -174,6 +174,8 @@ export interface AgentDetail extends AgentSummary {
 }
 
 export interface AgentList {
+  /** installed: the version in the app's environment, "custom" when configured, null when absent. */
+  pr_agent: { installed: string | null; expected: string };
   agents: AgentSummary[];
   misses: Record<string, number>;
   template: string;

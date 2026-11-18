@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from prwb import pragent
 from prwb.agent_registry import (
     KNOWN_MODELS,
     MAX_PROMPT_CHARS,
@@ -139,6 +140,12 @@ def agents(session: SessionDep, services: ServicesDep) -> dict[str, Any]:
         "template": AGENT_TEMPLATE,
         "models": list(KNOWN_MODELS),
         "default_model": services.settings.specialist_model,
+        "pr_agent": {
+            "installed": pragent.installed_version(services.settings.data_dir)
+            if services.settings.pr_agent_command is None
+            else "custom",
+            "expected": pragent.PR_AGENT_VERSION,
+        },
         "categories": CATEGORIES,
     }
 

@@ -11,6 +11,7 @@ from __future__ import annotations
 import dataclasses
 import json
 import threading
+import time
 from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import asdict, dataclass
@@ -22,6 +23,7 @@ from pydantic import ValidationError
 from sqlalchemy import delete, select, update
 from sqlalchemy.orm import Session
 
+from prwb import pragent, secrets
 from prwb.agent_registry import AgentConfig, agent_at_version, load_agents
 from prwb.analysis.context_pack import ContextPack, skip_reason
 from prwb.db.engine import session_scope
@@ -45,6 +47,7 @@ from prwb.pipeline.common import (
     load_snapshot_view,
     local_mirror,
 )
+from prwb.pragent import PR_AGENT_SLUG
 from prwb.review.agents import DATABASE_SCHEMA, REQUIRED_SLUGS, rule_reason
 from prwb.review.categories import CATEGORIES
 from prwb.review.prompts import AGENT_FRAME, REVIEW_TASK, SHARED_PREAMBLE, TRIAGE
@@ -56,6 +59,7 @@ from prwb.review.schema import (
     TriageOutput,
     parse_items,
 )
+from prwb.secrets import SecretError
 from prwb.services import Services
 
 # How long the other agents wait for the first one to start streaming, so they can read the
@@ -123,8 +127,15 @@ def plan_selection(
     candidates: list[AgentConfig] = []
     for agent in agents:
 
-        def pick(run: bool, by: str, reason: str, agent: AgentConfig = agent) -> None:
-            decided.append(Selection(agent.slug, agent.version, run, run, by, reason))
+        def pick(
+            run: bool,
+            by: str,
+            reason: str,
+            agent: AgentConfig = agent,
+            required: bool | None = None,
+        ) -> None:
+            needed = run if required is None else required
+            decided.append(Selection(agent.slug, agent.version, run, needed, by, reason))
 
         if agent.required_by_code:
             pick(True, "rule", "always runs")
@@ -136,6 +147,9 @@ def plan_selection(
             pick(False, "settings", "disabled in settings")
         elif not agent.in_scope(repo_id):
             pick(False, "settings", "not enabled for this repository")
+        elif agent.slug == PR_AGENT_SLUG:
+            # A second opinion: it runs whenever enabled, but its failure never blocks a verdict.
+            pick(True, "rule", "runs on every PR when enabled", required=False)
         elif agent.always_run:
             pick(True, "rule", "always runs")
         elif reason := rule_reason(agent.rules, files, signals):
@@ -313,6 +327,7 @@ class _AgentJob:
     selection: Selection
     agent: AgentConfig
     extra: str | None
+    view: SnapshotView
 
 
 def database_context(mirror: Mirror, view: SnapshotView, signals: dict[str, Any]) -> str | None:
@@ -391,7 +406,8 @@ def stage_review(services: Services, run_id: int) -> None:
         if agent is None:
             _record(services, run_id, selection, None, pack, error="the agent no longer exists")
             continue
-        jobs.append(_AgentJob(selection, agent, extra_context_for(agent, mirror, view, signals)))
+        extra = extra_context_for(agent, mirror, view, signals)
+        jobs.append(_AgentJob(selection, agent, extra, view))
 
     with session_scope(services.sessions) as session:
         run = _get_run(session, run_id)
@@ -476,6 +492,10 @@ def _run_agent(
         selection = dataclasses.replace(job.selection, reason=f"not run: {OVER_CAP}")
         _record(services, run_id, selection, agent, pack, status=AgentRunStatus.SKIPPED)
         return
+    if agent.slug == PR_AGENT_SLUG:
+        on_start()  # it shares no cache, so the others need not wait for it
+        _run_pr_agent(services, run_id, job, pack)
+        return
     request = agent_request(services, agent, pack, job.extra, run_id=run_id, on_start=on_start)
     output: ReviewOutput | None = None
     error: str | None = None
@@ -507,6 +527,87 @@ def _run_agent(
         output=output,
         status=status,
         error=error,
+        call_id=call_id,
+        cost=cost,
+    )
+
+
+def pr_agent_command(services: Services) -> list[str] | None:
+    """How to start PR-Agent, or None when it is not installed."""
+    if services.settings.pr_agent_command is not None:
+        return list(services.settings.pr_agent_command)
+    if not pragent.venv_python(services.settings.data_dir).exists():
+        return None
+    return pragent.default_command(services.settings.data_dir)
+
+
+def run_pr_agent(
+    services: Services, agent: AgentConfig, view: SnapshotView, included: list[str]
+) -> tuple[pragent.PrAgentResult, float, str]:
+    """One PR-Agent review of the files the other agents saw. Returns result, cost, model."""
+    command = pr_agent_command(services)
+    if command is None:
+        raise pragent.PrAgentError("PR-Agent is not installed: run `uv run prwb pr-agent install`")
+    try:
+        api_key = secrets.get_anthropic_api_key()
+    except SecretError as exc:
+        raise pragent.PrAgentError(str(exc)) from exc
+    model = agent.model_override or services.settings.specialist_model
+    files = [f for f in view.files if f.path in set(included)]
+    result, cost = pragent.review(
+        command,
+        local_mirror(services, view),
+        view.merge_base_sha,
+        view.head_sha,
+        files,
+        api_key=api_key,
+        model=model,
+        extra_instructions=agent.prompt,
+    )
+    return result, cost, model
+
+
+def _run_pr_agent(services: Services, run_id: int, job: _AgentJob, pack: ContextPack) -> None:
+    agent = job.agent
+    started = time.monotonic()
+    try:
+        result, cost, model = run_pr_agent(services, agent, job.view, pack.files_included)
+    except pragent.PrAgentError as exc:
+        _record(services, run_id, job.selection, agent, pack, error=str(exc))
+        return
+    with session_scope(services.sessions) as session:
+        call = LlmCall(
+            run_id=run_id,
+            purpose=f"review:{agent.slug}",
+            model=model,
+            input_tokens=result.prompt_tokens,
+            output_tokens=result.completion_tokens,
+            cost_usd=cost,
+            duration_ms=int((time.monotonic() - started) * 1000),
+            stop_reason="end_turn",
+        )
+        session.add(call)
+        session.flush()
+        call_id = call.id
+    output = ReviewOutput(
+        findings=result.findings,
+        files_examined=pack.files_included,
+        categories_checked=list(agent.categories),
+    )
+    partial = bool(result.files_not_reviewed) or not pack.complete
+    _record(
+        services,
+        run_id,
+        job.selection,
+        agent,
+        pack,
+        output=output,
+        status=AgentRunStatus.PARTIAL if partial else AgentRunStatus.DONE,
+        error=(
+            f"PR-Agent did not review {len(result.files_not_reviewed)} file(s)"
+            if result.files_not_reviewed
+            else None
+        ),
         call_id=call_id,
         cost=cost,
     )

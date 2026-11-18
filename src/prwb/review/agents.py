@@ -36,6 +36,7 @@ class AgentSpec:
     # {"no_test_changes": true}. Any match forces the agent on.
     rules: tuple[dict[str, Any], ...] = ()
     extra_context: tuple[str, ...] = field(default=())
+    enabled: bool = True
 
 
 _SEVERITY = """\
@@ -231,7 +232,7 @@ _SQL_ADDED = (
     r"CREATE\s+(UNIQUE\s+)?INDEX|CREATE\s+TABLE|DROP\s+(TABLE|INDEX|COLUMN))\b"
 )
 
-DEFAULT_AGENTS: Final[tuple[AgentSpec, ...]] = (
+DEFAULT_AGENTS: tuple[AgentSpec, ...] = (
     AgentSpec(
         "security",
         "Security",
@@ -336,6 +337,24 @@ DEFAULT_AGENTS: Final[tuple[AgentSpec, ...]] = (
     ),
 )
 
+# PR-Agent's own prompt is fixed inside PR-Agent; what it takes from outside is this text, its
+# pr_reviewer.extra_instructions. Only the PR-Agent baseline agent uses it.
+PR_AGENT_INSTRUCTIONS: Final = """\
+Report only problems a careful senior reviewer would raise: real bugs, security issues and \
+significant performance costs. Do not comment on style or formatting.
+For each finding, point at the exact lines that show the problem, and say in the first \
+sentence why it matters."""
+
+PR_AGENT_SPEC: Final = AgentSpec(
+    "pr-agent",
+    "PR-Agent baseline",
+    "Runs on every PR when enabled: a second, independent general review.",
+    ("correctness", "security", "performance"),
+    PR_AGENT_INSTRUCTIONS,
+    enabled=False,
+)
+
+DEFAULT_AGENTS = (*DEFAULT_AGENTS, PR_AGENT_SPEC)
 DEFAULTS_BY_SLUG: Final = {spec.slug: spec for spec in DEFAULT_AGENTS}
 
 

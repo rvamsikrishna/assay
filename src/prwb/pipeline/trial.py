@@ -18,7 +18,14 @@ from pydantic import ValidationError
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from prwb.agent_registry import AgentError, agent_at_version, check_prompt, get_agent
+from prwb.agent_registry import (
+    AgentConfig,
+    AgentError,
+    agent_at_version,
+    check_prompt,
+    get_agent,
+)
+from prwb.analysis.context_pack import ContextPack
 from prwb.db.engine import session_scope
 from prwb.db.models import (
     AgentRun,
@@ -32,17 +39,20 @@ from prwb.db.models import (
     RawFinding,
 )
 from prwb.db.types import utcnow
+from prwb.git.mirror import Mirror
 from prwb.llm.gateway import LlmError
 from prwb.pipeline.analysis import anchor_agent_findings
 from prwb.pipeline.common import (
     LineReader,
     PipelineError,
+    SnapshotView,
     context_pack_for,
     latest_run,
     load_snapshot_view,
     local_mirror,
 )
-from prwb.pipeline.specialists import agent_request, extra_context_for
+from prwb.pipeline.specialists import agent_request, extra_context_for, run_pr_agent
+from prwb.pragent import PR_AGENT_SLUG, PrAgentError
 from prwb.review.schema import ReviewOutput
 from prwb.services import Services
 
@@ -186,50 +196,24 @@ def run_trial(services: Services, trial_id: int) -> None:
     config = dataclasses.replace(config, prompt=prompt)
     pack = context_pack_for(services, view)
     mirror = local_mirror(services, view)
-    request = agent_request(
-        services,
-        config,
-        pack,
-        extra_context_for(config, mirror, view, signals),
-        run_id=None,
-        purpose=f"trial:{slug}",
-    )
-    try:
-        result = services.llm.complete_json(request)
-    except LlmError as exc:
-        _finish(services, trial_id, status="failed", error=str(exc))
-        return
-    if result.refused or result.data is None:
-        _finish(
-            services,
-            trial_id,
-            status="failed",
-            error="the model declined",
-            cost_usd=result.cost_usd,
-        )
-        return
-    try:
-        output = ReviewOutput.model_validate(result.data)
-    except ValidationError:
-        _finish(
-            services,
-            trial_id,
-            status="failed",
-            error="the response did not match the schema",
-            cost_usd=result.cost_usd,
-        )
+    if slug == PR_AGENT_SLUG:
+        answer = _pr_agent_findings(services, config, view, pack.files_included)
+    else:
+        answer = _model_findings(services, config, pack, mirror, view, signals)
+    if answer.error is not None:
+        _finish(services, trial_id, status="failed", error=answer.error, cost_usd=answer.cost)
         return
 
     read_lines = LineReader(mirror, view)
     source = {"agent": slug}
     before, _ = anchor_agent_findings(view, before_raw, read_lines, source)
-    after, dropped = anchor_agent_findings(view, output.findings, read_lines, source)
+    after, dropped = anchor_agent_findings(view, answer.findings, read_lines, source)
     outcome = compare([item(f) for f in before], [item(f) for f in after])
     _finish(
         services,
         trial_id,
         status="done",
-        cost_usd=result.cost_usd,
+        cost_usd=answer.cost,
         result={
             **outcome,
             "baseline_ran": ran,
@@ -237,3 +221,51 @@ def run_trial(services: Services, trial_id: int) -> None:
             "dropped": dropped,
         },
     )
+
+
+@dataclasses.dataclass(frozen=True)
+class _Answer:
+    """What the trial's agent returned, what it cost, and why it failed if it did."""
+
+    findings: list[dict[str, Any]] = dataclasses.field(default_factory=list)
+    cost: float = 0.0
+    error: str | None = None
+
+
+def _model_findings(
+    services: Services,
+    config: AgentConfig,
+    pack: ContextPack,
+    mirror: Mirror,
+    view: SnapshotView,
+    signals: dict[str, Any],
+) -> _Answer:
+    request = agent_request(
+        services,
+        config,
+        pack,
+        extra_context_for(config, mirror, view, signals),
+        run_id=None,
+        purpose=f"trial:{config.slug}",
+    )
+    try:
+        result = services.llm.complete_json(request)
+    except LlmError as exc:
+        return _Answer(error=str(exc))
+    if result.refused or result.data is None:
+        return _Answer(cost=result.cost_usd, error="the model declined")
+    try:
+        output = ReviewOutput.model_validate(result.data)
+    except ValidationError:
+        return _Answer(cost=result.cost_usd, error="the response did not match the schema")
+    return _Answer(output.findings, result.cost_usd)
+
+
+def _pr_agent_findings(
+    services: Services, config: AgentConfig, view: SnapshotView, included: list[str]
+) -> _Answer:
+    try:
+        result, cost, _model = run_pr_agent(services, config, view, included)
+    except PrAgentError as exc:
+        return _Answer(error=str(exc))
+    return _Answer(result.findings, cost)

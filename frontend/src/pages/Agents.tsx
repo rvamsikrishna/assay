@@ -112,6 +112,27 @@ export function Agents({ version }: { version: number }) {
   );
 }
 
+const PR_AGENT = "pr-agent";
+
+function PrAgentStatus({ status }: { status: AgentList["pr_agent"] }) {
+  if (status.installed === null) {
+    return (
+      <p className="warn small" data-testid="pr-agent-status">
+        PR-Agent is not installed, so this agent fails when it runs. Install it with{" "}
+        <code>uv run prwb pr-agent install</code>, then enable the agent below.
+      </p>
+    );
+  }
+  const other = status.installed !== "custom" && status.installed !== status.expected;
+  return (
+    <p className="muted small" data-testid="pr-agent-status">
+      PR-Agent {status.installed} is installed
+      {other && ` (the app expects ${status.expected})`}. It reviews the same masked diff as the other agents, without
+      access to GitHub, and costs one extra model call per PR without the shared cache.
+    </p>
+  );
+}
+
 function missTotal(agent: AgentSummary): number {
   return Object.values(agent.misses).reduce((sum, n) => sum + n, 0);
 }
@@ -526,6 +547,7 @@ function PromptEditor({
   const [status, setStatus] = useState<string | null>(null);
   const text = draft ?? agent.prompt;
   const shown = agent.versions.find((v) => v.version === viewing);
+  const isPrAgent = agent.slug === PR_AGENT;
 
   const done = (promise: Promise<AgentDetail>, message: string): void => {
     promise.then(
@@ -543,11 +565,13 @@ function PromptEditor({
   return (
     <section>
       <h3>
-        Prompt <span className="muted small">version {agent.version}</span>
+        {isPrAgent ? "Extra instructions for PR-Agent" : "Prompt"}{" "}
+        <span className="muted small">version {agent.version}</span>
       </h3>
       <p className="muted small">
-        The agent&apos;s focus and rules. The output format and the PR itself are added by the app, so an edit cannot
-        break parsing or anchors.
+        {isPrAgent
+          ? "PR-Agent's own prompt is fixed inside PR-Agent; this text is added to it as its extra instructions."
+          : "The agent's focus and rules. The output format and the PR itself are added by the app, so an edit cannot break parsing or anchors."}
       </p>
       <textarea
         aria-label="Prompt"
@@ -670,6 +694,7 @@ export function AgentPage({ slug, version }: { slug: string; version: number }) 
       <h2>
         {data.name} {!data.built_in && <span className="badge">custom</span>}
       </h2>
+      {data.slug === PR_AGENT && <PrAgentStatus status={list.data.pr_agent} />}
       <StatsSection agent={data} categories={list.data.categories} />
       <PromptEditor key={data.version} agent={data} version={version} onSaved={agent.reload} />
       <SettingsForm key={`${data.slug}:${data.version}`} agent={data} list={list.data} repos={repos.data ?? []} onSaved={agent.reload} />

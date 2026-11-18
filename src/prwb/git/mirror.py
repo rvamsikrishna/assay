@@ -164,6 +164,28 @@ class Mirror:
         )
         return parse_diff(result.stdout)
 
+    def diff_text(self, from_sha: str, to_sha: str, paths: list[str]) -> str:
+        """The same diff as `diff`, as unified-diff text, limited to the given paths."""
+        result = run_git(
+            [
+                "diff",
+                "--no-color",
+                "--no-ext-diff",
+                "--no-textconv",
+                "--find-renames",
+                "--diff-algorithm=myers",
+                f"--unified={DIFF_CONTEXT_LINES}",
+                "--src-prefix=a/",
+                "--dst-prefix=b/",
+                check_sha(from_sha),
+                check_sha(to_sha),
+                "--",
+                *(_check_path(p) for p in paths),
+            ],
+            git_dir=self.path,
+        )
+        return result.stdout.decode("utf-8", errors="replace")
+
     def read_file(self, sha: str, path: str, max_bytes: int = 2_000_000) -> bytes | None:
         """A file's content at a commit; None if absent or larger than max_bytes."""
         spec = f"{check_sha(sha)}:{_check_path(path)}"

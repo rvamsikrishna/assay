@@ -62,6 +62,7 @@ def sync_builtin_agents(session: Session) -> int:
             always_run=spec.always_run,
             rules=[dict(rule) for rule in spec.rules],
             extra_context=list(spec.extra_context),
+            enabled=spec.enabled,
             built_in=True,
             current_version=1,
         )

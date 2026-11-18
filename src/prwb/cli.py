@@ -10,7 +10,8 @@ from collections.abc import Callable, Sequence
 
 import keyring.errors
 
-from prwb import secrets, secrets_check
+from prwb import pragent, secrets, secrets_check
+from prwb.config import Settings
 from prwb.secrets import SecretFormatError, SecretKind, SecretRef
 
 _MAX_ATTEMPTS = 3
@@ -64,6 +65,15 @@ def _build_parser() -> argparse.ArgumentParser:
     check.add_argument("--owner", help="only this GitHub owner (default: all stored owners)")
     check.set_defaults(handler=_cmd_check)
 
+    pr_agent = commands.add_parser("pr-agent", help="the optional PR-Agent baseline agent")
+    pr_agent_commands = pr_agent.add_subparsers(required=True, metavar="ACTION")
+    install = pr_agent_commands.add_parser(
+        "install", help=f"install PR-Agent {pragent.PR_AGENT_VERSION} in its own environment"
+    )
+    install.set_defaults(handler=_cmd_pr_agent_install)
+    pr_status = pr_agent_commands.add_parser("status", help="show whether PR-Agent is installed")
+    pr_status.set_defaults(handler=_cmd_pr_agent_status)
+
     serve = commands.add_parser("serve", help="start the local web app")
     serve.add_argument("--port", type=int, default=8765)
     serve.add_argument("--no-browser", action="store_true", help="do not open a browser tab")
@@ -88,6 +98,32 @@ def port_is_free(host: str, port: int) -> bool:
         except OSError:
             return False
     return True
+
+
+def _cmd_pr_agent_install(_args: argparse.Namespace) -> int:
+    data_dir = Settings().data_dir
+    print(f"Installing PR-Agent {pragent.PR_AGENT_VERSION} into {pragent.venv_dir(data_dir)}…")
+    try:
+        version = pragent.install(data_dir)
+    except pragent.PrAgentError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    print(f"PR-Agent {version} is installed. Enable the agent on the Agents page.")
+    return 0
+
+
+def _cmd_pr_agent_status(_args: argparse.Namespace) -> int:
+    version = pragent.installed_version(Settings().data_dir)
+    if version is None:
+        print("PR-Agent is not installed. Run: uv run prwb pr-agent install")
+        return 1
+    pinned = (
+        ""
+        if version == pragent.PR_AGENT_VERSION
+        else f" (the app expects {pragent.PR_AGENT_VERSION})"
+    )
+    print(f"PR-Agent {version} is installed{pinned}.")
+    return 0
 
 
 def _cmd_serve(args: argparse.Namespace) -> int:
