@@ -92,6 +92,43 @@ def security_findings() -> list[dict[str, Any]]:
     ]
 
 
+COUNT_QUOTE = 'return db.execute("SELECT count(*) FROM orders")'
+LEDGER_QUOTE = "return event['total']"
+
+
+def contract_reply(body: dict[str, Any]) -> Reply:
+    """The contract agent: the shop and the ledger disagree on the order total's name.
+
+    Anchored on whichever side the request's own pack is for, pointing at the other.
+    """
+    on_ledger = "Repository: acme/ledger" in body["system"][0]["text"]
+    shop = {"repo": "acme/shop", "path": "api.py", "start_line": 11, "end_line": 11}
+    ledger = {"repo": "acme/ledger", "path": "ledger/consumer.py", "start_line": 2, "end_line": 2}
+    here, there = (ledger, shop) if on_ledger else (shop, ledger)
+    finding = {
+        **_BASE_FINDING,
+        "category": "breaking",
+        "severity": "high",
+        "title": "Order total field renamed on one side only",
+        "path": here["path"],
+        "side": "RIGHT",
+        "start_line": here["start_line"],
+        "end_line": here["end_line"],
+        "quote": LEDGER_QUOTE if on_ledger else COUNT_QUOTE,
+        "other_side": {
+            "repo": there["repo"],
+            "path": there["path"],
+            "start_line": there["start_line"],
+            "end_line": there["end_line"],
+            "quote": COUNT_QUOTE if on_ledger else LEDGER_QUOTE,
+        },
+        "fix_in": "this" if on_ledger else "other",
+    }
+    return Reply.json(
+        {"findings": [finding], "files_examined": [], "categories_checked": ["breaking"]}
+    )
+
+
 def review_findings() -> list[dict[str, Any]]:
     """The correctness agent's findings, including an invented and a malformed one."""
     base = _BASE_FINDING
@@ -313,6 +350,8 @@ class Harness:
             return self.scenario.agent_replies[slug]
         if self.scenario.review_reply is not None:
             return self.scenario.review_reply
+        if slug == "contract":
+            return contract_reply(body)
         findings = {"security": security_findings, "correctness": review_findings}.get(slug)
         checked = [c for c in ALL_CATEGORIES if c != "tests" or slug != "correctness"]
         return Reply.json(

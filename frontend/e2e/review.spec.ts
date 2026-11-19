@@ -79,7 +79,7 @@ test.describe.serial("review a pull request end to end", () => {
     await expect(design.getByText("'design' skipped: triage says design")).toBeVisible();
 
     // Every check is listed with who chose it and why.
-    await page.getByText("Checks: 8 ran, 6 skipped").click();
+    await page.getByText("Checks: 8 ran, 7 skipped").click();
     await expect(page.getByTestId("agent-verifier")).toContainText("1 confirmed, 1 plausible");
     await expect(page.getByTestId("agent-database")).toContainText("Rule: the diff adds SQL");
     await expect(page.getByTestId("agent-ui")).toContainText("skipped");

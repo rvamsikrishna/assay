@@ -26,6 +26,7 @@ from prwb.db.models import (
     PrThread,
     PullRequest,
 )
+from prwb.groups import group_members
 from prwb.pipeline.analysis import SECRET_AGENT, agent_facts
 from prwb.pipeline.common import latest_run, review_snapshot
 from prwb.review.agents import REQUIRED_SLUGS
@@ -140,6 +141,7 @@ def finding_view(finding: Finding, level: Strictness | None = None) -> dict[str,
         "suggested_fix": finding.suggested_fix,
         "sources": finding.sources,
         "verification": finding.verification,
+        "related": finding.related,
         "state": finding.state.value,
     }
 
@@ -254,6 +256,29 @@ def explanation_view(session: Session, run: AnalysisRun | None) -> dict[str, Any
 _FIXED_NAMES = {SECRET_AGENT: "Secret scan"}
 
 
+def linked_findings(session: Session, pr_id: int) -> list[dict[str, Any]]:
+    """Contract findings raised on a linked PR whose other side is in this one."""
+    out: list[dict[str, Any]] = []
+    for other in group_members(session, pr_id):
+        run = latest_run(session, other.id, done_only=True)
+        if run is None:
+            continue
+        for finding in run.findings:
+            related = finding.related or {}
+            if related.get("pr_id") == pr_id and finding.state is FindingState.OPEN:
+                out.append(
+                    {
+                        **finding_view(finding),
+                        "from_pr": {
+                            "id": other.id,
+                            "label": f"{other.repo.full_name}#{other.number}",
+                            "title": other.title,
+                        },
+                    }
+                )
+    return out
+
+
 def agent_view(agent: AgentRun, names: dict[str, str]) -> dict[str, Any]:
     return {
         "slug": agent.agent_slug,
@@ -360,6 +385,7 @@ def pr_detail(session: Session, pr: PullRequest) -> dict[str, Any]:
         "agents": [agent_view(a, names) for a in agents],
         "merge": (done.config or {}).get("merge") if done else None,
         "findings": [finding_view(f, level) for f in findings],
+        "linked_findings": linked_findings(session, pr.id),
         "strictness": level.to_json(),
         "threads": [thread_view(t) for t in pr.threads],
         "drafts": [draft_view(d) for d in drafts],

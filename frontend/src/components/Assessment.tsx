@@ -1,6 +1,7 @@
 import { useState } from "react";
 
 import { agentsApi, api } from "../api";
+import { navigate } from "../lib/hooks";
 import type { AgentView, Finding, PrDetail } from "../types";
 import { errorMessage, isSetAside, SEVERITY_ORDER } from "../lib/format";
 import { FindingCard } from "./FindingCard";
@@ -161,6 +162,32 @@ export function Assessment({ detail, onChanged, onShowInDiff }: Props) {
           </section>
         );
       })}
+      {detail.linked_findings.length > 0 && (
+        <section className="linked-findings" data-testid="linked-findings">
+          <h3>From linked PRs ({detail.linked_findings.length})</h3>
+          <p className="muted small">
+            Contract findings raised on another PR in this change set whose other side is in this PR.
+          </p>
+          {detail.linked_findings.map((f) => (
+            <div key={`${f.from_pr.id}:${f.id}`}>
+              <p className="small">
+                From{" "}
+                <a
+                  href={`/prs/${f.from_pr.id}`}
+                  onClick={(e) => {
+                    e.preventDefault();
+                    navigate(`/prs/${f.from_pr.id}`);
+                  }}
+                >
+                  {f.from_pr.label}
+                </a>{" "}
+                <span className="muted">{f.from_pr.title}</span>
+              </p>
+              <FindingCard finding={f} onChanged={onChanged} compact />
+            </div>
+          ))}
+        </section>
+      )}
       {rejected.length > 0 && (
         <details className="dismissed-list" data-testid="rejected-list">
           <summary>Rejected by verification ({rejected.length})</summary>

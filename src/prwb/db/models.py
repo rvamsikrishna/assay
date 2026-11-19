@@ -535,6 +535,9 @@ class Finding(Base):
     suggested_fix: Mapped[dict[str, Any] | None] = mapped_column(JSON)
     sources: Mapped[list[Any]] = mapped_column(default=list)
     verification: Mapped[dict[str, Any]] = mapped_column(default=dict)
+    # A contract finding's other side, in a linked PR: {"repo", "pr_id", "number", "path",
+    # "start_line", "end_line", "quote", "anchored", "fix_in"}. None for every other finding.
+    related: Mapped[dict[str, Any] | None] = mapped_column(JSON)
     fingerprint: Mapped[str] = mapped_column(String(64))
     state: Mapped[FindingState] = mapped_column(_enum(FindingState), default=FindingState.OPEN)
     created_at: Mapped[datetime] = mapped_column(default=utcnow)

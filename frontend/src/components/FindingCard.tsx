@@ -2,7 +2,8 @@ import { useState } from "react";
 
 import { api } from "../api";
 import { errorMessage, locationLabel } from "../lib/format";
-import type { Finding } from "../types";
+import { navigate } from "../lib/hooks";
+import type { Finding, RelatedSide } from "../types";
 import { ConfidenceBadge, SeverityBadge } from "./Badges";
 import { Markdown } from "./Markdown";
 
@@ -11,6 +12,38 @@ interface Props {
   onChanged: () => void;
   onShowInDiff?: (finding: Finding) => void;
   compact?: boolean;
+}
+
+const FIX_IN = {
+  this: "the fix most likely belongs in this PR",
+  other: "the fix most likely belongs in that PR",
+  both: "both sides need a change",
+} as const;
+
+function OtherSide({ related }: { related: RelatedSide }) {
+  const lines = related.start_line === related.end_line ? `${related.start_line}` : `${related.start_line}-${related.end_line}`;
+  return (
+    <div className="other-side" data-testid="other-side">
+      <strong>Other side:</strong>{" "}
+      <a
+        href={`/prs/${related.pr_id}`}
+        onClick={(e) => {
+          e.preventDefault();
+          navigate(`/prs/${related.pr_id}`);
+        }}
+      >
+        {related.repo}#{related.number}
+      </a>{" "}
+      <span className="mono small">
+        {related.path}:{lines}
+      </span>{" "}
+      <span className="muted small">
+        ({FIX_IN[related.fix_in]}
+        {!related.anchored && "; the quoted code was not found there"})
+      </span>
+      {related.quote && <pre className="code">{related.quote}</pre>}
+    </div>
+  );
 }
 
 export function FindingCard({ finding, onChanged, onShowInDiff, compact = false }: Props) {
@@ -115,6 +148,7 @@ export function FindingCard({ finding, onChanged, onShowInDiff, compact = false 
               <pre className="code">{finding.suggested_fix.code}</pre>
             </div>
           )}
+          {finding.related && <OtherSide related={finding.related} />}
           <p className="basis muted">Confidence: {finding.confidence_basis}</p>
           {decided && verification.notes && (
             <div className="verification">

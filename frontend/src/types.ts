@@ -81,6 +81,23 @@ export interface Finding {
   state: "open" | "dismissed" | "rejected" | "converted" | "fixed" | "outdated";
   /** Below the repository's strictness: hidden unless asked for. */
   below_strictness: boolean;
+  /** A contract finding's counterpart in a linked PR. */
+  related?: RelatedSide | null;
+}
+
+export interface RelatedSide {
+  repo: string;
+  pr_id: number;
+  number: number;
+  path: string;
+  start_line: number;
+  end_line: number;
+  quote: string;
+  /** Whether the quoted code was found in that PR at its head. */
+  anchored: boolean;
+  in_diff: boolean;
+  /** Where the fix most likely belongs: the PR the finding is on, the other one, or both. */
+  fix_in: "this" | "other" | "both";
 }
 
 export interface Thread {
@@ -341,6 +358,8 @@ export interface PrDetail {
   } | null;
   headings: Heading[];
   agents: AgentView[];
+  /** Contract findings raised on a linked PR whose other side is in this one. */
+  linked_findings: (Finding & { from_pr: { id: number; label: string; title: string } })[];
   /** The repository's strictness: what is shown and drafted. */
   strictness: StrictnessLevel;
   /** How overlapping findings from different checks were merged; null before Phase 3 runs. */

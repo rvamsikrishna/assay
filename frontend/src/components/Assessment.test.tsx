@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 
 import { agentsApi, api } from "../api";
+import * as hooks from "../lib/hooks";
 import { makeAgent, makeDetail, makeFinding } from "../test-fixtures";
 import { Assessment } from "./Assessment";
 
@@ -93,6 +94,25 @@ describe("Assessment", () => {
     const rejected = screen.getByTestId("rejected-list");
     expect(within(rejected).getByText("Rejected by verification (1)")).toBeInTheDocument();
     expect(within(rejected).getByText("Refuted")).toBeInTheDocument();
+  });
+
+  it("lists contract findings raised on linked PRs", async () => {
+    const user = userEvent.setup();
+    const go = vi.spyOn(hooks, "navigate").mockImplementation(() => undefined);
+    const detail = makeDetail({
+      linked_findings: [
+        {
+          ...makeFinding({ id: 40, title: "Total renamed on one side only" }),
+          from_pr: { id: 3, label: "acme/shop#1", title: "PAY-7 sortable orders" },
+        },
+      ],
+    });
+    render(<Assessment detail={detail} onChanged={vi.fn()} onShowInDiff={vi.fn()} />);
+    const section = screen.getByTestId("linked-findings");
+    expect(within(section).getByText("From linked PRs (1)")).toBeInTheDocument();
+    expect(within(section).getByText("Total renamed on one side only")).toBeInTheDocument();
+    await user.click(within(section).getByRole("link", { name: "acme/shop#1" }));
+    expect(go).toHaveBeenCalledWith("/prs/3");
   });
 
   it("marks a finding raised by two different checks as corroborated", () => {

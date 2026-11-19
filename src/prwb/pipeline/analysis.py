@@ -49,6 +49,7 @@ from prwb.git.diff_parse import DiffFile, DiffSide, LineKind
 from prwb.git.mirror import GrepHit, Mirror
 from prwb.github.reader import GitHubReader, PullInfo
 from prwb.github.urls import PrRef
+from prwb.groups import analysed_members
 from prwb.llm.gateway import LlmError, LlmRequest, SystemBlock
 from prwb.pipeline.budget import OVER_CAP, estimate, over_cap
 from prwb.pipeline.common import (
@@ -189,8 +190,9 @@ def _waits_for_approval(services: Services, run_id: int) -> bool:
         snapshot = session.get(PrSnapshot, run.snapshot_id)
         signals = dict(snapshot.signals) if snapshot is not None else {}
         agents = load_agents(session)
+        linked = len(analysed_members(session, run.pr_id))
     decided, candidates = plan_selection(
-        agents, view.repo_id, reviewable_files(view.files), signals, overrides
+        agents, view.repo_id, reviewable_files(view.files), signals, overrides, linked
     )
     pack = context_pack_for(services, view)
     settings = services.settings
@@ -447,6 +449,7 @@ def stage_anchor(services: Services, run_id: int) -> None:
     for agent_run_id, (source, payloads) in raws.items():
         anchored, dropped[agent_run_id] = anchor_agent_findings(view, payloads, read_lines, source)
         findings += anchored
+    resolve_other_sides(services, view, findings)
     findings += _secret_findings(view, committed)
 
     with session_scope(services.sessions) as session:
@@ -549,9 +552,63 @@ def anchor_agent_findings(
                 sources=[dict(source)],
                 verification={"status": "not_run"},
                 fingerprint=fingerprint(view.full_name, raw.path, raw.quote, raw.category),
+                related=(
+                    {**raw.other_side.model_dump(), "fix_in": raw.fix_in or "this"}
+                    if raw.other_side is not None
+                    else None
+                ),
             )
         )
     return findings, dropped
+
+
+def resolve_other_sides(services: Services, view: SnapshotView, findings: list[Finding]) -> None:
+    """Tie each contract finding's other side to the linked PR and check its quote there.
+
+    An other side in a repository that has no PR in the change set is dropped: the reviewer
+    could not open it, and the model may have invented it.
+    """
+    wanted = [f for f in findings if f.related]
+    if not wanted:
+        return
+    with services.sessions() as session:
+        members = {
+            other.repo.full_name.lower(): (
+                other.id,
+                other.number,
+                load_snapshot_view(session, s.id),
+            )
+            for other, s in analysed_members(session, view.pr_id)
+        }
+    readers: dict[str, LineReader] = {}
+    for finding in wanted:
+        side = dict(finding.related or {})
+        member = members.get(str(side.get("repo", "")).lower())
+        if member is None:
+            finding.related = None
+            continue
+        pr_id, number, other = member
+        if other.full_name not in readers:
+            readers[other.full_name] = LineReader(local_mirror(services, other), other)
+        anchor = check_anchor(
+            path=str(side["path"]),
+            side=DiffSide.RIGHT,
+            start_line=int(side["start_line"]),
+            end_line=max(int(side["start_line"]), int(side["end_line"])),
+            quote=str(side.get("quote", "")),
+            diff_files=other.files_by_path,
+            read_lines=readers[other.full_name],
+        )
+        finding.related = {
+            **side,
+            "repo": other.full_name,
+            "pr_id": pr_id,
+            "number": number,
+            "start_line": anchor.start_line or side["start_line"],
+            "end_line": anchor.end_line or side["end_line"],
+            "anchored": anchor.anchored,
+            "in_diff": anchor.in_diff,
+        }
 
 
 def _added_line_text(view: SnapshotView, path: str, line: int) -> str:

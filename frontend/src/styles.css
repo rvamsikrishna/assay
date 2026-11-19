@@ -314,3 +314,4 @@ button.danger { color: var(--high); }
 .cost-columns { display: flex; gap: 2rem; flex-wrap: wrap; align-items: flex-start; }
 .estimate-prompt { border: 1px solid var(--border); border-left: 4px solid var(--medium); border-radius: 6px; padding: 0.5rem 0.8rem; margin: 0.5rem 0; }
 .state.waiting { color: var(--medium); }
+.other-side { margin: 0.4rem 0; padding: 0.3rem 0.6rem; border-left: 3px solid var(--border); }

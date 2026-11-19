@@ -354,7 +354,43 @@ PR_AGENT_SPEC: Final = AgentSpec(
     enabled=False,
 )
 
-DEFAULT_AGENTS = (*DEFAULT_AGENTS, PR_AGENT_SPEC)
+CONTRACT = f"""\
+This PR is one side of a change that spans services. <linked_changes> shows the other PRs in \
+the same change set. Compare both sides of every interaction between them:
+
+- HTTP and RPC calls: endpoint paths, methods, query and body parameters, headers and \
+authentication, status codes and error bodies, and the response fields each side reads or \
+writes, with their names, types, nullability and units.
+- Events and messages: topic or queue names, event types, payload fields and their types, \
+ordering and idempotency assumptions.
+- Shared libraries and types: changed signatures, renamed or removed exports, changed defaults.
+- Deploy order: whether either PR breaks the other if it is deployed first, and whether old and \
+new versions can run side by side during a rollout.
+
+Report a mismatch only when both sides are visible and disagree, or when one side changes \
+something the other visibly depends on. Anchor each finding in this PR's code. In other_side, \
+give the counterpart in the linked PR: its repository as owner/name, path, lines and quoted \
+code; set it to null only if there is no specific counterpart. In fix_in, say where the fix \
+most likely belongs: this PR, the other one, or both.
+
+Ignore:
+- Problems inside one service that do not cross the boundary; other reviewers cover them.
+
+{_SEVERITY}
+A mismatch that breaks a call or loses data on deploy is high or critical."""
+
+LINKED_CHANGES: Final = "linked_changes"
+
+CONTRACT_SPEC: Final = AgentSpec(
+    "contract",
+    "Contract (linked PRs)",
+    "The PR is linked to PRs in other services.",
+    ("breaking",),
+    CONTRACT,
+    extra_context=(LINKED_CHANGES,),
+)
+
+DEFAULT_AGENTS = (*DEFAULT_AGENTS, PR_AGENT_SPEC, CONTRACT_SPEC)
 DEFAULTS_BY_SLUG: Final = {spec.slug: spec for spec in DEFAULT_AGENTS}
 
 

@@ -64,6 +64,34 @@ AGENT_REVIEW_SCHEMA = _strict_object(
     }
 )
 
+CONTRACT_FINDING_SCHEMA = _strict_object(
+    {
+        **FINDING_SCHEMA["properties"],
+        "other_side": {
+            "anyOf": [
+                {"type": "null"},
+                _strict_object(
+                    {
+                        "repo": _STRING,
+                        "path": _STRING,
+                        "start_line": _INTEGER,
+                        "end_line": _INTEGER,
+                        "quote": _STRING,
+                    }
+                ),
+            ]
+        },
+        "fix_in": {"type": "string", "enum": ["this", "other", "both"]},
+    }
+)
+
+CONTRACT_REVIEW_SCHEMA = _strict_object(
+    {
+        **AGENT_REVIEW_SCHEMA["properties"],
+        "findings": {"type": "array", "items": CONTRACT_FINDING_SCHEMA},
+    }
+)
+
 WRITER_SCHEMA = _strict_object(
     {
         "comments": {
@@ -195,6 +223,17 @@ class SuggestedFix(_Model):
     code: str
 
 
+class OtherSide(_Model):
+    """Where a contract finding's counterpart lives, in a linked PR's repository."""
+
+    repo: str = Field(min_length=1)
+    path: str = Field(min_length=1)
+    start_line: int = Field(ge=1)
+    end_line: int = Field(ge=1)
+    quote: str = ""
+    _repo = field_validator("repo", "path", mode="before")(_strip)
+
+
 class RawFindingModel(AnchorFields):
     category: str
     severity: SeverityName
@@ -204,6 +243,9 @@ class RawFindingModel(AnchorFields):
     detail: str = ""
     suggested_fix: SuggestedFix | None = None
     assumptions: list[str] = Field(default_factory=list)
+    # Contract agent only.
+    other_side: OtherSide | None = None
+    fix_in: Literal["this", "other", "both"] | None = None
 
     _category = field_validator("category")(_known_category)
 

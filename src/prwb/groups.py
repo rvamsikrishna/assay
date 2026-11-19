@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 
 from prwb.analysis.related import LinkSuggestion, PrFacts, suggest_links
 from prwb.chat.tools import RepoTarget, Resolver
-from prwb.db.models import PrGroup, PrGroupMember, PullRequest, Repo, ServiceLink
+from prwb.db.models import PrGroup, PrGroupMember, PrSnapshot, PullRequest, Repo, ServiceLink
 from prwb.git.diff_parse import DiffFile
 from prwb.github.reader import GitHubReader
 from prwb.github.urls import PrUrlError, parse_pr_ref
@@ -48,6 +48,16 @@ def group_members(session: Session, pr_id: int) -> list[PullRequest]:
         return []
     others = [session.get(PullRequest, m.pr_id) for m in group.members if m.pr_id != pr_id]
     return [pr for pr in others if pr is not None]
+
+
+def analysed_members(session: Session, pr_id: int) -> list[tuple[PullRequest, PrSnapshot]]:
+    """The other PRs in this PR's group that have a snapshot to compare with."""
+    out: list[tuple[PullRequest, PrSnapshot]] = []
+    for other in group_members(session, pr_id):
+        snapshot = review_snapshot(session, other.id)
+        if snapshot is not None:
+            out.append((other, snapshot))
+    return out
 
 
 def suggestions(session: Session, pr: PullRequest) -> list[LinkSuggestion]:

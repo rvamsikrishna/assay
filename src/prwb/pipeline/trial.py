@@ -244,7 +244,7 @@ def _model_findings(
         services,
         config,
         pack,
-        extra_context_for(config, mirror, view, signals),
+        extra_context_for(services, config, mirror, view, signals),
         run_id=None,
         purpose=f"trial:{config.slug}",
     )

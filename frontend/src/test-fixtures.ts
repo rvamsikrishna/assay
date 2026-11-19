@@ -124,6 +124,7 @@ export function makeDetail(overrides: Partial<PrDetail> = {}): PrDetail {
     snapshot: null,
     headings: [],
     agents: [],
+    linked_findings: [],
     strictness: {
       name: "strict",
       label: "Strict",

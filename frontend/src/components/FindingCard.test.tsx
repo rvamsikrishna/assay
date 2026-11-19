@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 
 import { api } from "../api";
+import * as hooks from "../lib/hooks";
 import { makeFinding } from "../test-fixtures";
 import { FindingCard } from "./FindingCard";
 
@@ -78,6 +79,32 @@ describe("FindingCard", () => {
     expect(screen.getByText("rejected")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Reopen" }));
     expect(spy).toHaveBeenLastCalledWith(1, "open");
+  });
+
+  it("shows a contract finding's other side and links to that PR", async () => {
+    const user = userEvent.setup();
+    const go = vi.spyOn(hooks, "navigate").mockImplementation(() => undefined);
+    const finding = makeFinding({
+      category: "breaking",
+      related: {
+        repo: "acme/ledger",
+        pr_id: 7,
+        number: 9,
+        path: "ledger/consumer.py",
+        start_line: 2,
+        end_line: 2,
+        quote: "return event['total']",
+        anchored: false,
+        in_diff: true,
+        fix_in: "other",
+      },
+    });
+    render(<FindingCard finding={finding} onChanged={vi.fn()} />);
+    const side = screen.getByTestId("other-side");
+    expect(side).toHaveTextContent("Other side: acme/ledger#9 ledger/consumer.py:2");
+    expect(side).toHaveTextContent("the fix most likely belongs in that PR; the quoted code was not found there");
+    await user.click(screen.getByRole("link", { name: "acme/ledger#9" }));
+    expect(go).toHaveBeenCalledWith("/prs/7");
   });
 
   it("marks findings outside the diff", () => {
