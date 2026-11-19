@@ -11,6 +11,10 @@ from prwb.db.models import AppSetting
 
 SPENDING_KEY: Final = "spending"
 UPDATES_KEY: Final = "updates"
+MODEL_SOURCE_KEY: Final = "model_source"
+# Where model requests go: the Claude API with the user's Anthropic key, or the user's own
+# installed Claude Code, signed in with their own Claude subscription (llm.claude_code).
+MODEL_SOURCES: Final = ("api", "claude_code")
 MAX_POLL_MINUTES: Final = 24 * 60
 MAX_CAP_USD: Final = 100.0
 
@@ -84,3 +88,21 @@ def save_updates_settings(session: Session, poll_minutes: int) -> Updates:
         row.value = value.to_json()
     session.flush()
     return value
+
+
+def model_source(session: Session) -> str:
+    row = session.get(AppSetting, MODEL_SOURCE_KEY)
+    source = str(row.value.get("source", "api")) if row is not None else "api"
+    return source if source in MODEL_SOURCES else "api"
+
+
+def save_model_source(session: Session, source: str) -> str:
+    if source not in MODEL_SOURCES:
+        raise SettingsError("Choose the Anthropic API or your own Claude Code.")
+    row = session.get(AppSetting, MODEL_SOURCE_KEY)
+    if row is None:
+        session.add(AppSetting(key=MODEL_SOURCE_KEY, value={"source": source}))
+    else:
+        row.value = {"source": source}
+    session.flush()
+    return source

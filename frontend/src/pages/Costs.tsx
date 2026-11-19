@@ -37,6 +37,12 @@ export function Costs({ version }: { version: number }) {
               <dd>{usd(data.totals.all_time)}</dd>
             </div>
           </dl>
+          {data.by_source?.claude_code && (
+            <p className="muted small" data-testid="claude-code-share">
+              {usd(data.by_source.claude_code.cost)} of the all-time total ({data.by_source.claude_code.calls} calls) went
+              through your Claude Code: Claude Code's estimate of plan usage, not a bill.
+            </p>
+          )}
 
           <section>
             <h3>By pull request</h3>

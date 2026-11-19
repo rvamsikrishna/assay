@@ -1,6 +1,8 @@
 """The single outbound point for Claude requests.
 
-Every request passes through `LlmGateway.complete_json`, which:
+Requests go to the Claude API with the user's Anthropic key, or, when the user chooses it in the
+app, through their own installed Claude Code (llm.claude_code). Either way every request passes
+through this gateway, which:
 - masks secrets in all outbound text (PLAN.md section 2, "Outbound masking");
 - holds a global cap on concurrent calls; the SDK retries rate limits and overloads with backoff;
 - asks for structured JSON output and validates it is JSON;
@@ -23,7 +25,10 @@ from sqlalchemy.orm import Session, sessionmaker
 from prwb.analysis.secret_scan import mask_secrets
 from prwb.db.engine import session_scope
 from prwb.db.models import LlmCall
+from prwb.llm.claude_code import ClaudeCodeCall, ClaudeCodeError, ClaudeCodeResult
+from prwb.llm.claude_code import Runner as ClaudeCodeRunner
 from prwb.llm.pricing import cost_usd
+from prwb.llm.tool_server import SERVER_NAME, RunTool, ToolCall, ToolServer
 from prwb.secrets import SecretError
 
 FALLBACK_BETA = "server-side-fallback-2026-07-01"
@@ -35,6 +40,10 @@ _SERVER_FALLBACK_MODELS = {
     "claude-fable-5-1",
 }
 DEFAULT_MAX_RETRIES = 4
+API_SOURCE = "api"
+CLAUDE_CODE_SOURCE = "claude_code"
+# Claude Code runs are whole processes on the user's plan: fewer at once than API calls.
+DEFAULT_CLAUDE_CODE_PARALLEL = 3
 
 
 class LlmError(Exception):
@@ -109,6 +118,33 @@ class ToolTurnResult:
     stop_reason: str | None
     refused: bool
     refusal_category: str | None
+    model: str
+    usage: Usage
+    cost_usd: float
+    call_id: int | None
+
+
+@dataclass(frozen=True)
+class ToolTask:
+    """A whole tool-using task in one go, for Claude Code, which runs its own tool loop."""
+
+    purpose: str
+    model: str
+    system: list[SystemBlock]
+    prompt: str
+    tools: list[dict[str, Any]]
+    max_turns: int
+    schema: dict[str, Any] | None = None
+    effort: str | None = None
+    run_id: int | None = None
+
+
+@dataclass(frozen=True)
+class ToolTaskResult:
+    # The structured answer when the task had a schema; the final text otherwise.
+    data: dict[str, Any] | None
+    text: str
+    calls: list[ToolCall]
     model: str
     usage: Usage
     cost_usd: float
@@ -238,8 +274,15 @@ class LlmGateway:
         *,
         max_concurrent: int = 4,
         clock: Callable[[], float] = time.monotonic,
+        source: Callable[[], str] | None = None,
+        claude_code: ClaudeCodeRunner | None = None,
+        claude_code_parallel: int = DEFAULT_CLAUDE_CODE_PARALLEL,
     ) -> None:
-        """`client` may be a factory, called on first use, so the app can start without a key."""
+        """`client` may be a factory, called on first use, so the app can start without a key.
+
+        `source` says, at each call, where requests go: "api" (the default) or "claude_code",
+        which needs `claude_code`, the runner for the user's Claude Code.
+        """
         self._client: anthropic.Anthropic | None = (
             client if isinstance(client, anthropic.Anthropic) else None
         )
@@ -248,6 +291,15 @@ class LlmGateway:
         self._sessions = session_factory
         self._slots = threading.BoundedSemaphore(max_concurrent)
         self._clock = clock
+        self._source = source or (lambda: API_SOURCE)
+        self._claude_code = claude_code
+        self._claude_code_slots = threading.BoundedSemaphore(
+            max(1, min(max_concurrent, claude_code_parallel))
+        )
+
+    def uses_claude_code(self) -> bool:
+        """Whether requests go through the user's Claude Code rather than the API."""
+        return self._source() == CLAUDE_CODE_SOURCE
 
     def _get_client(self) -> anthropic.Anthropic:
         with self._client_lock:
@@ -322,6 +374,8 @@ class LlmGateway:
 
     def complete_json(self, request: LlmRequest) -> LlmResult:
         meta = _CallMeta(request.purpose, request.model, request.run_id, request.agent_run_id)
+        if self.uses_claude_code():
+            return self._claude_code_json(request, meta)
         response = self._call(build_params(request), meta, request.on_stream_start)
         message, counted, cost = response.message, response.usage, response.cost
         served_by, stop, request_id = message.model, response.stop_reason, response.request_id
@@ -344,6 +398,122 @@ class LlmGateway:
             raise LlmError(f"{request.purpose}: expected a JSON object")
         return LlmResult(data, False, stop, served_by, counted, cost, request_id, call_id=call_id)
 
+    # --- through the user's Claude Code ---------------------------------------------------
+
+    def _run_claude_code(
+        self, call: ClaudeCodeCall, meta: _CallMeta
+    ) -> tuple[ClaudeCodeResult, int]:
+        """One Claude Code run under its own concurrency cap, logged either way."""
+        if self._claude_code is None:
+            raise LlmError("Claude Code is not set up in this app")
+        started = self._clock()
+        with self._claude_code_slots:
+            try:
+                result = self._claude_code(call)
+            except ClaudeCodeError as exc:
+                self._log(
+                    meta,
+                    meta.model,
+                    Usage(),
+                    0.0,
+                    started,
+                    None,
+                    None,
+                    error=str(exc),
+                    source=CLAUDE_CODE_SOURCE,
+                )
+                raise LlmError(f"{meta.purpose}: {exc}") from exc
+        usage = Usage(
+            input_tokens=result.input_tokens,
+            output_tokens=result.output_tokens,
+            cache_read=result.cache_read,
+            cache_write=result.cache_write,
+        )
+        call_id = self._log(
+            meta,
+            result.model,
+            usage,
+            result.cost_usd,
+            started,
+            result.stop_reason,
+            result.session_id,
+            source=CLAUDE_CODE_SOURCE,
+        )
+        return result, call_id
+
+    def _claude_code_json(self, request: LlmRequest, meta: _CallMeta) -> LlmResult:
+        if request.on_stream_start is not None:
+            # No stream to wait for: Claude Code caches on its own, so siblings may start now.
+            request.on_stream_start()
+        call = ClaudeCodeCall(
+            model=request.model,
+            system="\n\n".join(mask_secrets(block.text) for block in request.system),
+            prompt=mask_secrets(request.user),
+            schema=request.schema,
+            effort=request.effort,
+        )
+        result, call_id = self._run_claude_code(call, meta)
+        usage = Usage(
+            result.input_tokens, result.output_tokens, result.cache_read, result.cache_write
+        )
+        if result.stop_reason == "refusal":
+            return LlmResult(
+                None,
+                True,
+                result.stop_reason,
+                result.model,
+                usage,
+                result.cost_usd,
+                result.session_id,
+                call_id=call_id,
+            )
+        if result.structured is None:
+            raise LlmError(f"{request.purpose}: Claude Code gave no structured answer")
+        return LlmResult(
+            result.structured,
+            False,
+            result.stop_reason,
+            result.model,
+            usage,
+            result.cost_usd,
+            result.session_id,
+            call_id=call_id,
+        )
+
+    def run_tool_task(self, task: ToolTask, run_tool: RunTool) -> ToolTaskResult:
+        """A tool-using task through Claude Code: the app's tools are served to it over MCP.
+
+        Tool output is masked by the tools themselves (chat.tools), as with the API.
+        """
+        meta = _CallMeta(task.purpose, task.model, task.run_id, None)
+        with ToolServer(task.tools, run_tool) as server:
+            call = ClaudeCodeCall(
+                model=task.model,
+                system="\n\n".join(mask_secrets(block.text) for block in task.system),
+                prompt=mask_secrets(task.prompt),
+                schema=task.schema,
+                effort=task.effort,
+                # Room for the tool rounds, plus the structured answer.
+                max_turns=task.max_turns + 2,
+                mcp={"name": SERVER_NAME, "url": server.url},
+                allowed_tools=server.allowed,
+            )
+            result, call_id = self._run_claude_code(call, meta)
+            calls = list(server.calls)
+        if task.schema is not None and result.structured is None:
+            raise LlmError(f"{task.purpose}: Claude Code gave no structured answer")
+        return ToolTaskResult(
+            data=result.structured,
+            text=result.text,
+            calls=calls,
+            model=result.model,
+            usage=Usage(
+                result.input_tokens, result.output_tokens, result.cache_read, result.cache_write
+            ),
+            cost_usd=result.cost_usd,
+            call_id=call_id,
+        )
+
     def _log(  # noqa: PLR0913 - one row, many columns
         self,
         request: _CallMeta,
@@ -355,6 +525,7 @@ class LlmGateway:
         request_id: str | None,
         *,
         error: str | None = None,
+        source: str = API_SOURCE,
     ) -> int:
         with session_scope(self._sessions) as session:
             call = LlmCall(
@@ -371,6 +542,7 @@ class LlmGateway:
                 stop_reason=stop_reason,
                 request_id=request_id,
                 error=error[:2000] if error else None,
+                source=source,
             )
             session.add(call)
             session.flush()

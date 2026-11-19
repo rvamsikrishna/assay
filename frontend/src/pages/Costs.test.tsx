@@ -39,6 +39,17 @@ describe("Costs", () => {
     expect(go).toHaveBeenCalledWith("/prs/3");
   });
 
+  it("says how much was Claude Code's estimate rather than a bill", async () => {
+    vi.spyOn(agentsApi, "costs").mockResolvedValue({
+      ...REPORT,
+      by_source: { api: { cost: 15, calls: 40 }, claude_code: { cost: 5, calls: 30 } },
+    });
+    render(<Costs version={0} />);
+    expect(await screen.findByTestId("claude-code-share")).toHaveTextContent(
+      "$5.000 of the all-time total (30 calls) went through your Claude Code",
+    );
+  });
+
   it("says when nothing has been spent", async () => {
     vi.spyOn(agentsApi, "costs").mockResolvedValue({ ...REPORT, by_pr: [] });
     render(<Costs version={0} />);

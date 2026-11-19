@@ -1,6 +1,7 @@
 import { useState } from "react";
 
 import { contextApi, relatedApi, spendingApi } from "../api";
+import { ModelSourceForm } from "../components/ModelSourceForm";
 import { NotesEditor } from "../components/NotesEditor";
 import { ServiceLinkList } from "../components/Related";
 import { errorMessage } from "../lib/format";
@@ -120,6 +121,10 @@ export function Settings({ version }: { version: number }) {
 
   return (
     <main className="page settings">
+      <section>
+        <h2>Model</h2>
+        <ModelSourceForm version={version} />
+      </section>
       <section>
         <h2>Workspace notes</h2>
         <p className="muted small">

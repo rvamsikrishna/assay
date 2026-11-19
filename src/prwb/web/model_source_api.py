@@ -1,0 +1,92 @@
+"""Where model requests go: the Anthropic API, or the user's own Claude Code."""
+
+from __future__ import annotations
+
+import shutil
+from typing import Any, Literal
+
+from fastapi import APIRouter, HTTPException
+from pydantic import BaseModel
+
+from prwb import secrets
+from prwb.app_settings import SettingsError, model_source, save_model_source
+from prwb.llm.gateway import LlmError, LlmRequest, SystemBlock
+from prwb.secrets import SecretKind, SecretRef
+from prwb.services import Services
+from prwb.web.api import ServicesDep, SessionDep
+
+router = APIRouter(prefix="/api")
+
+_TEST_SCHEMA = {
+    "type": "object",
+    "properties": {"ok": {"type": "boolean"}},
+    "required": ["ok"],
+    "additionalProperties": False,
+}
+
+
+class ModelSourceBody(BaseModel):
+    source: Literal["api", "claude_code"]
+
+
+def _status(source: str, services: Services) -> dict[str, Any]:
+    command = services.settings.claude_code_command
+    return {
+        "source": source,
+        "api_key_set": secrets.is_set(SecretRef(SecretKind.ANTHROPIC)),
+        "claude_code_found": bool(command) and shutil.which(command[0]) is not None,
+    }
+
+
+@router.get("/settings/model-source")
+def get_model_source(session: SessionDep, services: ServicesDep) -> dict[str, Any]:
+    return _status(model_source(session), services)
+
+
+@router.put("/settings/model-source")
+def put_model_source(
+    body: ModelSourceBody, session: SessionDep, services: ServicesDep
+) -> dict[str, Any]:
+    try:
+        saved = save_model_source(session, body.source)
+    except SettingsError as exc:  # pragma: no cover - the body is validated first
+        raise HTTPException(422, str(exc)) from exc
+    session.commit()
+    services.events.bump()
+    return _status(saved, services)
+
+
+@router.post("/settings/model-source/test")
+def test_model_source(services: ServicesDep) -> dict[str, Any]:
+    """A tiny call to each model the app uses, through the chosen source.
+
+    A missing login or key shows up now rather than mid-analysis, and so does a model the
+    installed Claude Code is too old for.
+    """
+    settings = services.settings
+    models = list(
+        dict.fromkeys([settings.small_model, settings.specialist_model, settings.verifier_model])
+    )
+    results: list[dict[str, Any]] = []
+    for model in models:
+        request = LlmRequest(
+            purpose="connection_test",
+            model=model,
+            system=[SystemBlock("Answer with ok set to true.")],
+            user="Connection test.",
+            schema=_TEST_SCHEMA,
+            max_tokens=200,
+        )
+        try:
+            result = services.llm.complete_json(request)
+        except LlmError as exc:
+            results.append({"model": model, "ok": False, "error": str(exc)})
+            continue
+        results.append(
+            {
+                "model": model,
+                "ok": not result.refused,
+                "error": "the model declined" if result.refused else None,
+            }
+        )
+    return {"ok": all(r["ok"] for r in results), "models": results}

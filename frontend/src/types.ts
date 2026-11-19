@@ -288,6 +288,14 @@ export interface Spending {
   ask_above_usd: number;
 }
 
+/** Where model requests go: an Anthropic API key, or the user's own Claude Code. */
+export interface ModelSource {
+  source: "api" | "claude_code";
+  api_key_set: boolean;
+  /** The `claude` command was found on PATH. */
+  claude_code_found: boolean;
+}
+
 export interface UpdateSettings {
   /** How often open PRs are checked for new commits; 0 means never. */
   poll_minutes: number;
@@ -295,6 +303,8 @@ export interface UpdateSettings {
 
 export interface CostReport {
   totals: { today: number; last_7_days: number; last_30_days: number; all_time: number };
+  /** By where calls went: "api" (billed to the key) or "claude_code" (estimated plan usage). */
+  by_source?: Partial<Record<"api" | "claude_code", { cost: number; calls: number }>>;
   by_pr: {
     pr_id: number;
     label: string;

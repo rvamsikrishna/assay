@@ -10,11 +10,13 @@ from pathlib import Path
 from sqlalchemy.orm import Session, sessionmaker
 
 from prwb import secrets
+from prwb.app_settings import model_source
 from prwb.config import GITHUB_WEB_URL, Settings
 from prwb.db.engine import make_engine, make_session_factory, migrate
 from prwb.git.mirror import Mirror
 from prwb.git.runner import token_auth_env
 from prwb.github.rest import EtagCache, GitHubRest
+from prwb.llm.claude_code import ClaudeCode
 from prwb.llm.gateway import LlmGateway, make_anthropic_client
 
 
@@ -86,10 +88,17 @@ def build_services(settings: Settings) -> Services:
     engine = make_engine(settings.db_path)
     migrate(engine)
     sessions = make_session_factory(engine)
+
+    def source() -> str:
+        with sessions() as session:
+            return model_source(session)
+
     llm = LlmGateway(
         lambda: make_anthropic_client(secrets.get_anthropic_api_key()),
         sessions,
         max_concurrent=settings.max_concurrent_llm_calls,
+        source=source,
+        claude_code=ClaudeCode(settings.claude_code_dir, settings.claude_code_command),
     )
     return Services(
         settings=settings,

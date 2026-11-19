@@ -36,7 +36,7 @@ from prwb.db.models import (
 )
 from prwb.git.diff_parse import DiffFile, DiffSide
 from prwb.groups import chat_scope
-from prwb.llm.gateway import LlmError, SystemBlock, ToolTurnRequest
+from prwb.llm.gateway import LlmError, SystemBlock, ToolTask, ToolTurnRequest
 from prwb.pipeline.budget import OVER_CAP
 from prwb.pipeline.budget import over_cap as spending_cap_reached
 from prwb.pipeline.common import (
@@ -141,6 +141,8 @@ def ask_verifier(
     on_start: Callable[[], None],
 ) -> Outcome:
     """One tool-using conversation about one finding."""
+    if services.llm.uses_claude_code():
+        return _ask_through_claude_code(services, run_id, system, tools, brief, on_start)
     messages: list[dict[str, Any]] = [{"role": "user", "content": brief}]
     for round_number in range(MAX_ROUNDS):
         request = ToolTurnRequest(
@@ -184,6 +186,34 @@ def ask_verifier(
             continue
         return parse_outcome(_final_text(result.content))
     return Outcome("failed", error=f"no decision after {MAX_ROUNDS} rounds")  # pragma: no cover
+
+
+def _ask_through_claude_code(
+    services: Services,
+    run_id: int,
+    system: list[SystemBlock],
+    tools: ChatTools,
+    brief: str,
+    on_start: Callable[[], None],
+) -> Outcome:
+    """The same check as one Claude Code run, which reads code through the app's tools."""
+    on_start()
+    task = ToolTask(
+        purpose="verify",
+        model=services.settings.verifier_model,
+        system=system,
+        prompt=brief,
+        tools=TOOL_DEFINITIONS,
+        max_turns=MAX_ROUNDS,
+        schema=VERIFICATION_SCHEMA,
+        effort=services.settings.verify_effort,
+        run_id=run_id,
+    )
+    try:
+        result = services.llm.run_tool_task(task, tools.run)
+    except LlmError as exc:
+        return Outcome("failed", error=str(exc))
+    return parse_outcome(json.dumps(result.data))
 
 
 def parse_outcome(text: str) -> Outcome:

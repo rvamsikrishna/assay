@@ -25,6 +25,7 @@ import type {
   ReviewPlanResponse,
   Side,
   UpdateSettings,
+  ModelSource,
 } from "./types";
 
 export class ApiError extends Error {
@@ -211,6 +212,17 @@ export const spendingApi = {
   save: (spending: Spending) => request<Spending>("PUT", "/api/settings/spending", spending),
   decide: (prId: number, runId: number, choice: "all" | "required" | "skip") =>
     request<{ status: string }>("POST", `/api/prs/${prId}/runs/${runId}/decision`, { choice }),
+};
+
+export const modelSourceApi = {
+  get: () => request<ModelSource>("GET", "/api/settings/model-source"),
+  save: (source: ModelSource["source"]) => request<ModelSource>("PUT", "/api/settings/model-source", { source }),
+  /** A tiny call to each model the app uses. */
+  test: () =>
+    request<{ ok: boolean; models: { model: string; ok: boolean; error: string | null }[] }>(
+      "POST",
+      "/api/settings/model-source/test",
+    ),
 };
 
 export const updatesApi = {

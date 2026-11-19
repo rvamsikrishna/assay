@@ -638,6 +638,9 @@ class LlmCall(Base):
     stop_reason: Mapped[str | None] = mapped_column(String(32))
     request_id: Mapped[str | None] = mapped_column(String(100))
     error: Mapped[str | None] = mapped_column(Text)
+    # Where the call went: "api" (billed to the Anthropic key) or "claude_code" (the user's own
+    # Claude Code; cost is Claude Code's estimate of plan usage, not a bill).
+    source: Mapped[str] = mapped_column(String(16), default="api", server_default="api")
     created_at: Mapped[datetime] = mapped_column(default=utcnow)
 
 

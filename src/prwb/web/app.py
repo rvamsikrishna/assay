@@ -13,6 +13,7 @@ from fastapi.responses import FileResponse, HTMLResponse, Response
 from prwb.services import Services
 from prwb.web.agents_api import router as agents_router
 from prwb.web.api import router
+from prwb.web.model_source_api import router as model_source_router
 from prwb.web.security import SecurityConfig, security_middleware
 from prwb.web.spending_api import router as spending_router
 from prwb.web.updates_api import router as updates_router
@@ -55,6 +56,7 @@ def create_app(
     app.include_router(agents_router)
     app.include_router(spending_router)
     app.include_router(updates_router)
+    app.include_router(model_source_router)
     _mount_frontend(app, security, static_dir)
     return app
 

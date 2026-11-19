@@ -35,6 +35,7 @@ _PURPOSES = {
     "explain": "Explanations",
     "merge": "Merging findings",
     "recheck": "Re-checks after new commits",
+    "connection_test": "Connection tests",
     "verify": "Verification",
     "verdict_reason": "Verdict sentences",
     "write_review": "Review drafts",
@@ -177,6 +178,11 @@ def cost_report(session: Session, now: datetime | None = None) -> dict[str, Any]
             ),
             key=lambda r: -r["cost"],
         ),
+        # Calls through the user's Claude Code are Claude Code's estimate of plan usage.
+        "by_source": {
+            name: {"cost": round(v["cost"], 4), "calls": int(v["calls"])}
+            for name, v in _grouped(session, LlmCall.source).items()
+        },
         "by_model": sorted(
             (
                 {"model": name, "cost": round(v["cost"], 4), "calls": int(v["calls"])}

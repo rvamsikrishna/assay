@@ -38,7 +38,7 @@ asks for each value with hidden input:
 |---|---|
 | GitHub read-only token | Fine-grained token. Resource owner: the owner given with `--owner`. Repository access: only the repos to review. Repository permissions, all **read-only**: Contents, Pull requests, Issues, Checks, Commit statuses, Metadata. |
 | GitHub write token | A **second** fine-grained token, same owner and repos. Repository permissions: Pull requests **read and write**, Metadata read. Used only when you press "Post review". |
-| Anthropic API key | From console.anthropic.com, in a workspace with a spend limit. |
+| Anthropic API key | From console.anthropic.com, in a workspace with a spend limit. Not needed if you use your own Claude Code (below). |
 
 A fine-grained token covers one owner. Repos under another user or organisation need their
 own pair: run `setup` again with that `--owner`.
@@ -49,10 +49,25 @@ uv run prwb secrets set github-read --owner <owner>     # set or replace one val
 uv run prwb secrets delete github-write --owner <owner>
 ```
 
+## Model: an API key or your own Claude Code
+
+Settings → Model chooses where model requests go:
+
+- **An Anthropic API key** (the default): billed per call to that key.
+- **My Claude Code**: your installed `claude` CLI, signed in with your own Claude plan. The
+  app runs it headless (`claude -p`) with its own prompts, none of Claude Code's tools and none
+  of your Claude Code settings or CLAUDE.md; chat and verification read code through the app's
+  own read-only tools, served to it over a local MCP endpoint. The app never sees your Claude
+  credentials. Calls count against your plan's usage limits, and the costs shown are Claude
+  Code's estimates. Install Claude Code, sign in once with `claude`, keep it current with
+  `claude update` (new models need a recent version), and press **Test**, which tries each
+  model the app uses.
+
 ## Optional: PR-Agent
 
 PR-Agent can run as one more agent, a second opinion whose findings are merged with the others.
-It is off by default. To use it:
+It is off by default, and it calls the Anthropic API itself, so it needs the API key even when
+the app uses your Claude Code. To use it:
 
 ```powershell
 uv run prwb pr-agent install   # PR-Agent 0.50.0 in its own environment under the data folder

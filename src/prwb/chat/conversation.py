@@ -7,6 +7,7 @@ it exists, so the panel can show progress and the history replays exactly next t
 
 from __future__ import annotations
 
+import secrets
 from typing import Any
 
 from sqlalchemy import select
@@ -18,7 +19,7 @@ from prwb.db.engine import session_scope
 from prwb.db.models import ChatMessage, Conversation, Job, JobStatus
 from prwb.git.diff_parse import DiffSide
 from prwb.groups import chat_scope
-from prwb.llm.gateway import LlmError, SystemBlock, ToolTurnRequest
+from prwb.llm.gateway import LlmError, SystemBlock, ToolTask, ToolTurnRequest
 from prwb.pipeline.common import (
     LineReader,
     PipelineError,
@@ -149,6 +150,9 @@ def answer(services: Services, conversation_id: int) -> None:
     tools = ChatTools(
         local_mirror(services, view), view.head_sha, view.merge_base_sha, others=scope.others
     )
+    if services.llm.uses_claude_code():
+        _answer_through_claude_code(services, conversation_id, system, tools)
+        return
 
     for round_number in range(MAX_TOOL_ROUNDS):
         with session_scope(services.sessions) as session:
@@ -224,3 +228,100 @@ def answer(services: Services, conversation_id: int) -> None:
         f"Stopped after {MAX_TOOL_ROUNDS} rounds of reading code without an answer. "
         "Ask a narrower question.",
     )
+
+
+def transcript_prompt(history: list[dict[str, Any]]) -> str:
+    """The conversation as one prompt, for Claude Code, which takes a single message.
+
+    Earlier questions and answers are given as text; earlier tool calls are left out (their
+    results were for answers already given). The last user message is the question to answer.
+    """
+
+    def text_of(content: Any) -> str:  # noqa: ANN401 - stored message content
+        if isinstance(content, str):
+            return content
+        return "\n".join(
+            str(block.get("text", ""))
+            for block in content
+            if isinstance(block, dict) and block.get("type") == "text"
+        ).strip()
+
+    turns = [(m["role"], text_of(m["content"])) for m in history]
+    turns = [(role, text) for role, text in turns if text]
+    if not turns:
+        return ""
+    *earlier, (_role, question) = turns
+    if not earlier:
+        return question
+    lines = ["Earlier in this conversation:"]
+    for role, text in earlier:
+        lines += ["", "Reviewer:" if role == "user" else "You answered:", text]
+    lines += ["", "The reviewer's question now:", question]
+    return "\n".join(lines)
+
+
+def _answer_through_claude_code(
+    services: Services, conversation_id: int, system: list[SystemBlock], tools: ChatTools
+) -> None:
+    """One Claude Code run answers the question, reading code through the app's tools.
+
+    Its tool calls are stored as the API would have produced them (tool_use, then the results
+    with the activity log), followed by the answer, so the panel and later turns read the same.
+    """
+    with services.sessions() as session:
+        prompt = transcript_prompt(_history(session, conversation_id))
+    task = ToolTask(
+        purpose="chat",
+        model=services.settings.specialist_model,
+        system=system,
+        prompt=prompt,
+        tools=TOOL_DEFINITIONS,
+        max_turns=MAX_TOOL_ROUNDS,
+        effort="medium",
+    )
+    try:
+        result = services.llm.run_tool_task(task, tools.run)
+    except LlmError as exc:
+        _set_error(services, conversation_id, str(exc))
+        return
+    if not result.text.strip():
+        _set_error(services, conversation_id, "Claude Code gave no answer. Ask again.")
+        return
+    with session_scope(services.sessions) as session:
+        if result.calls:
+            ids = [f"toolu_cc_{secrets.token_hex(8)}" for _ in result.calls]
+            session.add(
+                ChatMessage(
+                    conversation_id=conversation_id,
+                    role="assistant",
+                    content=[
+                        {"type": "tool_use", "id": call_id, "name": call.name, "input": call.input}
+                        for call_id, call in zip(ids, result.calls, strict=True)
+                    ],
+                )
+            )
+            session.add(
+                ChatMessage(
+                    conversation_id=conversation_id,
+                    role="user",
+                    content=[
+                        {
+                            "type": "tool_result",
+                            "tool_use_id": call_id,
+                            "content": call.text,
+                            "is_error": call.is_error,
+                        }
+                        for call_id, call in zip(ids, result.calls, strict=True)
+                    ],
+                    context={"activity": [call.summary for call in result.calls]},
+                )
+            )
+        session.add(
+            ChatMessage(
+                conversation_id=conversation_id,
+                role="assistant",
+                content=[{"type": "text", "text": result.text}],
+                cost_usd=result.cost_usd,
+            )
+        )
+    services.events.bump()

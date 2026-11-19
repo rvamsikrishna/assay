@@ -50,6 +50,8 @@ class Settings:
     pr_agent_command: tuple[str, ...] | None = None
     # Above this many characters of diff, the PR is not sent in one pack (PLAN.md section 4).
     max_context_chars: int = 400_000
+    # How to start the user's Claude Code, when they choose it as the model source.
+    claude_code_command: tuple[str, ...] = ("claude",)
 
     @property
     def db_path(self) -> Path:
@@ -62,6 +64,11 @@ class Settings:
     @property
     def logs_dir(self) -> Path:
         return self.data_dir / "logs"
+
+    @property
+    def claude_code_dir(self) -> Path:
+        """An empty working directory for Claude Code runs: no project settings or CLAUDE.md."""
+        return self.data_dir / "claude-code"
 
     def ensure_dirs(self) -> None:
         for path in (self.data_dir, self.mirrors_dir, self.logs_dir):
