@@ -93,6 +93,69 @@ def _large(root: Path) -> None:
         (root / f"app/reports/report_{n:02d}.py").write_text(body, encoding="utf-8")
 
 
+CI_WORKFLOW = """\
+name: tests
+on: pull_request
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 tests/run_tests.py
+"""
+
+# Runs the tests without installing anything, and reports each failure as a GitHub annotation
+# on the failing assertion, titled with the test name, as CI test reporters do.
+CI_RUNNER = """\
+import importlib
+import pathlib
+import sys
+import traceback
+
+sys.path.insert(0, str(pathlib.Path.cwd()))  # the repository root, for app and tests
+failed = 0
+for path in sorted(pathlib.Path("tests").glob("test_*.py")):
+    module = importlib.import_module("tests." + path.stem)
+    for name in sorted(n for n in dir(module) if n.startswith("test_")):
+        try:
+            getattr(module, name)()
+            print("ok", name)
+        except Exception as exc:
+            failed += 1
+            frame = traceback.extract_tb(exc.__traceback__)[-1]
+            message = (str(exc) or type(exc).__name__).replace("\\n", " ")
+            file = pathlib.Path(frame.filename).resolve().relative_to(pathlib.Path.cwd())
+            print(f"::error file={file.as_posix()},line={frame.lineno},title={name}::{message}")
+sys.exit(1 if failed else 0)
+"""
+
+
+def _ci_failure(root: Path) -> None:
+    """Totals shown in pounds, with an off-by-100 bug the new test catches."""
+    (root / ".github/workflows").mkdir(parents=True, exist_ok=True)
+    (root / ".github/workflows/tests.yml").write_text(CI_WORKFLOW, encoding="utf-8")
+    (root / "tests/__init__.py").write_text("", encoding="utf-8")
+    (root / "tests/run_tests.py").write_text(CI_RUNNER, encoding="utf-8")
+    (root / "app/helpers.py").write_text(
+        "def money(cents: int) -> str:\n"
+        '    return f"{cents // 100}.{cents % 100:02d}"\n\n\n'
+        "def pounds(cents: int) -> str:\n"
+        '    return "£" + money(cents * 100)\n',
+        encoding="utf-8",
+    )
+    (root / "tests/test_helpers.py").write_text(
+        "from app.helpers import money, pounds\n\n\n"
+        "def test_money():\n"
+        '    assert money(1234) == "12.34"\n\n\n'
+        "def test_pounds():\n"
+        '    assert pounds(1234) == "£12.34", pounds(1234)\n',
+        encoding="utf-8",
+    )
+
+
+# The issue the CI fixture closes, created once.
+CI_ISSUE = ("Show order totals in pounds", "Totals are stored in pence; show them as £12.34.")
+
 FIXTURES: list[tuple[str, str, str, Callable[[Path], None]]] = [
     (
         "fixture/sql-injection",
@@ -108,6 +171,12 @@ FIXTURES: list[tuple[str, str, str, Callable[[Path], None]]] = [
     ),
     ("fixture/rename-only", "Rename helpers module", "Pure rename; no behaviour change.", _rename),
     ("fixture/large", "Add reporting metrics", "Adds report modules with many metrics.", _large),
+    (
+        "fixture/ci-failure",
+        "Show order totals in pounds",
+        "Adds a pounds() formatter. Fixes #{issue}",
+        _ci_failure,
+    ),
 ]
 
 IDENTITY = [
@@ -127,6 +196,18 @@ def _gh(args: list[str], token: str) -> str:
         env={**os.environ, "GH_TOKEN": token},
     )
     return result.stdout.strip()
+
+
+def _issue(repo: str, token: str) -> int:
+    """The number of the CI fixture's issue, opening it the first time."""
+    title, body = CI_ISSUE
+    search = ["--state", "all", "--search", title, "--json", "number,title"]
+    listed = _gh(["issue", "list", "-R", repo, *search], token)
+    for issue in json.loads(listed):
+        if issue["title"] == title:
+            return int(issue["number"])
+    url = _gh(["issue", "create", "-R", repo, "--title", title, "--body", body], token)
+    return int(url.rstrip("/").rsplit("/", 1)[1])
 
 
 class Checkout:
@@ -175,7 +256,8 @@ def main() -> None:
             repo.git("commit", "--quiet", "-m", title)
             repo.git("push", "--quiet", "--force", "origin", f"HEAD:refs/heads/{branch}")
             pr_args = ["pr", "create", "-R", args.repo, "--head", branch, "--base", "main"]
-            print(f"opened: {_gh([*pr_args, '--title', title, '--body', body], token)}")
+            text = body.format(issue=_issue(args.repo, token)) if "{issue}" in body else body
+            print(f"opened: {_gh([*pr_args, '--title', title, '--body', text], token)}")
             repo.git("checkout", "--quiet", "main")
 
 

@@ -288,6 +288,41 @@ export interface Spending {
   ask_above_usd: number;
 }
 
+export interface CiAnnotation {
+  path: string;
+  start_line: number | null;
+  end_line: number | null;
+  level: string;
+  title: string;
+  message: string;
+}
+
+export interface CiReport {
+  status: "failure" | "pending" | "success" | "none" | "unknown";
+  total: number;
+  failed: {
+    name: string;
+    kind: "check" | "status";
+    conclusion: string;
+    url: string;
+    title: string;
+    summary: string;
+    annotations: CiAnnotation[];
+  }[];
+  pending: string[];
+  problem: string | null;
+}
+
+export interface LinkedIssue {
+  repo: string;
+  number: number;
+  title: string;
+  state: string;
+  url: string;
+  body: string;
+  labels: string[];
+}
+
 /** Where model requests go: an Anthropic API key, or the user's own Claude Code. */
 export interface ModelSource {
   source: "api" | "claude_code";
@@ -414,6 +449,10 @@ export interface PrDetail {
       generated?: Record<string, string>;
       size?: string;
       ci_status?: string | null;
+      /** What CI reported on the analysed commit (src/prwb/github/ci.py). */
+      ci?: CiReport | null;
+      linked_issues?: LinkedIssue[];
+      linked_issues_problem?: string | null;
     };
     stats: { files?: number; additions?: number; deletions?: number };
   } | null;

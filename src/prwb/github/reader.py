@@ -6,10 +6,9 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
-from prwb.github.rest import GitHubAuthError, GitHubNotFoundError, GitHubRest
+from prwb.github.ci import CiReport, LinkedIssue, ci_report, linked_issues
+from prwb.github.rest import GitHubRest
 from prwb.github.urls import PrRef
-
-_FAILED_CONCLUSIONS = {"failure", "timed_out", "cancelled", "action_required", "startup_failure"}
 
 
 @dataclass(frozen=True)
@@ -150,26 +149,12 @@ class GitHubReader:
 
     def ci_status(self, ref: PrRef, sha: str) -> str:
         """failure, pending, success, none, or unknown when the token cannot read checks."""
-        base = f"/repos/{ref.owner}/{ref.repo}/commits/{sha}"
-        try:
-            runs = list(self._rest.paginate(f"{base}/check-runs"))
-            combined = self._rest.get_json(f"{base}/status")
-        except (GitHubAuthError, GitHubNotFoundError):
-            return "unknown"
+        return self.ci_report(ref, sha).status
 
-        states: list[str] = []
-        for run in runs:
-            if run.get("status") != "completed":
-                states.append("pending")
-            elif run.get("conclusion") in _FAILED_CONCLUSIONS:
-                states.append("failure")
-            else:
-                states.append("success")
-        if int(combined.get("total_count") or 0) > 0:
-            combined_state = _str(combined, "state")
-            states.append("failure" if combined_state in ("failure", "error") else combined_state)
+    def ci_report(self, ref: PrRef, sha: str) -> CiReport:
+        """What CI says about a commit, with the failed checks and their annotations."""
+        return ci_report(self._rest, ref, sha)
 
-        for state in ("failure", "pending", "success"):
-            if state in states:
-                return state
-        return "none"
+    def linked_issues(self, ref: PrRef, body: str) -> tuple[list[LinkedIssue], str | None]:
+        """The issues the PR closes, and why they could not be read, if so."""
+        return linked_issues(self._rest, ref, body)

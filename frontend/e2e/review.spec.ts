@@ -54,6 +54,11 @@ test.describe.serial("review a pull request end to end", () => {
 
     // The overview opens first: why, how, and a reading order that leads into the diff.
     await expect(page.getByText("Lets clients sort the orders list.")).toBeVisible();
+    // What CI reported and the issue the PR closes, as the reviewers saw them.
+    const ci = page.getByTestId("ci-and-issues");
+    await expect(ci).toContainText("CI: failure, 1 of 1 checks failed.");
+    await expect(ci.getByText("test_sort_rejects_unknown_columns")).toBeVisible();
+    await expect(ci.getByRole("link", { name: "acme/shop#12" })).toBeVisible();
     const order = page.locator(".reading-order li");
     await expect(order).toHaveCount(2);
     await expect(order.first()).toContainText("config.py");
@@ -296,7 +301,8 @@ test.describe.serial("review a pull request end to end", () => {
     await post.click();
     await expect(page.getByRole("status")).toContainText("Posted.");
 
-    const posts = (await githubRequests(page)).filter((r) => r.method === "POST");
+    // Writes only: GraphQL queries (linked issues) are reads sent as POST.
+    const posts = (await githubRequests(page)).filter((r) => r.method === "POST" && r.path !== "/graphql");
     expect(posts).toHaveLength(1);
     const [request] = posts;
     expect(request?.token).toBe("github_pat_WRITABLE");

@@ -1,3 +1,4 @@
+import { CiAndIssues } from "./CiAndIssues";
 import type { PrDetail } from "../types";
 
 interface Props {
@@ -74,6 +75,13 @@ export function Overview({ detail, onOpenFile }: Props) {
           </section>
         </>
       )}
+      <CiAndIssues
+        ci={detail.snapshot?.signals.ci}
+        issues={detail.snapshot?.signals.linked_issues ?? []}
+        issuesProblem={detail.snapshot?.signals.linked_issues_problem}
+        onOpenFile={onOpenFile}
+        paths={detail.snapshot?.paths ?? []}
+      />
       {callSites.length > 0 && (
         <section data-testid="call-sites">
           <h3>Code outside the diff that uses what changed</h3>

@@ -54,6 +54,38 @@ def main() -> None:
             "html_url": "https://github.com/acme/shop/pull/1#discussion_r77",
         }
     ]
+    # CI failed on the PR, with a test annotation, and the PR closes an issue.
+    harness.github.check_runs[harness.head_sha] = [
+        {
+            "id": 31,
+            "name": "tests",
+            "status": "completed",
+            "conclusion": "failure",
+            "html_url": "https://github.com/acme/shop/runs/31",
+            "output": {"title": "1 test failed", "summary": "", "annotations_count": 1},
+        }
+    ]
+    harness.github.annotations[31] = [
+        {
+            "path": "api.py",
+            "start_line": 6,
+            "end_line": 6,
+            "annotation_level": "failure",
+            "title": "test_sort_rejects_unknown_columns",
+            "message": "sqlite3.OperationalError: no such column: x",
+        }
+    ]
+    harness.pull.closing_issues = [
+        {
+            "number": 12,
+            "title": "Orders cannot be sorted",
+            "body": "Allow sorting by date or total only.",
+            "state": "OPEN",
+            "url": "https://github.com/acme/shop/issues/12",
+            "repository": {"nameWithOwner": "acme/shop"},
+            "labels": {"nodes": [{"name": "feature"}]},
+        }
+    ]
     # A second service in the same change (ticket PAY-7), for linking PRs across repositories.
     harness.pull.title = "PAY-7 Sortable orders"
     ledger = WorkRepo(args.data / "ledger")

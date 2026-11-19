@@ -50,6 +50,10 @@ class SnapshotView:
     files: list[DiffFile]
     # References outside the diff to changed symbols, found at ingest (analysis.call_sites).
     call_sites: list[dict[str, Any]] = field(default_factory=list)
+    # CI results and linked issues read at ingest (github.ci), as stored in the signals.
+    ci: dict[str, Any] | None = None
+    linked_issues: list[dict[str, Any]] = field(default_factory=list)
+    linked_issues_problem: str | None = None
 
     @property
     def full_name(self) -> str:
@@ -88,6 +92,9 @@ def load_snapshot_view(session: Session, snapshot_id: int) -> SnapshotView:
         merge_base_sha=snapshot.merge_base_sha,
         files=[DiffFile.from_json(f) for f in snapshot.files],
         call_sites=list(snapshot.signals.get("call_sites", [])),
+        ci=snapshot.signals.get("ci"),
+        linked_issues=list(snapshot.signals.get("linked_issues", [])),
+        linked_issues_problem=snapshot.signals.get("linked_issues_problem"),
     )
 
 
@@ -145,6 +152,9 @@ def context_pack_for(
             knowledge_notes=notes,
             conventions=conventions,
             call_sites=view.call_sites,
+            ci=view.ci,
+            linked_issues=view.linked_issues,
+            linked_issues_problem=view.linked_issues_problem,
         ),
         max_chars=services.settings.max_context_chars,
         review_only=review_only,

@@ -283,10 +283,11 @@ def stage_ingest(services: Services, run_id: int) -> None:
         mirror.pin(info.head_sha)
         call_sites = call_sites_at_head(mirror, files, info.head_sha)
         comments = reader.review_comments(ref)
-        ci_status = reader.ci_status(ref, info.head_sha)
+        ci_status, context = read_ci_and_issues(reader, ref, info)
 
     signals = compute_signals(files, ci_status)
     signals["call_sites"] = call_sites
+    signals.update(context)
     with session_scope(services.sessions) as session:
         run = _get_run(session, run_id)
         pr = session.get(PullRequest, run.pr_id)
@@ -334,6 +335,19 @@ def stage_ingest(services: Services, run_id: int) -> None:
                     created_at_github=comment.created_at,
                 )
             )
+
+
+def read_ci_and_issues(
+    reader: GitHubReader, ref: PrRef, info: PullInfo
+) -> tuple[str, dict[str, Any]]:
+    """CI on the head commit and the issues the PR closes: review context (github.ci)."""
+    report = reader.ci_report(ref, info.head_sha)
+    issues, problem = reader.linked_issues(ref, info.body)
+    return report.status, {
+        "ci": report.to_json(),
+        "linked_issues": [issue.to_json() for issue in issues],
+        "linked_issues_problem": problem,
+    }
 
 
 def call_sites_at_head(

@@ -177,7 +177,9 @@ class TestAnalysis:
     def test_github_calls_use_read_token_only(self, h: Harness) -> None:
         _analyse(h)
         assert {r.token for r in h.github.requests} == {READ_TOKEN}
-        assert all(r.method == "GET" for r in h.github.requests)
+        # Reads only: the one POST is the GraphQL query for linked issues.
+        assert not h.github.writes()
+        assert {r.path for r in h.github.requests if r.method == "POST"} == {"/graphql"}
 
     def test_existing_comments_are_stored(self, tmp_path: Path) -> None:
         comment = {
@@ -486,7 +488,7 @@ class TestPosting:
 
         before = len(h.github.requests)
         posted = _post(h, pr_id, ReviewEvent.REQUEST_CHANGES, "Summary.")
-        posts = [r for r in h.github.requests[before:] if r.method == "POST"]
+        posts = [r for r in h.github.writes() if r in h.github.requests[before:]]
         assert len(posts) == 1
         assert posts[0].token == WRITE_TOKEN
         assert posts[0].path == f"/repos/acme/shop/pulls/{NUMBER}/reviews"
@@ -514,7 +516,7 @@ class TestPosting:
         h.push_new_commit()
         with pytest.raises(PostingBlockedError, match="new commits"):
             _post(h, pr_id, ReviewEvent.COMMENT, "x")
-        assert not [r for r in h.github.requests if r.method == "POST"]
+        assert not h.github.writes()
 
     def test_pending_review_blocks(self, h: Harness) -> None:
         pr_id = self._ready(h)
@@ -594,7 +596,7 @@ class TestPostingSafety:
             post_review(h.services, pr_id, ReviewEvent.COMMENT, "x", expected_fingerprint=previewed)
         with pytest.raises(PostingBlockedError, match="changed since the preview"):
             post_review(h.services, pr_id, ReviewEvent.APPROVE, "x", expected_fingerprint=previewed)
-        assert not [r for r in h.github.requests if r.method == "POST"]
+        assert not h.github.writes()
 
     def test_the_same_preview_cannot_post_twice(self, h: Harness) -> None:
         pr_id, _ = _analyse(h)
@@ -610,7 +612,7 @@ class TestPostingSafety:
                 "Body only.",
                 expected_fingerprint=fingerprint,
             )
-        assert len([r for r in h.github.requests if r.method == "POST"]) == 1
+        assert len(h.github.writes()) == 1
 
     def test_concurrent_post_is_refused(self, h: Harness) -> None:
         pr_id = self._ready(h)

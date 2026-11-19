@@ -37,6 +37,8 @@ class FakePull:
     merged: bool = False
     comments: list[dict[str, Any]] = field(default_factory=list)
     reviews: list[dict[str, Any]] = field(default_factory=list)
+    # Issues GitHub links as closed by this PR (GraphQL closingIssuesReferences nodes).
+    closing_issues: list[dict[str, Any]] = field(default_factory=list)
 
     def to_json(self) -> dict[str, Any]:
         return {
@@ -76,6 +78,15 @@ class FakeGitHub:
         # GET responses carry an ETag; a matching If-None-Match gets a 304, as on GitHub.
         self.etags = True
         self.not_modified = 0
+        # Check run id -> its annotations; "owner/name#number" -> an issue (REST shape).
+        self.annotations: dict[int, list[dict[str, Any]]] = {}
+        self.issues: dict[str, dict[str, Any]] = {}
+        # When False, /graphql answers like a token without access (errors, no data).
+        self.graphql = True
+
+    def writes(self) -> list[RecordedRequest]:
+        """Requests that change something. GraphQL queries are reads, sent as POST."""
+        return [r for r in self.requests if r.method != "GET" and r.path != "/graphql"]
 
     def add_pull(self, pull: FakePull) -> FakePull:
         self.pulls[(pull.owner.lower(), pull.repo.lower(), pull.number)] = pull
@@ -108,6 +119,19 @@ class FakeGitHub:
         path = request.url.path
         if path == "/user":
             return httpx2.Response(200, json={"login": self.login})
+        if path == "/graphql" and request.method == "POST":
+            return self._graphql(body or {})
+
+        match = re.fullmatch(r"/repos/[^/]+/[^/]+/check-runs/(\d+)/annotations", path)
+        if match:
+            return self._page(request, self.annotations.get(int(match[1]), []))
+
+        match = re.fullmatch(r"/repos/([^/]+)/([^/]+)/issues/(\d+)", path)
+        if match:
+            issue = self.issues.get(f"{match[1]}/{match[2]}#{match[3]}".lower())
+            if issue is None:
+                return httpx2.Response(404, json={"message": "Not Found"})
+            return httpx2.Response(200, json=issue)
 
         repo_match = re.fullmatch(r"/repos/([^/]+)/([^/]+)", path)
         if repo_match:
@@ -135,6 +159,25 @@ class FakeGitHub:
                 200, json=self.statuses.get(sha, {"state": "pending", "total_count": 0})
             )
         return httpx2.Response(404, json={"message": "Not Found"})
+
+    def _graphql(self, body: dict[str, Any]) -> httpx2.Response:
+        if not self.graphql:
+            return httpx2.Response(
+                200, json={"errors": [{"message": "Resource not accessible by integration"}]}
+            )
+        variables = body.get("variables") or {}
+        pull = self.pulls.get(
+            (
+                str(variables.get("owner")).lower(),
+                str(variables.get("name")).lower(),
+                int(variables.get("number") or 0),
+            )
+        )
+        if pull is None:
+            return httpx2.Response(200, json={"data": {"repository": {"pullRequest": None}}})
+        references = {"nodes": pull.closing_issues}
+        data = {"repository": {"pullRequest": {"closingIssuesReferences": references}}}
+        return httpx2.Response(200, json={"data": data})
 
     def _pull_route(
         self,
