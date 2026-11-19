@@ -61,7 +61,7 @@ from prwb.pipeline.common import (
     local_mirror,
     mirror_seed,
 )
-from prwb.pipeline.incremental import IncrementalPlan, plan_for
+from prwb.pipeline.incremental import IncrementalPlan, record_changes
 from prwb.pipeline.merge import stage_merge
 from prwb.pipeline.specialists import (
     clear_agent_runs,
@@ -70,6 +70,7 @@ from prwb.pipeline.specialists import (
     stage_review,
     stage_triage,
 )
+from prwb.pipeline.tracking import stage_track
 from prwb.pipeline.verify import stage_verify
 from prwb.review.anchor import check_anchor, fingerprint, split_lines
 from prwb.review.prompts import EXPLAIN_TASK, EXPLAINER, SHARED_PREAMBLE, VERDICT_REASON
@@ -85,7 +86,17 @@ from prwb.services import Services
 from prwb.updates import queue_check
 
 SECRET_AGENT = "secret-scan"  # noqa: S105 - an agent name, not a credential
-STAGES = ("ingest", "triage", "review", "explain", "anchor", "merge", "verify", "verdict")
+STAGES = (
+    "ingest",
+    "triage",
+    "review",
+    "explain",
+    "anchor",
+    "merge",
+    "track",
+    "verify",
+    "verdict",
+)
 ANALYSE_JOB = "analyse"
 
 
@@ -301,9 +312,7 @@ def stage_ingest(services: Services, run_id: int) -> None:
         }
         session.flush()
         run.snapshot_id = snapshot.id
-        plan = plan_for(session, run, snapshot) if run.config.get("mode") == "incremental" else None
-        run.kind = "re-analysis" if plan is not None else "assessment"
-        run.config = {**run.config, "incremental": plan.to_json() if plan else None}
+        record_changes(session, run, snapshot)
 
         session.execute(delete(PrThread).where(PrThread.pr_id == pr.id))
         for comment in comments:
@@ -448,15 +457,15 @@ def stage_anchor(services: Services, run_id: int) -> None:
         for agent_run_id, slug, version, payload in rows:
             source = {"agent": slug, "agent_version": version}
             raws.setdefault(agent_run_id, (source, []))[1].append(payload)
-        dismissed = set(
-            session.scalars(
-                select(Finding.fingerprint).where(
-                    Finding.pr_id == view.pr_id,
-                    Finding.run_id != run_id,
-                    Finding.state == FindingState.DISMISSED,
-                )
+        dismissed: set[str] = set()
+        for own, folded in session.execute(
+            select(Finding.fingerprint, Finding.fingerprints).where(
+                Finding.pr_id == view.pr_id,
+                Finding.run_id != run_id,
+                Finding.state == FindingState.DISMISSED,
             )
-        )
+        ):
+            dismissed.update([own, *folded])
 
     read_lines = LineReader(local_mirror(services, view), view)
     findings: list[Finding] = []
@@ -490,6 +499,7 @@ def stage_anchor(services: Services, run_id: int) -> None:
         for finding in findings:
             finding.run_id = run_id
             finding.pr_id = view.pr_id
+            finding.fingerprints = [finding.fingerprint]
             if finding.fingerprint in dismissed:
                 finding.state = FindingState.DISMISSED
             session.add(finding)
@@ -819,6 +829,7 @@ _STAGE_FUNCTIONS: dict[str, Callable[[Services, int], None]] = {
     "explain": stage_explain,
     "anchor": stage_anchor,
     "merge": stage_merge,
+    "track": stage_track,
     "verify": stage_verify,
     "verdict": stage_verdict,
 }

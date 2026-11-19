@@ -64,6 +64,13 @@ def incremental_view(plan: dict[str, Any] | None) -> dict[str, Any] | None:
     }
 
 
+def tracking_view(tracking: dict[str, Any] | None) -> dict[str, int] | None:
+    """How this run's findings compare with the run before: counts only."""
+    if not tracking:
+        return None
+    return {key: int(tracking.get(key, 0)) for key in ("new", "still_open", "fixed", "rechecked")}
+
+
 def run_view(run: AnalysisRun | None) -> dict[str, Any] | None:
     if run is None:
         return None
@@ -80,6 +87,7 @@ def run_view(run: AnalysisRun | None) -> dict[str, Any] | None:
         "cost_cap": (run.config or {}).get("cost_cap"),
         "cap_reached": bool((run.config or {}).get("cap_reached")),
         "incremental": incremental_view((run.config or {}).get("incremental")),
+        "tracking": tracking_view((run.config or {}).get("tracking")),
         "created_at": _time(run.created_at),
         "finished_at": _time(run.finished_at),
     }
@@ -184,6 +192,9 @@ def finding_view(finding: Finding, level: Strictness | None = None) -> dict[str,
         "verification": finding.verification,
         "related": finding.related,
         "state": finding.state.value,
+        # Re-analysis: new, still_open or fixed since the run it built on (pipeline.tracking).
+        "change": finding.change,
+        "change_reason": finding.change_reason,
     }
 
 

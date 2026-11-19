@@ -96,7 +96,7 @@ def heading_states(
     agent_list = list(agents)
     counts: dict[str, int] = {}
     for finding in findings:
-        if finding.state not in (FindingState.DISMISSED, FindingState.REJECTED):
+        if finding.state not in (FindingState.DISMISSED, FindingState.REJECTED, FindingState.FIXED):
             counts[finding.category] = counts.get(finding.category, 0) + 1
 
     states: dict[str, HeadingState] = {}

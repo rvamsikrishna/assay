@@ -103,8 +103,20 @@ export function FindingCard({ finding, onChanged, onShowInDiff, compact = false 
             </span>
           )}
           {finding.state === "converted" && <span className="badge">drafted</span>}
+          {finding.change === "new" && (
+            <span className="badge change-new" title="Not raised by the analysis before this one">
+              new
+            </span>
+          )}
+          {finding.change === "still_open" && (
+            <span className="badge" title="Raised by the analysis before this one too">
+              still open
+            </span>
+          )}
+          {finding.change === "fixed" && <span className="badge change-fixed">fixed</span>}
         </span>
       </header>
+      {finding.change_reason && <p className="small muted change-reason">{finding.change_reason}</p>}
       <div className="finding-meta">
         {finding.anchor_status === "unanchored" ? (
           <span className="warn" title={finding.confidence_basis}>
@@ -164,12 +176,14 @@ export function FindingCard({ finding, onChanged, onShowInDiff, compact = false 
               ))}
             </div>
           )}
-          <div className="actions">
-            <button type="button" onClick={() => void toggleDismiss()} disabled={busy}>
-              {dismissed || rejected ? "Reopen" : "Dismiss"}
-            </button>
-            {error && <span className="error">{error}</span>}
-          </div>
+          {finding.state !== "fixed" && (
+            <div className="actions">
+              <button type="button" onClick={() => void toggleDismiss()} disabled={busy}>
+                {dismissed || rejected ? "Reopen" : "Dismiss"}
+              </button>
+              {error && <span className="error">{error}</span>}
+            </div>
+          )}
         </div>
       )}
     </article>

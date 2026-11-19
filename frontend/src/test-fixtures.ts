@@ -23,6 +23,8 @@ export function makeFinding(overrides: Partial<Finding> = {}): Finding {
     verification: { status: "not_run" },
     below_strictness: false,
     state: "open",
+    change: null,
+    change_reason: null,
     ...overrides,
   };
 }

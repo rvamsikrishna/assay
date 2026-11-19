@@ -419,6 +419,10 @@ test.describe.serial("review a pull request end to end", () => {
     await page.getByText(/Checks: \d+ ran, \d+ skipped/).click();
     await expect(page.getByTestId("incremental")).toContainText("re-checked 1 changed file(s)");
     await expect(page.getByTestId("agent-security")).toContainText("kept from the last analysis");
+    // The earlier problems are still there, so nothing is fixed. (The run before ran only security
+    // and correctness, so the contract check's finding counts as new.)
+    await expect(page.getByTestId("tracking")).toContainText(/Since the last analysis: \d+ new, [1-9]\d* still open, 0 fixed\./);
+    await expect(page.getByText("still open").first()).toBeVisible();
   });
 
   test("refuses API calls without the session token or from another origin", async ({ page }) => {

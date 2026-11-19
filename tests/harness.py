@@ -184,6 +184,10 @@ class Scenario:
     # Verifier decisions by a word in the finding's title; see Harness.verify_decision.
     verifications: dict[str, dict[str, Any]] = field(default_factory=dict)
     verify_reply: Reply | None = None
+    # Re-checks of earlier findings after new commits: status by a word in the finding's
+    # title (fixed, still_present or unclear); still_present when no word matches.
+    rechecks: dict[str, str] = field(default_factory=dict)
+    recheck_reply: Reply | None = None
     writer_reply: Reply | None = None
     verdict_reply: Reply | None = None
     explain_reply: Reply | None = None
@@ -326,12 +330,26 @@ class Harness:
                 },
                 cache_read=5000,
             )
+        if "status" in properties:
+            return self.scenario.recheck_reply or self.recheck(body)
         if "reason" in properties:
             return self.scenario.verdict_reply or Reply.json(
                 {"reason": "A committed token and an injectable sort parameter."},
                 model="claude-haiku-5-5",
             )
         raise AssertionError(f"unexpected request schema: {list(properties)}")
+
+    def recheck(self, body: dict[str, Any]) -> Reply:
+        text = body["messages"][0]["content"]
+        finding = json.loads(text[text.index("{") : text.index("\n\n<changes_since>")])
+        status = next(
+            (s for word, s in self.scenario.rechecks.items() if word in finding["title"]),
+            "still_present",
+        )
+        return Reply.json(
+            {"status": status, "reason": f"{status} at {finding['location_when_raised']['path']}"},
+            model="claude-haiku-5-5",
+        )
 
     def agent_requests(self) -> dict[str, dict[str, Any]]:
         """The first request each specialist agent was sent, by slug."""

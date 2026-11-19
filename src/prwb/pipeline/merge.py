@@ -204,6 +204,11 @@ def combine(members: list[Finding], cluster: Cluster) -> tuple[Finding, list[Fin
 
     sources = _union_sources([base, *others])
     base.sources = sources
+    base.fingerprints = list(
+        dict.fromkeys(
+            fp for f in [base, *others] for fp in [f.fingerprint, *(f.fingerprints or [])]
+        )
+    )
     base.assumptions = list(
         dict.fromkeys([*base.assumptions, *(a for f in others for a in f.assumptions)])
     )

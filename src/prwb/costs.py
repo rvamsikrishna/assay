@@ -34,6 +34,7 @@ _PURPOSES = {
     "review": "Specialist reviews",
     "explain": "Explanations",
     "merge": "Merging findings",
+    "recheck": "Re-checks after new commits",
     "verify": "Verification",
     "verdict_reason": "Verdict sentences",
     "write_review": "Review drafts",

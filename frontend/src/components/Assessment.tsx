@@ -75,6 +75,7 @@ export function Assessment({ detail, onChanged, onShowInDiff }: Props) {
   const belowCount = findings.filter((f) => !isSetAside(f) && f.below_strictness).length;
   const dismissed = findings.filter((f) => f.state === "dismissed");
   const rejected = findings.filter((f) => f.state === "rejected");
+  const fixed = findings.filter((f) => f.state === "fixed");
   const [overrides, setOverridesState] = useState(detail.pr.agent_overrides);
   const [adjustError, setAdjustError] = useState<string | null>(null);
   const ranThisWay = (a: AgentView): boolean =>
@@ -114,6 +115,12 @@ export function Assessment({ detail, onChanged, onShowInDiff }: Props) {
           <h3>Summary</h3>
           <p>{detail.done_run.summary}</p>
         </section>
+      )}
+      {detail.done_run.tracking && (
+        <p className="small" data-testid="tracking">
+          Since the last analysis: {detail.done_run.tracking.new} new, {detail.done_run.tracking.still_open} still open,{" "}
+          {detail.done_run.tracking.fixed} fixed.
+        </p>
       )}
       <div className="toolbar">
         <label>
@@ -187,6 +194,14 @@ export function Assessment({ detail, onChanged, onShowInDiff }: Props) {
             </div>
           ))}
         </section>
+      )}
+      {fixed.length > 0 && (
+        <details className="dismissed-list" data-testid="fixed-list">
+          <summary>Fixed since the last analysis ({fixed.length})</summary>
+          {fixed.map((f) => (
+            <FindingCard key={f.id} finding={f} onChanged={onChanged} compact />
+          ))}
+        </details>
       )}
       {rejected.length > 0 && (
         <details className="dismissed-list" data-testid="rejected-list">

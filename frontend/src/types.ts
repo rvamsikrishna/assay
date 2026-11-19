@@ -23,6 +23,8 @@ export interface RunView {
   cap_reached?: boolean;
   /** A re-analysis that reviewed only what changed since an earlier run. */
   incremental?: { baseline_run_id: number; changed: string[]; unchanged_count: number } | null;
+  /** Findings compared with the analysis before: counts. */
+  tracking?: { new: number; still_open: number; fixed: number; rechecked: number } | null;
   created_at: string | null;
   finished_at: string | null;
 }
@@ -111,6 +113,10 @@ export interface Finding {
     evidence?: { path: string; version: "head" | "base"; start_line: number; end_line: number; quote: string }[];
   };
   state: "open" | "dismissed" | "rejected" | "converted" | "fixed" | "outdated";
+  /** Compared with the analysis before this one; null on a PR's first analysis. */
+  change: "new" | "still_open" | "fixed" | null;
+  /** Why it is fixed or still open, when that was re-checked after new commits. */
+  change_reason: string | null;
   /** Below the repository's strictness: hidden unless asked for. */
   below_strictness: boolean;
   /** A contract finding's counterpart in a linked PR. */

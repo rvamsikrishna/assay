@@ -146,6 +146,9 @@ label.block { display: block; margin: 0.5rem 0; }
 .risk-low { background: var(--add-num); color: var(--ok); }
 .update-checks { display: flex; gap: 0.75rem; flex-wrap: wrap; align-items: center; margin: 0 0 0.5rem; }
 .update-checks select { font: inherit; padding: 0.15rem; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); color: var(--fg); }
+.change-new { border-color: var(--medium); color: var(--medium); }
+.change-fixed { border-color: var(--ok); color: var(--ok); }
+.change-reason { margin: 0.15rem 0 0.25rem; }
 .update-badge { border-color: var(--accent); color: var(--accent); }
 .update-notice { border: 1px solid var(--accent); border-radius: 8px; padding: 0.5rem 0.75rem; margin: 0.5rem 0; background: var(--bg-soft); }
 .update-notice p { margin: 0.25rem 0; }

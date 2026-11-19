@@ -87,6 +87,22 @@ def plan_for(session: Session, run: AnalysisRun, snapshot: PrSnapshot) -> Increm
     )
 
 
+def record_changes(session: Session, run: AnalysisRun, snapshot: PrSnapshot) -> None:
+    """What changed since the last finished run, in the run's config.
+
+    Findings are tracked against it in every run ("changes"); a run queued as incremental
+    also reviews only those files again ("incremental").
+    """
+    changes = plan_for(session, run, snapshot)
+    incremental = changes if run.config.get("mode") == "incremental" else None
+    run.kind = "re-analysis" if incremental is not None else "assessment"
+    run.config = {
+        **run.config,
+        "changes": changes.to_json() if changes else None,
+        "incremental": incremental.to_json() if incremental else None,
+    }
+
+
 @dataclass(frozen=True)
 class EarlierResult:
     """An agent's clean result in the baseline run, to build on."""

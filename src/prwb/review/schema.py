@@ -122,6 +122,13 @@ WRITER_SCHEMA = _strict_object(
 
 VERDICT_REASON_SCHEMA = _strict_object({"reason": _STRING})
 
+RECHECK_SCHEMA = _strict_object(
+    {
+        "status": {"type": "string", "enum": ["fixed", "still_present", "unclear"]},
+        "reason": _STRING,
+    }
+)
+
 TRIAGE_SCHEMA = _strict_object(
     {
         "decisions": {
@@ -318,6 +325,11 @@ class TriageDecision(_Model):
     run: bool
     reason: str = ""
     _reason = field_validator("reason", mode="before")(_strip)
+
+
+class RecheckOutput(_Model):
+    status: Literal["fixed", "still_present", "unclear"]
+    reason: str = ""
 
 
 class TriageOutput(_Model):

@@ -29,6 +29,28 @@ describe("Assessment", () => {
     expect(within(screen.getByTestId("agent-database")).getByText("Rule:")).toBeInTheDocument();
   });
 
+  it("lists findings fixed since the last analysis apart, and counts the changes", async () => {
+    const user = userEvent.setup();
+    const base = makeDetail();
+    if (base.done_run === null) throw new Error("fixture has no run");
+    const detail = makeDetail({
+      done_run: { ...base.done_run, tracking: { new: 1, still_open: 2, fixed: 1, rechecked: 3 } },
+      headings: [{ slug: "security", label: "Security risks", state: "findings", reason: "", finding_count: 1, files_examined: [] }],
+      findings: [
+        makeFinding({ id: 1, title: "Still there", change: "still_open" }),
+        makeFinding({ id: 2, title: "Gone now", state: "fixed", change: "fixed", change_reason: "removed" }),
+      ],
+    });
+    render(<Assessment detail={detail} onChanged={vi.fn()} onShowInDiff={vi.fn()} />);
+    expect(screen.getByTestId("tracking")).toHaveTextContent("Since the last analysis: 1 new, 2 still open, 1 fixed.");
+    const fixed = screen.getByTestId("fixed-list");
+    expect(within(fixed).getByText("Fixed since the last analysis (1)")).toBeInTheDocument();
+    await user.click(within(fixed).getByText("Fixed since the last analysis (1)"));
+    expect(within(fixed).getByText("Gone now")).toBeInTheDocument();
+    expect(screen.getAllByText("Gone now")).toHaveLength(1);
+    expect(screen.getByText("Still there")).toBeInTheDocument();
+  });
+
   it("says what a re-analysis checked again and what each check kept", () => {
     const base = makeDetail();
     if (base.done_run === null) throw new Error("fixture has no run");

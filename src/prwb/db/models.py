@@ -552,7 +552,14 @@ class Finding(Base):
     # "start_line", "end_line", "quote", "anchored", "fix_in"}. None for every other finding.
     related: Mapped[dict[str, Any] | None] = mapped_column(JSON)
     fingerprint: Mapped[str] = mapped_column(String(64))
+    # Every fingerprint folded into this finding by merging, its own first. A later run's
+    # finding is the same one when any of these match (pipeline.tracking).
+    fingerprints: Mapped[list[Any]] = mapped_column(default=list, server_default="[]")
     state: Mapped[FindingState] = mapped_column(_enum(FindingState), default=FindingState.OPEN)
+    # Re-analysis only: new, still_open or fixed, compared with the run it built on, and why.
+    change: Mapped[str | None] = mapped_column(String(16))
+    change_reason: Mapped[str | None] = mapped_column(Text)
+    previous_finding_id: Mapped[int | None] = mapped_column(ForeignKey("findings.id"))
     created_at: Mapped[datetime] = mapped_column(default=utcnow)
 
 

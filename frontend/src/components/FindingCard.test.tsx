@@ -20,6 +20,32 @@ describe("FindingCard", () => {
     expect(show).toHaveBeenCalledWith(finding);
   });
 
+  it("marks how a finding changed since the last analysis", () => {
+    const { rerender } = render(<FindingCard finding={makeFinding({ change: "new" })} onChanged={vi.fn()} />);
+    expect(screen.getByText("new")).toHaveAttribute("title", "Not raised by the analysis before this one");
+    rerender(
+      <FindingCard
+        finding={makeFinding({ change: "still_open", change_reason: "re-checked after new commits: still there" })}
+        onChanged={vi.fn()}
+      />,
+    );
+    expect(screen.getByText("still open")).toBeInTheDocument();
+    expect(screen.getByText("re-checked after new commits: still there")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Dismiss" })).toBeInTheDocument();
+  });
+
+  it("cannot dismiss a fixed finding", () => {
+    render(
+      <FindingCard
+        finding={makeFinding({ state: "fixed", change: "fixed", change_reason: "the query uses an allow-list" })}
+        onChanged={vi.fn()}
+      />,
+    );
+    expect(screen.getByText("fixed")).toBeInTheDocument();
+    expect(screen.getByText("the query uses an allow-list")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Dismiss" })).toBeNull();
+  });
+
   it("collapses speculative findings and flags unanchored ones", () => {
     render(
       <FindingCard
