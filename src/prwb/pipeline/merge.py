@@ -270,7 +270,7 @@ def plan_clusters(
         groups = groups[:MAX_GROUPS_PER_CALL]
     request = LlmRequest(
         purpose="merge",
-        model=services.settings.small_model,
+        model=services.model("small"),
         system=[SystemBlock(MERGE)],
         user=json.dumps(merge_payload(groups), indent=1),
         schema=MERGE_SCHEMA,

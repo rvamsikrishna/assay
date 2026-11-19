@@ -10,7 +10,7 @@ from pathlib import Path
 from sqlalchemy.orm import Session, sessionmaker
 
 from prwb import secrets
-from prwb.app_settings import model_source
+from prwb.app_settings import model_choices, model_source
 from prwb.config import GITHUB_WEB_URL, Settings
 from prwb.db.engine import make_engine, make_session_factory, migrate
 from prwb.git.mirror import Mirror
@@ -54,6 +54,17 @@ class Services:
     remote_url: Callable[[str, str], str]
     git_env: Callable[[str], dict[str, str]]
     events: ChangeFeed
+
+    def model(self, role: str) -> str:
+        """The model for a role: the user's choice in the app, else the default from settings.
+
+        small, specialist or verifier (app_settings.MODEL_ROLES).
+        """
+        with self.sessions() as session:
+            chosen = model_choices(session).get(role)
+        if chosen:
+            return chosen
+        return str(getattr(self.settings, f"{role}_model"))
 
     def mirror_path(self, owner: str, repo: str) -> Path:
         return self.settings.mirrors_dir / owner.lower() / f"{repo.lower()}.git"

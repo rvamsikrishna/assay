@@ -26,6 +26,7 @@ import type {
   Side,
   UpdateSettings,
   ModelSource,
+  ModelsView,
   DismissalRuleView,
   NewRule,
 } from "./types";
@@ -224,6 +225,12 @@ export const rulesApi = {
   update: (id: number, changes: { enabled?: boolean; path_glob?: string; pattern?: string; reason?: string }) =>
     request<DismissalRuleView>("PATCH", `/api/rules/${id}`, changes),
   remove: (id: number) => request<unknown>("DELETE", `/api/rules/${id}`),
+};
+
+export const modelsApi = {
+  get: () => request<ModelsView>("GET", "/api/settings/models"),
+  /** By role; null goes back to the default. */
+  save: (models: Record<string, string | null>) => request<ModelsView>("PUT", "/api/settings/models", { models }),
 };
 
 export const modelSourceApi = {

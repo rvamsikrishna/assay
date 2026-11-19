@@ -139,7 +139,7 @@ def generate_drafts(services: Services, run_id: int) -> None:
     ]
     request = LlmRequest(
         purpose="write_review",
-        model=services.settings.specialist_model,
+        model=services.model("specialist"),
         system=[SystemBlock(SHARED_PREAMBLE + "\n" + pack.text, cache=True), SystemBlock(WRITER)],
         user="\n".join(
             part

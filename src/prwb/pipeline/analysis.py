@@ -155,9 +155,9 @@ def queue_analysis(
             "cost_cap": limits.cap_usd,
             "ask_above": limits.ask_above_usd,
             "models": {
-                "review": settings.specialist_model,
-                "small": settings.small_model,
-                "verifier": settings.verifier_model,
+                "review": services.model("specialist"),
+                "small": services.model("small"),
+                "verifier": services.model("verifier"),
             },
             "effort": settings.review_effort,
             "mode": "full" if full else "incremental",
@@ -226,9 +226,9 @@ def _waits_for_approval(services: Services, run_id: int) -> bool:
     guess = estimate(
         len(pack.text),
         sum(1 for d in decided if d.run) + len(candidates),
-        specialist_model=settings.specialist_model,
-        verifier_model=settings.verifier_model,
-        small_model=settings.small_model,
+        specialist_model=services.model("specialist"),
+        verifier_model=services.model("verifier"),
+        small_model=services.model("small"),
         max_verifications=settings.max_verifications,
     )
     waits = ask_above is not None and guess.usd > float(ask_above)
@@ -422,7 +422,7 @@ def stage_explain(services: Services, run_id: int) -> None:
     pack = context_pack_for(services, view)
     request = LlmRequest(
         purpose="explain",
-        model=services.settings.specialist_model,
+        model=services.model("specialist"),
         system=[
             SystemBlock(SHARED_PREAMBLE + "\n" + pack.text, cache=True),
             SystemBlock(EXPLAINER),
@@ -821,7 +821,7 @@ def _verdict_sentence(
     }
     request = LlmRequest(
         purpose="verdict_reason",
-        model=services.settings.small_model,
+        model=services.model("small"),
         system=[SystemBlock(VERDICT_REASON)],
         user=json.dumps(payload, indent=1),
         schema=VERDICT_REASON_SCHEMA,

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import asdict, dataclass
 from typing import Any, Final
 
@@ -15,6 +16,11 @@ MODEL_SOURCE_KEY: Final = "model_source"
 # Where model requests go: the Claude API with the user's Anthropic key, or the user's own
 # installed Claude Code, signed in with their own Claude subscription (llm.claude_code).
 MODEL_SOURCES: Final = ("api", "claude_code")
+MODELS_KEY: Final = "models"
+# The model for each role, when the user chose one: small (triage, merging, re-checks,
+# verdict sentences), specialist (agents, explanations, diagrams, chat, drafts) and verifier.
+MODEL_ROLES: Final = ("small", "specialist", "verifier")
+_MODEL_ID: Final = re.compile(r"^claude-[a-z0-9][a-z0-9.-]{1,60}$")
 MAX_POLL_MINUTES: Final = 24 * 60
 MAX_CAP_USD: Final = 100.0
 
@@ -106,3 +112,37 @@ def save_model_source(session: Session, source: str) -> str:
         row.value = {"source": source}
     session.flush()
     return source
+
+
+def model_choices(session: Session) -> dict[str, str]:
+    """The models the user chose, by role; roles left at the default are absent."""
+    row = session.get(AppSetting, MODELS_KEY)
+    if row is None:
+        return {}
+    return {
+        role: str(model)
+        for role, model in row.value.items()
+        if role in MODEL_ROLES and isinstance(model, str) and _MODEL_ID.fullmatch(model)
+    }
+
+
+def save_model_choices(session: Session, choices: dict[str, str | None]) -> dict[str, str]:
+    """Set a model per role; an empty value goes back to the default."""
+    saved = model_choices(session)
+    for role, model in choices.items():
+        if role not in MODEL_ROLES:
+            raise SettingsError(f"unknown role {role!r}")
+        value = (model or "").strip()
+        if not value:
+            saved.pop(role, None)
+        elif not _MODEL_ID.fullmatch(value):
+            raise SettingsError(f"{value!r} is not a Claude model id, such as claude-sonnet-5-5")
+        else:
+            saved[role] = value
+    row = session.get(AppSetting, MODELS_KEY)
+    if row is None:
+        session.add(AppSetting(key=MODELS_KEY, value=saved))
+    else:
+        row.value = saved
+    session.flush()
+    return saved

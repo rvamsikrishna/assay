@@ -394,6 +394,14 @@ export interface NewRule {
   reason: string;
 }
 
+export type ModelRole = "small" | "specialist" | "verifier";
+
+/** The model for each role (GET /api/settings/models). */
+export interface ModelsView {
+  roles: Record<ModelRole, { model: string; default: string; chosen: boolean }>;
+  suggestions: string[];
+}
+
 /** Where model requests go: an Anthropic API key, or the user's own Claude Code. */
 export interface ModelSource {
   source: "api" | "claude_code";

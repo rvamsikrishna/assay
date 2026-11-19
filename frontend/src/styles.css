@@ -344,3 +344,6 @@ button.danger { color: var(--high); }
 .flow-edge-added .react-flow__edge-path { stroke: var(--ok); }
 .flow-edge-removed .react-flow__edge-path { stroke: var(--high); }
 .flow-clickable { cursor: pointer; }
+.models-form { margin-top: 0.75rem; display: grid; gap: 0.4rem; max-width: 46rem; }
+.model-row { display: flex; justify-content: space-between; gap: 1rem; align-items: center; flex-wrap: wrap; }
+.model-row input { min-width: 16rem; font: inherit; padding: 0.2rem 0.4rem; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); color: var(--fg); }

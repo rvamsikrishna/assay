@@ -159,7 +159,7 @@ def answer(services: Services, conversation_id: int) -> None:
             history = _history(session, conversation_id)
         request = ToolTurnRequest(
             purpose="chat",
-            model=services.settings.specialist_model,
+            model=services.model("specialist"),
             system=system,
             messages=history,
             tools=TOOL_DEFINITIONS,
@@ -272,7 +272,7 @@ def _answer_through_claude_code(
         prompt = transcript_prompt(_history(session, conversation_id))
     task = ToolTask(
         purpose="chat",
-        model=services.settings.specialist_model,
+        model=services.model("specialist"),
         system=system,
         prompt=prompt,
         tools=TOOL_DEFINITIONS,

@@ -139,7 +139,7 @@ def agents(session: SessionDep, services: ServicesDep) -> dict[str, Any]:
         "misses": dict(report.misses),
         "template": AGENT_TEMPLATE,
         "models": list(KNOWN_MODELS),
-        "default_model": services.settings.specialist_model,
+        "default_model": services.model("specialist"),
         "pr_agent": {
             "installed": pragent.installed_version(services.settings.data_dir)
             if services.settings.pr_agent_command is None

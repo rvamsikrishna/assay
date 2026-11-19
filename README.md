@@ -59,9 +59,10 @@ Settings → Model chooses where model requests go:
   of your Claude Code settings or CLAUDE.md; chat and verification read code through the app's
   own read-only tools, served to it over a local MCP endpoint. The app never sees your Claude
   credentials. Calls count against your plan's usage limits, and the costs shown are Claude
-  Code's estimates. Install Claude Code, sign in once with `claude`, keep it current with
-  `claude update` (new models need a recent version), and press **Test**, which tries each
-  model the app uses.
+  Code's estimates. Install Claude Code, sign in once with `claude`, and press **Test**, which
+  tries each model the app uses. Newer models need a newer Claude Code: if yours rejects one,
+  pick another for that role under **Models** (small tasks, reviewers, verification), such as
+  `claude-sonnet-5-5` for verification.
 
 ## Optional: PR-Agent
 

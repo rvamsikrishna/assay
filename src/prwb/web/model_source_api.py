@@ -9,7 +9,14 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
 from prwb import secrets
-from prwb.app_settings import SettingsError, model_source, save_model_source
+from prwb.app_settings import (
+    MODEL_ROLES,
+    SettingsError,
+    model_choices,
+    model_source,
+    save_model_choices,
+    save_model_source,
+)
 from prwb.llm.gateway import LlmError, LlmRequest, SystemBlock
 from prwb.secrets import SecretKind, SecretRef
 from prwb.services import Services
@@ -23,6 +30,21 @@ _TEST_SCHEMA = {
     "required": ["ok"],
     "additionalProperties": False,
 }
+
+
+# Offered in the form; any Claude model id can be typed.
+SUGGESTED_MODELS = (
+    "claude-haiku-5-5",
+    "claude-sonnet-5-5",
+    "claude-opus-5-5",
+    "claude-opus-5",
+    "claude-fable-5-1",
+)
+
+
+class ModelsBody(BaseModel):
+    # By role; empty goes back to the default.
+    models: dict[str, str | None]
 
 
 class ModelSourceBody(BaseModel):
@@ -63,10 +85,7 @@ def test_model_source(services: ServicesDep) -> dict[str, Any]:
     A missing login or key shows up now rather than mid-analysis, and so does a model the
     installed Claude Code is too old for.
     """
-    settings = services.settings
-    models = list(
-        dict.fromkeys([settings.small_model, settings.specialist_model, settings.verifier_model])
-    )
+    models = list(dict.fromkeys(services.model(role) for role in MODEL_ROLES))
     results: list[dict[str, Any]] = []
     for model in models:
         request = LlmRequest(
@@ -90,3 +109,36 @@ def test_model_source(services: ServicesDep) -> dict[str, Any]:
             }
         )
     return {"ok": all(r["ok"] for r in results), "models": results}
+
+
+def _models(services: Services) -> dict[str, Any]:
+    with services.sessions() as session:
+        chosen = model_choices(session)
+    return {
+        "roles": {
+            role: {
+                "model": services.model(role),
+                "default": str(getattr(services.settings, f"{role}_model")),
+                "chosen": role in chosen,
+            }
+            for role in MODEL_ROLES
+        },
+        "suggestions": list(SUGGESTED_MODELS),
+    }
+
+
+@router.get("/settings/models")
+def get_models(services: ServicesDep) -> dict[str, Any]:
+    """The model for each role: the user's choice, or the default."""
+    return _models(services)
+
+
+@router.put("/settings/models")
+def put_models(body: ModelsBody, session: SessionDep, services: ServicesDep) -> dict[str, Any]:
+    try:
+        save_model_choices(session, body.models)
+    except SettingsError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    session.commit()
+    services.events.bump()
+    return _models(services)

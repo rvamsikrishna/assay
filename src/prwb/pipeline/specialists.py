@@ -218,7 +218,7 @@ def triage_decisions(
     """Ask the small model; any agent it does not decide on runs, to be safe."""
     request = LlmRequest(
         purpose="triage",
-        model=services.settings.small_model,
+        model=services.model("small"),
         system=[SystemBlock(TRIAGE)],
         user=json.dumps(payload, indent=1),
         schema=TRIAGE_SCHEMA,
@@ -567,7 +567,7 @@ def agent_request(
         system.append(SystemBlock(extra))
     return LlmRequest(
         purpose=purpose or f"review:{agent.slug}",
-        model=agent.model_override or services.settings.specialist_model,
+        model=agent.model_override or services.model("specialist"),
         system=system,
         user=REVIEW_TASK,
         schema=CONTRACT_REVIEW_SCHEMA if agent.slug == CONTRACT_SLUG else AGENT_REVIEW_SCHEMA,
@@ -708,7 +708,7 @@ def run_pr_agent(
         api_key = secrets.get_anthropic_api_key()
     except SecretError as exc:
         raise pragent.PrAgentError(str(exc)) from exc
-    model = agent.model_override or services.settings.specialist_model
+    model = agent.model_override or services.model("specialist")
     files = [f for f in view.files if f.path in set(included)]
     result, cost = pragent.review(
         command,

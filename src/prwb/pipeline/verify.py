@@ -147,7 +147,7 @@ def ask_verifier(
     for round_number in range(MAX_ROUNDS):
         request = ToolTurnRequest(
             purpose="verify",
-            model=services.settings.verifier_model,
+            model=services.model("verifier"),
             system=system,
             messages=messages,
             tools=TOOL_DEFINITIONS,
@@ -200,7 +200,7 @@ def _ask_through_claude_code(
     on_start()
     task = ToolTask(
         purpose="verify",
-        model=services.settings.verifier_model,
+        model=services.model("verifier"),
         system=system,
         prompt=brief,
         tools=TOOL_DEFINITIONS,
@@ -347,7 +347,7 @@ def _verify_and_store(
         finding = session.get(Finding, finding_id)
         if finding is not None:
             apply_outcome(
-                finding, outcome, view.files_by_path, read_lines, services.settings.verifier_model
+                finding, outcome, view.files_by_path, read_lines, services.model("verifier")
             )
 
 

@@ -259,7 +259,7 @@ def recheck_payload(item: _Earlier, changes_diff: str, current: list[str] | None
 def ask_recheck(services: Services, run_id: int, user: str) -> Recheck:
     request = LlmRequest(
         purpose="recheck",
-        model=services.settings.small_model,
+        model=services.model("small"),
         system=[SystemBlock(RECHECK)],
         user=user,
         schema=RECHECK_SCHEMA,
