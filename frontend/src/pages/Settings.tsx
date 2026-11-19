@@ -1,6 +1,7 @@
 import { useState } from "react";
 
 import { contextApi, relatedApi, spendingApi } from "../api";
+import { IntakeForm } from "../components/IntakeForm";
 import { ModelsForm } from "../components/ModelsForm";
 import { ModelSourceForm } from "../components/ModelSourceForm";
 import { NotesEditor } from "../components/NotesEditor";
@@ -126,6 +127,10 @@ export function Settings({ version }: { version: number }) {
         <h2>Model</h2>
         <ModelSourceForm version={version} />
         <ModelsForm version={version} />
+      </section>
+      <section>
+        <h2>Review requests</h2>
+        <IntakeForm version={version} />
       </section>
       <section>
         <h2>Workspace notes</h2>

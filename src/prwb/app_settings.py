@@ -21,6 +21,10 @@ MODELS_KEY: Final = "models"
 # verdict sentences), specialist (agents, explanations, diagrams, chat, drafts) and verifier.
 MODEL_ROLES: Final = ("small", "specialist", "verifier")
 _MODEL_ID: Final = re.compile(r"^claude-[a-z0-9][a-z0-9.-]{1,60}$")
+INTAKE_KEY: Final = "intake"
+INTAKE_STATUS_KEY: Final = "intake_status"
+_REPO_NAME: Final = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,38})/[a-z0-9._-]{1,100}$")
+MAX_INTAKE_REPOS: Final = 100
 MAX_POLL_MINUTES: Final = 24 * 60
 MAX_CAP_USD: Final = 100.0
 
@@ -94,6 +98,66 @@ def save_updates_settings(session: Session, poll_minutes: int) -> Updates:
         row.value = value.to_json()
     session.flush()
     return value
+
+
+@dataclass(frozen=True)
+class Intake:
+    # Take in open PRs where your review is requested, at each check for new commits, and
+    # queue an analysis of each. Off until you turn it on: it spends without you asking.
+    enabled: bool = False
+    # Only these repositories ("owner/name", lowercase); empty means any your tokens can read.
+    repos: tuple[str, ...] = ()
+
+    def to_json(self) -> dict[str, Any]:
+        return {"enabled": self.enabled, "repos": list(self.repos)}
+
+
+def intake_settings(session: Session) -> Intake:
+    row = session.get(AppSetting, INTAKE_KEY)
+    if row is None:
+        return Intake()
+    repos = row.value.get("repos", [])
+    return Intake(
+        enabled=bool(row.value.get("enabled", False)),
+        repos=tuple(str(r) for r in repos) if isinstance(repos, list) else (),
+    )
+
+
+def save_intake_settings(session: Session, enabled: bool, repos: list[str]) -> Intake:
+    cleaned: list[str] = []
+    for raw in repos:
+        name = raw.strip().removeprefix("https://github.com/").strip("/").lower()
+        if not name:
+            continue
+        if not _REPO_NAME.fullmatch(name):
+            raise SettingsError(f"{raw.strip()!r} is not a repository as owner/name")
+        if name not in cleaned:
+            cleaned.append(name)
+    if len(cleaned) > MAX_INTAKE_REPOS:
+        raise SettingsError(f"List at most {MAX_INTAKE_REPOS} repositories.")
+    value = Intake(enabled, tuple(cleaned))
+    row = session.get(AppSetting, INTAKE_KEY)
+    if row is None:
+        session.add(AppSetting(key=INTAKE_KEY, value=value.to_json()))
+    else:
+        row.value = value.to_json()
+    session.flush()
+    return value
+
+
+def intake_status(session: Session) -> dict[str, Any] | None:
+    """What the last intake did (prwb.intake), or None before the first one."""
+    row = session.get(AppSetting, INTAKE_STATUS_KEY)
+    return dict(row.value) if row is not None else None
+
+
+def save_intake_status(session: Session, status: dict[str, Any]) -> None:
+    row = session.get(AppSetting, INTAKE_STATUS_KEY)
+    if row is None:
+        session.add(AppSetting(key=INTAKE_STATUS_KEY, value=status))
+    else:
+        row.value = status
+    session.flush()
 
 
 def model_source(session: Session) -> str:

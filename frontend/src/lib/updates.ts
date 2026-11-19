@@ -1,4 +1,4 @@
-import type { PrUpdate } from "../types";
+import type { IntakeStatus, PrUpdate } from "../types";
 
 function plural(count: number, word: string): string {
   return `${count} ${word}${count === 1 ? "" : "s"}`;
@@ -41,4 +41,23 @@ export function rangeDiffSummary(counts: Record<string, number>): string {
     .filter((key) => (counts[key] ?? 0) > 0)
     .map((key) => `${counts[key]} ${key}`);
   return parts.length > 0 ? `Commits: ${parts.join(", ")}` : "No commits to pair";
+}
+
+const SKIPPED: Record<string, string> = {
+  known: "already here",
+  draft: "draft",
+  not_listed: "not in your list",
+  no_token: "no token for the owner",
+  later: "left for the next check",
+};
+
+/** One line on what the last intake did. */
+export function intakeSummary(status: IntakeStatus): string {
+  const when = new Date(status.checked_at).toLocaleString();
+  const skipped = Object.entries(status.skipped)
+    .filter(([, count]) => (count ?? 0) > 0)
+    .map(([reason, count]) => `${count ?? 0} ${SKIPPED[reason] ?? reason}`);
+  const added =
+    status.added.length > 0 ? `added ${status.added.map((a) => `${a.repo}#${a.number}`).join(", ")}` : "added none";
+  return `Last looked ${when}: ${plural(status.found, "request")}, ${added}${skipped.length > 0 ? ` (${skipped.join(", ")})` : ""}.`;
 }

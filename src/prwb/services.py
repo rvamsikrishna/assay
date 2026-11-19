@@ -54,6 +54,8 @@ class Services:
     remote_url: Callable[[str, str], str]
     git_env: Callable[[str], dict[str, str]]
     events: ChangeFeed
+    # Owners with a GitHub token stored (prwb.secrets), for automatic intake.
+    github_owners: Callable[[], list[str]] = secrets.github_owners
 
     def model(self, role: str) -> str:
         """The model for a role: the user's choice in the app, else the default from settings.

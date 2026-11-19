@@ -94,6 +94,10 @@ class FakeGitHub:
         self.job_logs: dict[int, str] = {}
         # The rollup state by commit SHA (SUCCESS, FAILURE, PENDING...), for GraphQL.
         self.rollup: dict[str, str] = {}
+        # GET /search/issues: the PRs requesting the token owner's review (search items), and
+        # the queries asked. None answers like a token GitHub refuses to search with.
+        self.review_requests: list[dict[str, Any]] | None = []
+        self.searches: list[str] = []
 
     def writes(self) -> list[RecordedRequest]:
         """Requests that change something. GraphQL queries are reads, sent as POST."""
@@ -176,12 +180,23 @@ class FakeGitHub:
         """GraphQL, log storage, refused check runs and GitHub Actions; None for the rest."""
         if path == "/graphql" and request.method == "POST":
             return self._graphql(body or {})
+        if path == "/search/issues":
+            return self._search(request)
         if request.url.host == "storage.example":
             job_id = int(path.rsplit("/", 1)[1])
             return httpx2.Response(200, text=self.job_logs.get(job_id, ""))
         if path.endswith("/check-runs") and self.checks_refused:
             return httpx2.Response(403, json={"message": "Resource not accessible"})
         return self._actions(request, path)
+
+    def _search(self, request: httpx2.Request) -> httpx2.Response:
+        self.searches.append(request.url.params.get("q", ""))
+        if self.review_requests is None:
+            return httpx2.Response(403, json={"message": "Resource not accessible"})
+        items = self.review_requests
+        return httpx2.Response(
+            200, json={"total_count": len(items), "incomplete_results": False, "items": items}
+        )
 
     def _actions(self, request: httpx2.Request, path: str) -> httpx2.Response | None:
         """GitHub Actions endpoints, or None when the path is not one."""

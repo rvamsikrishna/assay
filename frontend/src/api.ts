@@ -27,6 +27,7 @@ import type {
   UpdateSettings,
   ModelSource,
   ModelsView,
+  IntakeSettings,
   DismissalRuleView,
   NewRule,
 } from "./types";
@@ -225,6 +226,12 @@ export const rulesApi = {
   update: (id: number, changes: { enabled?: boolean; path_glob?: string; pattern?: string; reason?: string }) =>
     request<DismissalRuleView>("PATCH", `/api/rules/${id}`, changes),
   remove: (id: number) => request<unknown>("DELETE", `/api/rules/${id}`),
+};
+
+export const intakeApi = {
+  get: () => request<IntakeSettings>("GET", "/api/settings/intake"),
+  save: (settings: { enabled: boolean; repos: string[] }) =>
+    request<IntakeSettings>("PUT", "/api/settings/intake", settings),
 };
 
 export const modelsApi = {

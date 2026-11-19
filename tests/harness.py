@@ -307,6 +307,7 @@ class Harness:
             remote_url=lambda _owner, _repo: str(self.remote.path),
             git_env=lambda _owner: {},
             events=ChangeFeed(),
+            github_owners=lambda: [OWNER],
         )
 
     @property

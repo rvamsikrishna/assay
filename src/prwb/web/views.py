@@ -124,6 +124,7 @@ def pr_summary(
         "update": update_view(pr.update_info),
         "checked_at": _time(pr.checked_at),
         "check_error": pr.check_error,
+        "intake_at": _time(pr.intake_at),
     }
 
 

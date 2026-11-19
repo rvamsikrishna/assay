@@ -18,6 +18,7 @@ from prwb.chat.conversation import CHAT_JOB, answer
 from prwb.db.engine import session_scope
 from prwb.db.models import Job, JobStatus
 from prwb.db.types import utcnow
+from prwb.intake import take_in
 from prwb.pipeline.analysis import ANALYSE_JOB, run_analysis
 from prwb.pipeline.drafts import GENERATE_JOB, generate_drafts
 from prwb.pipeline.trial import TRIAL_JOB, run_trial
@@ -29,12 +30,20 @@ log = logging.getLogger(__name__)
 MAX_ATTEMPTS = 3
 Handler = Callable[[Services, dict[str, Any]], None]
 
+
+def _check(services: Services, payload: dict[str, Any]) -> None:
+    """Check PRs for new commits; a check of every PR also takes in new review requests."""
+    run_check_job(services, payload)
+    if payload.get("pr_ids") is None:
+        take_in(services)
+
+
 DEFAULT_HANDLERS: dict[str, Handler] = {
     ANALYSE_JOB: lambda services, payload: run_analysis(services, int(payload["run_id"])),
     GENERATE_JOB: lambda services, payload: generate_drafts(services, int(payload["run_id"])),
     CHAT_JOB: lambda services, payload: answer(services, int(payload["conversation_id"])),
     TRIAL_JOB: lambda services, payload: run_trial(services, int(payload["trial_id"])),
-    CHECK_JOB: run_check_job,
+    CHECK_JOB: _check,
 }
 
 

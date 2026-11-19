@@ -1,14 +1,23 @@
-"""Change tracking over HTTP: check PRs for new commits now, and how often to check."""
+"""Change tracking over HTTP: check PRs for new commits now, how often, and intake."""
 
 from __future__ import annotations
 
 from typing import Any
 
 from fastapi import APIRouter, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
+from sqlalchemy.orm import Session
 
-from prwb.app_settings import SettingsError, save_updates_settings, updates_settings
+from prwb.app_settings import (
+    SettingsError,
+    intake_settings,
+    intake_status,
+    save_intake_settings,
+    save_updates_settings,
+    updates_settings,
+)
 from prwb.db.models import PullRequest
+from prwb.secrets import SecretError
 from prwb.updates import queue_check
 from prwb.web.api import NotifyDep, ServicesDep, SessionDep
 
@@ -17,6 +26,11 @@ router = APIRouter(prefix="/api")
 
 class UpdatesBody(BaseModel):
     poll_minutes: int
+
+
+class IntakeBody(BaseModel):
+    enabled: bool
+    repos: list[str] = Field(default_factory=list, max_length=500)
 
 
 @router.post("/prs/check")
@@ -45,6 +59,42 @@ def check_one(
 @router.get("/settings/updates")
 def get_updates(session: SessionDep) -> dict[str, Any]:
     return updates_settings(session).to_json()
+
+
+def _intake_view(session: Session, services: ServicesDep) -> dict[str, Any]:
+    try:
+        owners = sorted({owner.lower() for owner in services.github_owners()})
+    except SecretError:  # the credential store could not be read
+        owners = []
+    return {
+        **intake_settings(session).to_json(),
+        "owners": owners,
+        "status": intake_status(session),
+    }
+
+
+@router.get("/settings/intake")
+def get_intake(session: SessionDep, services: ServicesDep) -> dict[str, Any]:
+    """Automatic intake of PRs requesting your review, with what the last one did."""
+    return _intake_view(session, services)
+
+
+@router.put("/settings/intake")
+def put_intake(
+    body: IntakeBody, session: SessionDep, services: ServicesDep, notify: NotifyDep
+) -> dict[str, Any]:
+    try:
+        saved = save_intake_settings(session, body.enabled, body.repos)
+    except SettingsError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    if saved.enabled:
+        # Look now rather than at the next scheduled check.
+        queue_check(session)
+    session.commit()
+    if saved.enabled:
+        notify()
+    services.events.bump()
+    return _intake_view(session, services)
 
 
 @router.put("/settings/updates")

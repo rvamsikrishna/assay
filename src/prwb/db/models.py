@@ -211,6 +211,8 @@ class PullRequest(Base):
     check_error: Mapped[str | None] = mapped_column(Text)
     # None when nothing changed; see updates.UpdateInfo for the shape.
     update_info: Mapped[dict[str, Any] | None] = mapped_column(JSON)
+    # When automatic intake added the PR because your review was requested (prwb.intake).
+    intake_at: Mapped[datetime | None]
     created_at: Mapped[datetime] = mapped_column(default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(default=utcnow, onupdate=utcnow)
 

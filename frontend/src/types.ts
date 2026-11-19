@@ -82,6 +82,8 @@ export interface PrSummary {
   /** Last time the app looked for new commits; null before the first check. */
   checked_at: string | null;
   check_error: string | null;
+  /** When the app added it because your review was requested; null if you added it. */
+  intake_at: string | null;
 }
 
 export interface Finding {
@@ -413,6 +415,25 @@ export interface ModelSource {
 export interface UpdateSettings {
   /** How often open PRs are checked for new commits; 0 means never. */
   poll_minutes: number;
+}
+
+export interface IntakeStatus {
+  checked_at: string;
+  /** Open PRs requesting your review that the search returned. */
+  found: number;
+  added: { pr_id: number; run_id: number; repo: string; number: number }[];
+  /** Why the others were not added: known, draft, not_listed, no_token, later. */
+  skipped: Partial<Record<string, number>>;
+  errors: string[];
+}
+
+export interface IntakeSettings {
+  enabled: boolean;
+  /** owner/name; empty means every repository your tokens can read. */
+  repos: string[];
+  /** Owners with a GitHub token: the search runs once with each. */
+  owners: string[];
+  status: IntakeStatus | null;
 }
 
 export interface CostReport {

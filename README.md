@@ -64,6 +64,15 @@ Settings → Model chooses where model requests go:
   pick another for that role under **Models** (small tasks, reviewers, verification), such as
   `claude-sonnet-5-5` for verification.
 
+## New commits and review requests
+
+While `serve` runs, the app checks open PRs for new commits every 5 minutes (set on the
+dashboard; "never" turns it off). Settings → Review requests can also add PRs where your review
+is requested, searched once per owner with that owner's read token, and queue an analysis of
+each. It is off until you turn it on. At most five PRs are added per check, drafts wait until
+they are ready, PRs already in the app are left alone, and each analysis follows the spending
+limits. You can limit it to a list of repositories.
+
 ## Optional: PR-Agent
 
 PR-Agent can run as one more agent, a second opinion whose findings are merged with the others.

@@ -280,6 +280,11 @@ export function Dashboard({ version }: { version: number }) {
                       {pr.title || "(not fetched yet)"}
                     </a>
                     {pr.state !== "open" && <span className="badge">{pr.state}</span>}
+                    {pr.intake_at && (
+                      <span className="badge" title="Added automatically: your review was requested">
+                        review requested
+                      </span>
+                    )}
                     {pr.update && (
                       <span
                         className="badge update-badge"
