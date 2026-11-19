@@ -11,6 +11,7 @@ import { Markdown } from "../components/Markdown";
 import { Overview } from "../components/Overview";
 import { Related } from "../components/Related";
 import { ReviewPanel } from "../components/ReviewPanel";
+import { UpdateNotice } from "../components/UpdateNotice";
 import { inView } from "../lib/format";
 import { navigate, useResource } from "../lib/hooks";
 import { useKeys } from "../lib/keys";
@@ -56,6 +57,15 @@ export function PrPage({ prId, version }: { prId: number; version: number }) {
     if (finding.path && finding.end_line !== null) {
       setFocus({ path: finding.path, side: finding.side ?? "RIGHT", line: finding.end_line, nonce: Date.now() });
       setTab("changes");
+    }
+  };
+
+  const checkNow = async (): Promise<void> => {
+    setActionError(null);
+    try {
+      await api.checkPr(prId);
+    } catch (err: unknown) {
+      setActionError(err instanceof Error ? err.message : String(err));
     }
   };
 
@@ -127,6 +137,12 @@ export function PrPage({ prId, version }: { prId: number; version: number }) {
             ))}
           </ul>
         )}
+        {pr.update && <UpdateNotice update={pr.update} working={working} onReanalyse={() => void reanalyse()} />}
+        {pr.check_error && (
+          <p className="warn small" role="status">
+            Could not check for new commits: {pr.check_error}
+          </p>
+        )}
         {latest?.status === "failed" && <p className="error">Last run failed: {latest.error}</p>}
         {latest?.status === "waiting" && <EstimatePrompt prId={prId} run={latest} onDecided={detail.reload} />}
         {latest?.status === "cancelled" && <p className="muted small">{latest.error}</p>}
@@ -139,6 +155,13 @@ export function PrPage({ prId, version }: { prId: number; version: number }) {
         <div className="actions">
           <button type="button" onClick={() => void reanalyse()} disabled={working}>
             {working ? "Analysing…" : "Re-analyse"}
+          </button>
+          <button
+            type="button"
+            onClick={() => void checkNow()}
+            title={pr.checked_at ? `Last checked ${new Date(pr.checked_at).toLocaleString()}` : "Not checked yet"}
+          >
+            Check for new commits
           </button>
           <ExportButtons prId={prId} />
           {actionError && <span className="error">{actionError}</span>}

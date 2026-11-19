@@ -21,6 +21,26 @@ const plan: ReviewPlanResponse = {
 };
 
 describe("ReviewPanel", () => {
+  it("waits for a ticked draft to come back from the server before previewing", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api, "patchDraft").mockResolvedValue(makeDraft({ state: "selected" }));
+    const preview = vi.spyOn(api, "previewReview").mockResolvedValue(plan);
+    const { rerender } = render(
+      <ReviewPanel detail={makeDetail({ drafts: [makeDraft({ state: "draft" })] })} onChanged={vi.fn()} />,
+    );
+    await user.click(screen.getByLabelText("Include in review"));
+    expect(screen.getByLabelText("Include in review")).toBeChecked();
+    const previewButton = screen.getByRole("button", { name: "Preview what will be sent" });
+    // Saved, but the reload with the new state has not arrived: a preview now would vanish.
+    expect(previewButton).toBeDisabled();
+
+    rerender(<ReviewPanel detail={makeDetail({ drafts: [makeDraft({ state: "selected" })] })} onChanged={vi.fn()} />);
+    expect(previewButton).toBeEnabled();
+    await user.click(previewButton);
+    expect(preview).toHaveBeenCalledOnce();
+    expect(await screen.findByTestId("preview")).toHaveTextContent("1 inline comment");
+  });
+
   it("cannot post before a preview, and posts exactly what was previewed", async () => {
     const user = userEvent.setup();
     const previewSpy = vi.spyOn(api, "previewReview").mockResolvedValue(plan);

@@ -22,6 +22,7 @@ from prwb.pipeline.analysis import ANALYSE_JOB, run_analysis
 from prwb.pipeline.drafts import GENERATE_JOB, generate_drafts
 from prwb.pipeline.trial import TRIAL_JOB, run_trial
 from prwb.services import Services
+from prwb.updates import CHECK_JOB, run_check_job
 
 log = logging.getLogger(__name__)
 
@@ -33,6 +34,7 @@ DEFAULT_HANDLERS: dict[str, Handler] = {
     GENERATE_JOB: lambda services, payload: generate_drafts(services, int(payload["run_id"])),
     CHAT_JOB: lambda services, payload: answer(services, int(payload["conversation_id"])),
     TRIAL_JOB: lambda services, payload: run_trial(services, int(payload["trial_id"])),
+    CHECK_JOB: run_check_job,
 }
 
 

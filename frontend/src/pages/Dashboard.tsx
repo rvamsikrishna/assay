@@ -1,9 +1,10 @@
 import { useState } from "react";
 
-import { api } from "../api";
+import { api, updatesApi } from "../api";
 import { RiskBadge, RunState, SeverityCounts, VerdictBadge } from "../components/Badges";
 import { errorMessage } from "../lib/format";
 import { navigate, useResource } from "../lib/hooks";
+import { updateLabel } from "../lib/updates";
 import {
   DEFAULT_FILTERS,
   visiblePrs,
@@ -41,6 +42,72 @@ function StatusCell({ pr, onChanged }: { pr: PrSummary; onChanged: () => void })
       </select>
       {error && <div className="error small">{error}</div>}
     </>
+  );
+}
+
+const POLL_CHOICES = [0, 5, 15, 30, 60] as const;
+
+function latestCheck(prs: PrSummary[]): string | null {
+  const times = prs.map((pr) => pr.checked_at).filter((t): t is string => t !== null);
+  return times.length > 0 ? times.reduce((a, b) => (Date.parse(a) > Date.parse(b) ? a : b)) : null;
+}
+
+/** "Check now", and how often the app checks open PRs for new commits by itself. */
+function UpdateChecks({ prs, version }: { prs: PrSummary[]; version: number }) {
+  const settings = useResource(() => updatesApi.get(), String(version));
+  const [error, setError] = useState<string | null>(null);
+  const [asked, setAsked] = useState(false);
+  const last = latestCheck(prs);
+  const minutes = settings.data?.poll_minutes;
+  const choices: number[] = [...POLL_CHOICES];
+  if (minutes !== undefined && !choices.includes(minutes)) choices.push(minutes);
+
+  const checkNow = (): void => {
+    setError(null);
+    api.checkAll().then(
+      () => {
+        setAsked(true);
+      },
+      (err: unknown) => {
+        setError(errorMessage(err));
+      },
+    );
+  };
+  const save = (value: number): void => {
+    setError(null);
+    updatesApi.save({ poll_minutes: value }).then(settings.reload, (err: unknown) => {
+      setError(errorMessage(err));
+    });
+  };
+
+  return (
+    <div className="update-checks small">
+      <button type="button" onClick={checkNow}>
+        Check for new commits
+      </button>
+      <label>
+        Check automatically{" "}
+        <select
+          aria-label="Check for new commits automatically"
+          value={minutes ?? ""}
+          disabled={minutes === undefined}
+          onChange={(e) => {
+            save(Number(e.target.value));
+          }}
+        >
+          {choices.map((m) => (
+            <option key={m} value={m}>
+              {m === 0 ? "never" : `every ${m} min`}
+            </option>
+          ))}
+        </select>
+      </label>
+      <span className="muted">
+        {asked ? "Checking… " : ""}
+        {last ? `Last checked ${new Date(last).toLocaleTimeString()}` : "Not checked yet"}
+      </span>
+      {error && <span className="error">{error}</span>}
+    </div>
   );
 }
 
@@ -174,6 +241,7 @@ export function Dashboard({ version }: { version: number }) {
             </label>
           </div>
         </div>
+        <UpdateChecks prs={all} version={version} />
         {prs.error && <p className="error">{prs.error}</p>}
         {prs.data && rows.length === 0 && (
           <p className="muted">{all.length === 0 ? "Nothing here yet." : `No pull requests match (${all.length} hidden by filters).`}</p>
@@ -212,6 +280,19 @@ export function Dashboard({ version }: { version: number }) {
                       {pr.title || "(not fetched yet)"}
                     </a>
                     {pr.state !== "open" && <span className="badge">{pr.state}</span>}
+                    {pr.update && (
+                      <span
+                        className="badge update-badge"
+                        title={`${pr.update.file_count} file(s) in the PR change differently since the analysis`}
+                      >
+                        {updateLabel(pr.update)}
+                      </span>
+                    )}
+                    {pr.check_error && (
+                      <span className="badge warn" title={pr.check_error}>
+                        check failed
+                      </span>
+                    )}
                     {pr.run?.status === "failed" && (
                       <div className="error small">
                         {pr.run.error}{" "}

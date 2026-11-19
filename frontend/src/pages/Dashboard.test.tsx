@@ -1,9 +1,9 @@
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { api } from "../api";
-import { makeDetail } from "../test-fixtures";
+import { api, updatesApi } from "../api";
+import { makeDetail, makeUpdate } from "../test-fixtures";
 import type { PrSummary, RunView } from "../types";
 import { Dashboard } from "./Dashboard";
 
@@ -20,6 +20,60 @@ function run(overrides: Partial<RunView>): RunView {
 }
 
 describe("Dashboard", () => {
+  beforeEach(() => {
+    vi.spyOn(updatesApi, "get").mockResolvedValue({ poll_minutes: 5 });
+  });
+
+  it("marks PRs that changed since their analysis, and ones that could not be checked", async () => {
+    vi.spyOn(api, "listPrs").mockResolvedValue([
+      row({ id: 1, title: "Pushed", update: makeUpdate() }),
+      row({ id: 2, title: "Rewritten", update: makeUpdate({ kind: "force_push" }) }),
+      row({ id: 3, title: "Broken", check_error: "GitHub 404 on /repos/acme/shop/pulls/3" }),
+    ]);
+    render(<Dashboard version={0} />);
+    expect(await screen.findByText("2 new commits")).toHaveAttribute(
+      "title",
+      "1 file(s) in the PR change differently since the analysis",
+    );
+    expect(screen.getByText("Force-pushed")).toBeInTheDocument();
+    expect(screen.getByText("check failed")).toHaveAttribute("title", "GitHub 404 on /repos/acme/shop/pulls/3");
+  });
+
+  it("checks for new commits now and sets how often to check", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api, "listPrs").mockResolvedValue([
+      row({ id: 1, checked_at: "2026-11-19T10:00:00+00:00" }),
+      row({ id: 2, checked_at: "2026-11-19T11:00:00+00:00" }),
+      row({ id: 3, checked_at: null }),
+    ]);
+    const checkAll = vi.spyOn(api, "checkAll").mockResolvedValue({ job_id: 4 });
+    const save = vi.spyOn(updatesApi, "save").mockResolvedValue({ poll_minutes: 15 });
+    render(<Dashboard version={0} />);
+    const latest = new Date("2026-11-19T11:00:00+00:00").toLocaleTimeString();
+    expect(await screen.findByText(`Last checked ${latest}`)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Check for new commits" }));
+    expect(checkAll).toHaveBeenCalledOnce();
+    expect(await screen.findByText(/Checking…/)).toBeInTheDocument();
+    const every = screen.getByLabelText("Check for new commits automatically");
+    await vi.waitFor(() => {
+      expect(every).toHaveValue("5");
+    });
+    await user.selectOptions(every, "15");
+    expect(save).toHaveBeenCalledWith({ poll_minutes: 15 });
+  });
+
+  it("shows a poll interval that is not one of the choices, and a failed check", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(updatesApi, "get").mockResolvedValue({ poll_minutes: 7 });
+    vi.spyOn(api, "listPrs").mockResolvedValue([row({ id: 1 })]);
+    vi.spyOn(api, "checkAll").mockRejectedValue(new Error("offline"));
+    render(<Dashboard version={0} />);
+    expect(await screen.findByRole("option", { name: "every 7 min" })).toBeInTheDocument();
+    expect(screen.getByText("Not checked yet")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Check for new commits" }));
+    expect(await screen.findByText("offline")).toBeInTheDocument();
+  });
+
   it("lists PRs to review, riskiest first, and filters them", async () => {
     const user = userEvent.setup();
     vi.spyOn(api, "listPrs").mockResolvedValue([

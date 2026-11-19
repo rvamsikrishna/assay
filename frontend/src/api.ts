@@ -24,6 +24,7 @@ import type {
   ReviewEvent,
   ReviewPlanResponse,
   Side,
+  UpdateSettings,
 } from "./types";
 
 export class ApiError extends Error {
@@ -114,6 +115,8 @@ export const api = {
   exportMarkdown: (id: number) => requestMarkdown(`/api/prs/${id}/export.md`),
   setStatus: (id: number, myStatus: string) => request<unknown>("PATCH", `/api/prs/${id}`, { my_status: myStatus }),
   analyse: (id: number) => request<{ run_id: number }>("POST", `/api/prs/${id}/analyse`),
+  checkPr: (id: number) => request<{ job_id: number }>("POST", `/api/prs/${id}/check`),
+  checkAll: () => request<{ job_id: number }>("POST", "/api/prs/check"),
   getDiff: (id: number, commit: string | null = null) =>
     request<DiffResponse>("GET", `/api/prs/${id}/diff${commit ? `?commit=${commit}` : ""}`),
   getCommits: (id: number) => request<CommitInfo[]>("GET", `/api/prs/${id}/commits`),
@@ -202,6 +205,11 @@ export const spendingApi = {
   save: (spending: Spending) => request<Spending>("PUT", "/api/settings/spending", spending),
   decide: (prId: number, runId: number, choice: "all" | "required" | "skip") =>
     request<{ status: string }>("POST", `/api/prs/${prId}/runs/${runId}/decision`, { choice }),
+};
+
+export const updatesApi = {
+  get: () => request<UpdateSettings>("GET", "/api/settings/updates"),
+  save: (settings: UpdateSettings) => request<UpdateSettings>("PUT", "/api/settings/updates", settings),
 };
 
 export function eventsUrl(since: number): string {

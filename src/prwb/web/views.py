@@ -97,7 +97,36 @@ def pr_summary(
         "updated_at": _time(pr.updated_at),
         "run": run_view(run),
         "job": job,
+        "update": update_view(pr.update_info),
+        "checked_at": _time(pr.checked_at),
+        "check_error": pr.check_error,
     }
+
+
+def update_view(info: dict[str, Any] | None, *, full: bool = False) -> dict[str, Any] | None:
+    """What changed on GitHub since the last analysis (see prwb.updates). The dashboard gets
+    the summary; the PR page also gets the commits and the range-diff."""
+    if not info:
+        return None
+    range_diff = info.get("range_diff")
+    view: dict[str, Any] = {
+        "kind": info["kind"],
+        "from_head": info["from_head"],
+        "to_head": info["to_head"],
+        "from_base_ref": info.get("from_base_ref"),
+        "to_base_ref": info.get("to_base_ref"),
+        "base_moved": bool(info.get("base_moved")),
+        "commit_count": len(info.get("commits", [])),
+        "commit_count_capped": bool(info.get("commit_count_capped")),
+        "file_count": int(info.get("file_count", 0)),
+        "range_diff_counts": range_diff["counts"] if range_diff else None,
+        "detected_at": info.get("detected_at"),
+    }
+    if full:
+        view["commits"] = list(info.get("commits", []))
+        view["files"] = list(info.get("files", []))
+        view["range_diff"] = range_diff
+    return view
 
 
 def list_prs(session: Session) -> list[dict[str, Any]]:
@@ -338,6 +367,7 @@ def pr_detail(session: Session, pr: PullRequest) -> dict[str, Any]:
             "head_ref": pr.head_ref,
             "head_sha": pr.head_sha,
             "last_reviewed_sha": pr.last_reviewed_sha,
+            "update": update_view(pr.update_info, full=True),
             "review_body": pr.review_body,
             "agent_overrides": {
                 "add": list(pr.agent_overrides.get("add", [])),

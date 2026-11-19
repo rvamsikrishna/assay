@@ -144,6 +144,13 @@ label.block { display: block; margin: 0.5rem 0; }
 .risk-high { background: var(--del-num); color: var(--high); }
 .risk-medium { background: var(--select-bg); color: var(--warn); }
 .risk-low { background: var(--add-num); color: var(--ok); }
+.update-checks { display: flex; gap: 0.75rem; flex-wrap: wrap; align-items: center; margin: 0 0 0.5rem; }
+.update-checks select { font: inherit; padding: 0.15rem; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); color: var(--fg); }
+.update-badge { border-color: var(--accent); color: var(--accent); }
+.update-notice { border: 1px solid var(--accent); border-radius: 8px; padding: 0.5rem 0.75rem; margin: 0.5rem 0; background: var(--bg-soft); }
+.update-notice p { margin: 0.25rem 0; }
+.update-notice details { margin: 0.25rem 0; }
+.range-diff { max-height: 24rem; overflow: auto; font-family: var(--code-font); font-size: 0.8rem; background: var(--bg); border: 1px solid var(--border); border-radius: 6px; padding: 0.5rem; white-space: pre; }
 .filters { display: flex; gap: 0.75rem; flex-wrap: wrap; align-items: center; }
 .filters select { font: inherit; padding: 0.25rem; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); color: var(--fg); }
 .sort-button { border: none; background: none; padding: 0; font-weight: 600; color: var(--fg); }

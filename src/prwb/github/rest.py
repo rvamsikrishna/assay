@@ -1,10 +1,14 @@
-"""A small GitHub REST client: auth headers, pagination, retries and error mapping."""
+"""A small GitHub REST client: auth headers, pagination, retries, error mapping and ETags."""
 
 from __future__ import annotations
 
+import hashlib
 import re
+import threading
 import time
+from collections import OrderedDict
 from collections.abc import Callable, Iterator
+from dataclasses import dataclass
 from typing import Any
 
 import httpx2
@@ -16,6 +20,9 @@ _RETRY_STATUSES = {502, 503, 504}
 _MAX_ATTEMPTS = 3
 _MAX_RETRY_WAIT_SECONDS = 60.0
 _TIMEOUT_SECONDS = 30.0
+# Response headers kept with a cached body: enough to page through a cached list.
+_CACHED_HEADERS = ("content-type", "link", "etag")
+CACHE_HIT_HEADER = "x-prwb-cache"
 
 
 class GitHubError(Exception):
@@ -39,6 +46,50 @@ class GitHubRateLimitError(GitHubError):
         self.reset_at = reset_at
 
 
+@dataclass(frozen=True)
+class _Cached:
+    etag: str
+    content: bytes
+    headers: dict[str, str]
+
+
+class EtagCache:
+    """Bodies of earlier GET responses by ETag, shared by every client in the process.
+
+    A conditional request answered with 304 does not count against GitHub's rate limit, which
+    is what makes polling open PRs every few minutes affordable. Entries are keyed by a digest
+    of the token as well as the URL, so one token never sees a body fetched with another.
+    """
+
+    def __init__(self, max_entries: int = 2000) -> None:
+        self._entries: OrderedDict[tuple[str, str], _Cached] = OrderedDict()
+        self._max = max_entries
+        self._lock = threading.Lock()
+        self.hits = 0
+
+    def get(self, key: tuple[str, str]) -> _Cached | None:
+        with self._lock:
+            entry = self._entries.get(key)
+            if entry is not None:
+                self._entries.move_to_end(key)
+            return entry
+
+    def put(self, key: tuple[str, str], entry: _Cached) -> None:
+        with self._lock:
+            self._entries[key] = entry
+            self._entries.move_to_end(key)
+            while len(self._entries) > self._max:
+                self._entries.popitem(last=False)
+
+    def hit(self) -> None:
+        with self._lock:
+            self.hits += 1
+
+    def __len__(self) -> int:
+        with self._lock:
+            return len(self._entries)
+
+
 class GitHubRest:
     def __init__(
         self,
@@ -47,12 +98,15 @@ class GitHubRest:
         http: httpx2.Client | None = None,
         base_url: str = GITHUB_API_URL,
         sleep: Callable[[float], None] = time.sleep,
+        etags: EtagCache | None = None,
     ) -> None:
         self._token = token
         self._http = http if http is not None else httpx2.Client(timeout=_TIMEOUT_SECONDS)
         self._owns_http = http is None
         self._base_url = base_url.rstrip("/")
         self._sleep = sleep
+        self._etags = etags
+        self._token_key = hashlib.sha256(token.encode()).hexdigest()[:16]
 
     def close(self) -> None:
         if self._owns_http:
@@ -83,17 +137,36 @@ class GitHubRest:
         url = path if path.startswith("https://") else f"{self._base_url}{path}"
         if not url.startswith(self._base_url + "/"):
             raise ValueError(f"refusing to send the token to {url!r}")
+        headers = self._headers()
+        cache_key: tuple[str, str] | None = None
+        cached: _Cached | None = None
+        if self._etags is not None and method.upper() == "GET":
+            query = "&".join(f"{k}={v}" for k, v in sorted((params or {}).items()))
+            cache_key = (self._token_key, f"{url}?{query}")
+            cached = self._etags.get(cache_key)
+            if cached is not None:
+                headers["If-None-Match"] = cached.etag
         for attempt in range(1, _MAX_ATTEMPTS + 1):
-            response = self._http.request(
-                method, url, headers=self._headers(), json=json, params=params
-            )
+            response = self._http.request(method, url, headers=headers, json=json, params=params)
             # Only reads are retried. A POST that failed with a 5xx may still have taken effect
             # (GitHub can create a review and then time out), so retrying could post twice.
             wait = self._retry_wait(response) if method.upper() in ("GET", "HEAD") else None
             if wait is None or attempt == _MAX_ATTEMPTS:
                 break
             self._sleep(wait)
+        if response.status_code == 304 and cached is not None and self._etags is not None:
+            self._etags.hit()
+            return httpx2.Response(
+                200,
+                content=cached.content,
+                headers={**cached.headers, CACHE_HIT_HEADER: "hit"},
+                request=response.request,
+            )
         self._raise_for_status(response, path)
+        etag = response.headers.get("etag")
+        if cache_key is not None and self._etags is not None and etag:
+            kept = {h: response.headers[h] for h in _CACHED_HEADERS if h in response.headers}
+            self._etags.put(cache_key, _Cached(etag, response.content, kept))
         return response
 
     def get_json(self, path: str, params: dict[str, Any] | None = None) -> Any:  # noqa: ANN401

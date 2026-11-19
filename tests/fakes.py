@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 from dataclasses import dataclass, field
@@ -72,6 +73,9 @@ class FakeGitHub:
         self.next_comment_id = 5000
         # owner/name -> default branch, for GET /repos/{owner}/{repo}
         self.repos: dict[str, str] = {}
+        # GET responses carry an ETag; a matching If-None-Match gets a 304, as on GitHub.
+        self.etags = True
+        self.not_modified = 0
 
     def add_pull(self, pull: FakePull) -> FakePull:
         self.pulls[(pull.owner.lower(), pull.repo.lower(), pull.number)] = pull
@@ -84,6 +88,18 @@ class FakeGitHub:
         return httpx2.Client(transport=self.transport())
 
     def handle(self, request: httpx2.Request) -> httpx2.Response:
+        response = self._route(request)
+        if not self.etags or request.method != "GET" or response.status_code != 200:
+            return response
+        etag = '"' + hashlib.sha256(response.content).hexdigest()[:20] + '"'
+        if request.headers.get("if-none-match") == etag:
+            self.not_modified += 1
+            return httpx2.Response(304, headers={"etag": etag})
+        return httpx2.Response(
+            200, content=response.content, headers={**response.headers, "etag": etag}
+        )
+
+    def _route(self, request: httpx2.Request) -> httpx2.Response:
         body = json.loads(request.content) if request.content else None
         token = request.headers.get("authorization", "").removeprefix("Bearer ")
         self.requests.append(RecordedRequest(request.method, request.url.path, token, body))

@@ -72,6 +72,35 @@ class GrepHit:
     text: str
 
 
+# A range-diff pair line: "1:  abc1234 = 1:  def5678 subject" ("-:  -------" when unmatched).
+# Numbers are padded to a common width; the patch lines under a "!" pair are indented four.
+_RANGE_PAIR_RE = re.compile(
+    r"^ {0,3}(?:\d+|-):\s+(?:[0-9a-f]+|-+)\s+([=!<>])\s+(?:\d+|-):\s+(?:[0-9a-f]+|-+)\s?(.*)$"
+)
+_RANGE_MARKS = {"=": "unchanged", "!": "changed", "<": "removed", ">": "added"}
+
+
+@dataclass(frozen=True)
+class RangeDiff:
+    text: str
+    # Commits by what happened to them: unchanged, changed, removed (old only), added (new only).
+    counts: dict[str, int]
+    # One entry per pair line, in git's order: (what happened, commit subject).
+    pairs: list[tuple[str, str]]
+
+
+def parse_range_diff(text: str) -> RangeDiff:
+    counts = dict.fromkeys(_RANGE_MARKS.values(), 0)
+    pairs: list[tuple[str, str]] = []
+    for line in text.splitlines():
+        match = _RANGE_PAIR_RE.match(line)
+        if match:
+            kind = _RANGE_MARKS[match[1]]
+            counts[kind] += 1
+            pairs.append((kind, match[2].strip()))
+    return RangeDiff(text, counts, pairs)
+
+
 class Mirror:
     def __init__(self, path: Path, remote_url: str, env: Mapping[str, str] | None = None) -> None:
         self.path = path
@@ -141,6 +170,28 @@ class Mirror:
     def merge_base(self, base_sha: str, head_sha: str) -> str:
         out = git_text(["merge-base", check_sha(base_sha), check_sha(head_sha)], git_dir=self.path)
         return check_sha(out)
+
+    def is_ancestor(self, ancestor: str, descendant: str) -> bool:
+        """True when `descendant` was built on `ancestor`: a push of new commits, not a rewrite."""
+        result = run_git(
+            ["merge-base", "--is-ancestor", check_sha(ancestor), check_sha(descendant)],
+            git_dir=self.path,
+            ok_codes=(0, 1),
+        )
+        return result.returncode == 0
+
+    def range_diff(self, old_base: str, old_head: str, new_base: str, new_head: str) -> RangeDiff:
+        """`git range-diff` between two versions of a branch, for rebases and force-pushes."""
+        result = run_git(
+            [
+                "range-diff",
+                "--no-color",
+                f"{check_sha(old_base)}..{check_sha(old_head)}",
+                f"{check_sha(new_base)}..{check_sha(new_head)}",
+            ],
+            git_dir=self.path,
+        )
+        return parse_range_diff(result.stdout.decode("utf-8", errors="replace"))
 
     def diff(self, from_sha: str, to_sha: str) -> list[DiffFile]:
         """The PR diff: merge base to head, as GitHub shows it."""

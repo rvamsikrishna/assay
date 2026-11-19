@@ -1,4 +1,4 @@
-import type { AgentView, Draft, Finding, PrDetail } from "./types";
+import type { AgentView, Draft, Finding, PrDetail, PrUpdateDetail } from "./types";
 
 export function makeFinding(overrides: Partial<Finding> = {}): Finding {
   return {
@@ -96,6 +96,9 @@ export function makeDetail(overrides: Partial<PrDetail> = {}): PrDetail {
       last_reviewed_sha: null,
       review_body: "Two problems.",
       agent_overrides: { add: [], remove: [] },
+      update: null,
+      checked_at: null,
+      check_error: null,
     },
     done_run: {
       id: 1,
@@ -138,6 +141,29 @@ export function makeDetail(overrides: Partial<PrDetail> = {}): PrDetail {
     threads: [],
     drafts: [],
     posted_reviews: [],
+    ...overrides,
+  };
+}
+
+export function makeUpdate(overrides: Partial<PrUpdateDetail> = {}): PrUpdateDetail {
+  return {
+    kind: "new_commits",
+    from_head: "a".repeat(40),
+    to_head: "b".repeat(40),
+    from_base_ref: "main",
+    to_base_ref: "main",
+    base_moved: false,
+    commit_count: 2,
+    commit_count_capped: false,
+    file_count: 1,
+    range_diff_counts: null,
+    detected_at: "2026-11-19T10:00:00+00:00",
+    commits: [
+      { sha: "c".repeat(40), author: "alice", subject: "Validate sort" },
+      { sha: "d".repeat(40), author: "alice", subject: "Add test" },
+    ],
+    files: ["api.py"],
+    range_diff: null,
     ...overrides,
   };
 }

@@ -391,6 +391,27 @@ test.describe.serial("review a pull request end to end", () => {
     await expect(page.getByText("Saved. New analyses use it.")).toBeVisible();
   });
 
+  test("shows commits pushed since the analysis", async ({ page }) => {
+    await page.request.get("/e2e/push-commit");
+    await page.goto("/");
+    await page.getByLabel("Show").selectOption("all");
+    const row = page.getByRole("row", { name: /acme\/shop#1/ });
+    await row.getByRole("link").click();
+    await page.getByRole("button", { name: "Check for new commits" }).click();
+
+    const notice = page.getByRole("region", { name: "Changes since this analysis" });
+    await expect(notice).toContainText("1 new commit since this analysis: 1 file in the PR changes differently.");
+    await notice.getByText("New commits (1)").click();
+    await expect(notice.locator("li").filter({ hasText: "more" })).toBeVisible();
+    await notice.getByText("Files that change differently (1)").click();
+    await expect(notice.getByText("api.py")).toBeVisible();
+
+    await page.goto("/");
+    await page.getByLabel("Show").selectOption("all");
+    await expect(row.getByText("1 new commit")).toBeVisible();
+    await expect(page.getByText(/Last checked/)).toBeVisible();
+  });
+
   test("refuses API calls without the session token or from another origin", async ({ page }) => {
     await page.goto("/");
     const results = await page.evaluate(async () => {

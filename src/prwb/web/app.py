@@ -15,6 +15,7 @@ from prwb.web.agents_api import router as agents_router
 from prwb.web.api import router
 from prwb.web.security import SecurityConfig, security_middleware
 from prwb.web.spending_api import router as spending_router
+from prwb.web.updates_api import router as updates_router
 
 # Replaced with the per-session token when index.html is served.
 TOKEN_PLACEHOLDER = "__PRWB_TOKEN__"  # noqa: S105 - a placeholder, not a credential
@@ -53,6 +54,7 @@ def create_app(
     app.include_router(router)
     app.include_router(agents_router)
     app.include_router(spending_router)
+    app.include_router(updates_router)
     _mount_frontend(app, security, static_dir)
     return app
 

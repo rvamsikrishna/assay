@@ -150,6 +150,7 @@ def _serve(
     from prwb.jobs import Worker  # noqa: PLC0415
     from prwb.logging_setup import configure_logging  # noqa: PLC0415
     from prwb.services import build_services  # noqa: PLC0415
+    from prwb.updates import UpdatePoller  # noqa: PLC0415
     from prwb.web.app import create_app  # noqa: PLC0415
     from prwb.web.security import SecurityConfig  # noqa: PLC0415
 
@@ -157,13 +158,23 @@ def _serve(
     configure_logging(settings.logs_dir)
     services = build_services(settings)
     worker = Worker(services)
+    poller = UpdatePoller(services, worker.wake)
+
+    def start() -> None:
+        worker.start()
+        poller.start()
+
+    def stop() -> None:
+        poller.stop()
+        worker.stop()
+
     token = token_source.token_urlsafe(32)
     app = create_app(
         services,
         SecurityConfig.for_port(token, settings.port),
         static_dir=default_static_dir(),
         on_job_queued=worker.wake,
-        lifespan_hooks=(worker.start, worker.stop),
+        lifespan_hooks=(start, stop),
     )
     url = f"http://127.0.0.1:{settings.port}/"
     print(f"PR Review Workbench: {url}  (data in {settings.data_dir})")

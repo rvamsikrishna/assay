@@ -10,6 +10,8 @@ from sqlalchemy.orm import Session
 from prwb.db.models import AppSetting
 
 SPENDING_KEY: Final = "spending"
+UPDATES_KEY: Final = "updates"
+MAX_POLL_MINUTES: Final = 24 * 60
 MAX_CAP_USD: Final = 100.0
 
 
@@ -49,6 +51,35 @@ def save_spending(session: Session, cap_usd: float, ask_above_usd: float) -> Spe
     row = session.get(AppSetting, SPENDING_KEY)
     if row is None:
         session.add(AppSetting(key=SPENDING_KEY, value=value.to_json()))
+    else:
+        row.value = value.to_json()
+    session.flush()
+    return value
+
+
+@dataclass(frozen=True)
+class Updates:
+    # How often open PRs are checked for new commits while the app runs; 0 turns it off.
+    poll_minutes: int = 5
+
+    def to_json(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+def updates_settings(session: Session) -> Updates:
+    row = session.get(AppSetting, UPDATES_KEY)
+    if row is None:
+        return Updates()
+    return Updates(poll_minutes=int(row.value.get("poll_minutes", Updates().poll_minutes)))
+
+
+def save_updates_settings(session: Session, poll_minutes: int) -> Updates:
+    if not 0 <= poll_minutes <= MAX_POLL_MINUTES:
+        raise SettingsError(f"Check every 0 to {MAX_POLL_MINUTES} minutes (0 turns checks off).")
+    value = Updates(poll_minutes)
+    row = session.get(AppSetting, UPDATES_KEY)
+    if row is None:
+        session.add(AppSetting(key=UPDATES_KEY, value=value.to_json()))
     else:
         row.value = value.to_json()
     session.flush()

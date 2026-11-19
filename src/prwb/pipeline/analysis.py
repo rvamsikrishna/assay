@@ -81,6 +81,7 @@ from prwb.review.schema import (
 )
 from prwb.review.verdict import AgentFacts, FindingFacts, compute_verdict
 from prwb.services import Services
+from prwb.updates import queue_check
 
 SECRET_AGENT = "secret-scan"  # noqa: S105 - an agent name, not a credential
 STAGES = ("ingest", "triage", "review", "explain", "anchor", "merge", "verify", "verdict")
@@ -335,6 +336,7 @@ def _update_pr(pr: PullRequest, info: PullInfo, ci_status: str) -> None:
     pr.base_ref = info.base_ref
     pr.head_ref = info.head_ref
     pr.head_sha = info.head_sha
+    pr.remote_head_sha = info.head_sha
     pr.base_sha = info.base_sha
     pr.additions = info.additions
     pr.deletions = info.deletions
@@ -711,6 +713,11 @@ def stage_verdict(services: Services, run_id: int) -> None:
         pr.risk_score = risk_score(snapshot.signals if snapshot else {}, open_severities)
         if pr.my_status is MyStatus.NEW:
             pr.my_status = MyStatus.ANALYSED
+        # This analysis is now the baseline for change tracking. What was recorded against the
+        # previous one no longer applies; if the PR moved on while it ran, look again.
+        pr.update_info = None
+        if snapshot is not None and pr.remote_head_sha not in (None, snapshot.head_sha):
+            queue_check(session, [pr.id])
 
 
 def agent_facts(agent: AgentRun) -> AgentFacts:

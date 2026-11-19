@@ -14,7 +14,7 @@ from prwb.config import GITHUB_WEB_URL, Settings
 from prwb.db.engine import make_engine, make_session_factory, migrate
 from prwb.git.mirror import Mirror
 from prwb.git.runner import token_auth_env
-from prwb.github.rest import GitHubRest
+from prwb.github.rest import EtagCache, GitHubRest
 from prwb.llm.gateway import LlmGateway, make_anthropic_client
 
 
@@ -71,8 +71,12 @@ def default_git_env(owner: str) -> dict[str, str]:
     return token_auth_env(secrets.get_github_read_token(owner))
 
 
+# One cache for the whole process: clients are created per call, ETags must outlive them.
+GITHUB_ETAGS = EtagCache()
+
+
 def default_github(owner: str) -> GitHubRest:
-    return GitHubRest(secrets.get_github_read_token(owner))
+    return GitHubRest(secrets.get_github_read_token(owner), etags=GITHUB_ETAGS)
 
 
 def build_services(settings: Settings) -> Services:

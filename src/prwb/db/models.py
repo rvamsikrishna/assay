@@ -202,6 +202,13 @@ class PullRequest(Base):
     review_body: Mapped[str] = mapped_column(Text, default="")
     # Agents the user added to or removed from this PR's analyses: {"add": [...], "remove": [...]}.
     agent_overrides: Mapped[dict[str, Any]] = mapped_column(default=dict, server_default="{}")
+    # Change tracking (prwb.updates). `head_sha` above is the head the last ingest read; the
+    # poller records the head GitHub reports now, and what changed since that ingest.
+    remote_head_sha: Mapped[str | None] = mapped_column(String(64))
+    checked_at: Mapped[datetime | None]
+    check_error: Mapped[str | None] = mapped_column(Text)
+    # None when nothing changed; see updates.UpdateInfo for the shape.
+    update_info: Mapped[dict[str, Any] | None] = mapped_column(JSON)
     created_at: Mapped[datetime] = mapped_column(default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(default=utcnow, onupdate=utcnow)
 

@@ -4,7 +4,8 @@
 
 Everything is real except GitHub and Anthropic: git, SQLite, the worker, the API, the security
 checks and the built frontend. A test-only route, /e2e/github-requests, exposes what the fake
-GitHub received so the browser tests can check exactly what was posted.
+GitHub received so the browser tests can check exactly what was posted, and /e2e/push-commit
+adds a commit to PR #1 for the change-tracking test.
 """
 
 from __future__ import annotations
@@ -94,8 +95,13 @@ def main() -> None:
             for r in harness.github.requests
         ]
 
+    def push_commit() -> dict[str, str]:
+        """A new commit on PR #1, as if its author pushed while the app was open."""
+        return {"head_sha": harness.push_new_commit()}
+
     # Ahead of the frontend's catch-all route.
     app.router.routes.insert(0, APIRoute("/e2e/github-requests", github_requests, methods=["GET"]))
+    app.router.routes.insert(0, APIRoute("/e2e/push-commit", push_commit, methods=["GET"]))
     uvicorn.run(app, host="127.0.0.1", port=args.port, log_level="warning")
 
 

@@ -25,6 +25,32 @@ export interface RunView {
   finished_at: string | null;
 }
 
+export type UpdateKind = "new_commits" | "force_push" | "retargeted";
+export type RangeDiffCounts = Record<"unchanged" | "changed" | "added" | "removed", number>;
+
+/** What changed on GitHub since the last finished analysis (src/prwb/updates.py). */
+export interface PrUpdate {
+  kind: UpdateKind;
+  from_head: string;
+  to_head: string;
+  from_base_ref: string | null;
+  to_base_ref: string | null;
+  /** The PR's merge base moved: the base was merged in, or the branch was rebased. */
+  base_moved: boolean;
+  commit_count: number;
+  commit_count_capped: boolean;
+  /** Files whose change in the PR is different now; base-only changes are not counted. */
+  file_count: number;
+  range_diff_counts: RangeDiffCounts | null;
+  detected_at: string | null;
+}
+
+export interface PrUpdateDetail extends PrUpdate {
+  commits: { sha: string; author: string; subject: string }[];
+  files: string[];
+  range_diff: { counts: RangeDiffCounts; pairs: [string, string][]; text: string; truncated: boolean } | null;
+}
+
 export interface PrSummary {
   id: number;
   repo: string;
@@ -48,6 +74,10 @@ export interface PrSummary {
   updated_at: string | null;
   run: RunView | null;
   job: string | null;
+  update: PrUpdate | null;
+  /** Last time the app looked for new commits; null before the first check. */
+  checked_at: string | null;
+  check_error: string | null;
 }
 
 export interface Finding {
@@ -248,6 +278,11 @@ export interface Spending {
   ask_above_usd: number;
 }
 
+export interface UpdateSettings {
+  /** How often open PRs are checked for new commits; 0 means never. */
+  poll_minutes: number;
+}
+
 export interface CostReport {
   totals: { today: number; last_7_days: number; last_30_days: number; all_time: number };
   by_pr: {
@@ -326,6 +361,7 @@ export interface PrDetail {
     review_body: string;
     /** Agents you added to or removed from this PR; applied by the next analysis. */
     agent_overrides: { add: string[]; remove: string[] };
+    update: PrUpdateDetail | null;
   };
   done_run: RunView | null;
   risk: { reason: string; points: number }[];

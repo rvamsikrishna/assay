@@ -12,12 +12,23 @@ const EVENTS: { value: ReviewEvent; label: string }[] = [
   { value: "REQUEST_CHANGES", label: "Request changes" },
 ];
 
-function DraftEditor({ draft, onChanged }: { draft: Draft; onChanged: () => void }) {
+/** A selection shown at once, before the server has it; dropped when the draft's state moves on. */
+interface PendingSelection {
+  from: Draft["state"];
+  selected: boolean;
+}
+
+interface DraftEditorProps {
+  draft: Draft;
+  onChanged: () => void;
+  pending: PendingSelection | null;
+  setPending: (pending: PendingSelection | null) => void;
+}
+
+function DraftEditor({ draft, onChanged, pending, setPending }: DraftEditorProps) {
   const [text, setText] = useState(draft.body);
   const [editing, setEditing] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  // Optimistic selection: shown at once, and dropped as soon as the server's state moves on.
-  const [pending, setPending] = useState<{ from: Draft["state"]; selected: boolean } | null>(null);
   const posted = draft.state === "posted";
   const selected = pending?.from === draft.state ? pending.selected : draft.state === "selected";
 
@@ -141,6 +152,7 @@ export function ReviewPanel({ detail, onChanged }: Props) {
   const [editedBody, setEditedBody] = useState<string | null>(null);
   const [unsaved, setUnsaved] = useState(false);
   const [preview, setPreview] = useState<{ key: string; plan: ReviewPlanResponse } | null>(null);
+  const [pending, setPending] = useState<Record<number, PendingSelection | null>>({});
   const [allowDuplicates, setAllowDuplicates] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -159,6 +171,17 @@ export function ReviewPanel({ detail, onChanged }: Props) {
   const drafts = detail.drafts.filter((d) => d.state !== "posted");
   const postedDrafts = detail.drafts.filter((d) => d.state === "posted");
   const selectedCount = drafts.filter((d) => d.state === "selected").length;
+  // A preview made before the drafts reload would be keyed to the old selection and vanish
+  // when the reload lands, so it waits until every ticked box has come back from the server.
+  const settling = detail.drafts.some((d) => pending[d.id]?.from === d.state);
+  const editorProps = (d: Draft): DraftEditorProps => ({
+    draft: d,
+    onChanged,
+    pending: pending[d.id] ?? null,
+    setPending: (value) => {
+      setPending((all) => ({ ...all, [d.id]: value }));
+    },
+  });
 
   const run = async (action: () => Promise<void>): Promise<void> => {
     setBusy(true);
@@ -222,7 +245,7 @@ export function ReviewPanel({ detail, onChanged }: Props) {
         )}
         <ul className="drafts">
           {drafts.map((d) => (
-            <DraftEditor key={d.id} draft={d} onChanged={onChanged} />
+            <DraftEditor key={d.id} {...editorProps(d)} />
           ))}
         </ul>
       </section>
@@ -266,7 +289,7 @@ export function ReviewPanel({ detail, onChanged }: Props) {
           ))}
         </fieldset>
         <div className="actions">
-          <button type="button" onClick={() => void makePreview()} disabled={busy}>
+          <button type="button" onClick={() => void makePreview()} disabled={busy || settling}>
             Preview what will be sent
           </button>
           <button type="button" className="primary" onClick={() => void post()} disabled={busy || plan === null || blocked}>
@@ -358,7 +381,7 @@ export function ReviewPanel({ detail, onChanged }: Props) {
           <summary>Posted comments ({postedDrafts.length})</summary>
           <ul className="drafts">
             {postedDrafts.map((d) => (
-              <DraftEditor key={d.id} draft={d} onChanged={onChanged} />
+              <DraftEditor key={d.id} {...editorProps(d)} />
             ))}
           </ul>
         </details>
