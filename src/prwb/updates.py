@@ -36,6 +36,7 @@ from prwb.git.runner import GitError
 from prwb.github.reader import GitHubReader, PullInfo
 from prwb.github.rest import GitHubError
 from prwb.github.urls import PrRef
+from prwb.outcomes import has_posted_comments, refresh
 from prwb.pipeline.common import latest_run, mirror_seed
 from prwb.services import Services
 
@@ -158,6 +159,16 @@ def check_pr(services: Services, pr_id: int) -> str:
     return "updated"
 
 
+def refresh_outcomes(services: Services, pr_id: int) -> None:
+    """What happened to the PR's posted comments. Never fails the check it rides on."""
+    if not has_posted_comments(services, pr_id):
+        return
+    try:
+        refresh(services, pr_id)
+    except (GitHubError, GitError, MirrorError) as exc:
+        log.warning("outcomes of PR %s could not be read: %s", pr_id, exc)
+
+
 def describe_change(
     services: Services,
     ref: PrRef,
@@ -277,6 +288,7 @@ def check_updates(services: Services, pr_ids: list[int] | None = None) -> dict[s
     for pr_id in pr_ids:
         try:
             outcome = check_pr(services, pr_id)
+            refresh_outcomes(services, pr_id)
         except (GitHubError, GitError, MirrorError, UpdateError) as exc:
             log.warning("checking PR %s for new commits failed: %s", pr_id, exc)
             record_error(services, pr_id, str(exc))

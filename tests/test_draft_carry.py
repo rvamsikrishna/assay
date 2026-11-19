@@ -20,9 +20,10 @@ from prwb.db.models import (
     Side,
 )
 from prwb.git.diff_parse import parse_diff
+from prwb.git.line_map import map_range
 from prwb.github.urls import parse_pr_ref
 from prwb.pipeline.analysis import get_or_create_pr, queue_analysis, run_analysis
-from prwb.pipeline.draft_carry import FILE_LEFT, FINDING_FIXED, LINES_CHANGED, map_range
+from prwb.pipeline.draft_carry import FILE_LEFT, FINDING_FIXED, LINES_CHANGED
 from prwb.pipeline.drafts import generate_drafts
 from prwb.web.app import create_app
 from prwb.web.security import SecurityConfig

@@ -617,8 +617,12 @@ class PostedComment(Base):
     start_line: Mapped[int | None]
     body: Mapped[str] = mapped_column(Text)
     outdated: Mapped[bool] = mapped_column(default=False)
+    # Outcome signals (prwb.outcomes): the thread's state on GitHub, whether the commented
+    # lines changed after posting, and how many replies the comment has.
     thread_resolved: Mapped[bool | None]
     anchored_lines_changed: Mapped[bool | None]
+    replies: Mapped[int] = mapped_column(default=0, server_default="0")
+    outcome_checked_at: Mapped[datetime | None]
 
 
 class LlmCall(Base):

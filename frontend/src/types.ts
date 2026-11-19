@@ -476,7 +476,25 @@ export interface PrDetail {
     comment_count: number;
     /** Comments whose lines changed in later commits. */
     outdated_count: number;
+    /** What happened to each comment since it was posted (src/prwb/outcomes.py). */
+    comments?: PostedCommentView[];
   }[];
+}
+
+export interface PostedCommentView {
+  id: number;
+  path: string;
+  side: Side;
+  line: number;
+  start_line: number | null;
+  html_url: string;
+  body: string;
+  outdated: boolean;
+  /** null until the thread has been read. */
+  resolved: boolean | null;
+  /** null until checked: whether the commented lines changed after posting. */
+  lines_changed: boolean | null;
+  replies: number;
 }
 
 export type LineKind = "context" | "add" | "del";

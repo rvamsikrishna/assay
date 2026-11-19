@@ -54,6 +54,48 @@ describe("ReviewPanel", () => {
     );
   });
 
+  it("shows what happened to each posted comment", async () => {
+    const user = userEvent.setup();
+    const comment = {
+      id: 1,
+      path: "api.py",
+      side: "RIGHT" as const,
+      line: 6,
+      start_line: null,
+      html_url: "https://github.com/x#c1",
+      body: "Use an allow-list.",
+      outdated: true,
+      resolved: true,
+      lines_changed: true,
+      replies: 2,
+    };
+    const detail = makeDetail({
+      posted_reviews: [
+        {
+          id: 7,
+          event: "COMMENT",
+          html_url: "https://github.com/x",
+          head_sha: "c".repeat(40),
+          posted_at: null,
+          comment_count: 2,
+          outdated_count: 1,
+          comments: [comment, { ...comment, id: 2, line: 11, resolved: false, lines_changed: false, replies: 0, body: "x".repeat(150) }],
+        },
+      ],
+    });
+    render(<ReviewPanel detail={detail} onChanged={vi.fn()} />);
+    const summary = screen.getByText("1 resolved, 1 with the code changed since, 2 replies");
+    await user.click(summary);
+    const first = screen.getByTestId("posted-comment-1");
+    expect(within(first).getByRole("link", { name: "api.py:6" })).toHaveAttribute("href", "https://github.com/x#c1");
+    expect(first).toHaveTextContent("resolved");
+    expect(first).toHaveTextContent("code changed");
+    expect(first).toHaveTextContent("2 replies");
+    const second = screen.getByTestId("posted-comment-2");
+    expect(second).not.toHaveTextContent("resolved");
+    expect(second).toHaveTextContent(`${"x".repeat(120)}…`);
+  });
+
   it("waits for a ticked draft to come back from the server before previewing", async () => {
     const user = userEvent.setup();
     vi.spyOn(api, "patchDraft").mockResolvedValue(makeDraft({ state: "selected" }));

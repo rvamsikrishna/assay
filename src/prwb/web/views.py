@@ -27,6 +27,7 @@ from prwb.db.models import (
     PullRequest,
 )
 from prwb.groups import group_members
+from prwb.outcomes import comment_view
 from prwb.pipeline.analysis import SECRET_AGENT, agent_facts
 from prwb.pipeline.common import latest_run, review_snapshot
 from prwb.review.agents import REQUIRED_SLUGS
@@ -468,6 +469,8 @@ def pr_detail(session: Session, pr: PullRequest) -> dict[str, Any]:
                 "comment_count": len(p.comments),
                 # Comments whose lines changed in later commits, as GitHub marks them.
                 "outdated_count": sum(1 for c in p.comments if c.outdated),
+                # What happened to each comment since (prwb.outcomes).
+                "comments": [comment_view(c) for c in p.comments],
             }
             for p in posted
         ],

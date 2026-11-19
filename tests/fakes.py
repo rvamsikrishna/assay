@@ -39,6 +39,8 @@ class FakePull:
     reviews: list[dict[str, Any]] = field(default_factory=list)
     # Issues GitHub links as closed by this PR (GraphQL closingIssuesReferences nodes).
     closing_issues: list[dict[str, Any]] = field(default_factory=list)
+    # Review threads (GraphQL reviewThreads nodes): isResolved, isOutdated and the comments.
+    review_threads: list[dict[str, Any]] = field(default_factory=list)
 
     def to_json(self) -> dict[str, Any]:
         return {
@@ -175,6 +177,14 @@ class FakeGitHub:
         )
         if pull is None:
             return httpx2.Response(200, json={"data": {"repository": {"pullRequest": None}}})
+        if "reviewThreads" in str(body.get("query")):
+            threads: dict[str, Any] = {
+                "pageInfo": {"hasNextPage": False, "endCursor": None},
+                "nodes": pull.review_threads,
+            }
+            return httpx2.Response(
+                200, json={"data": {"repository": {"pullRequest": {"reviewThreads": threads}}}}
+            )
         references = {"nodes": pull.closing_issues}
         data = {"repository": {"pullRequest": {"closingIssuesReferences": references}}}
         return httpx2.Response(200, json={"data": data})

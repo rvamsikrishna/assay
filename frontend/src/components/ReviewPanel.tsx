@@ -2,7 +2,7 @@ import { useState } from "react";
 
 import { ApiError, api } from "../api";
 import { errorMessage, locationLabel } from "../lib/format";
-import type { Draft, PrDetail, ReviewEvent, ReviewPlanResponse } from "../types";
+import type { Draft, PostedCommentView, PrDetail, ReviewEvent, ReviewPlanResponse } from "../types";
 import { SeverityBadge } from "./Badges";
 import { Markdown } from "./Markdown";
 
@@ -16,6 +16,37 @@ const EVENTS: { value: ReviewEvent; label: string }[] = [
 interface PendingSelection {
   from: Draft["state"];
   selected: boolean;
+}
+
+/** What happened to the comments of one posted review: resolved, code changed, replies. */
+function PostedOutcomes({ comments }: { comments: PostedCommentView[] }) {
+  const resolved = comments.filter((c) => c.resolved).length;
+  const changed = comments.filter((c) => c.lines_changed).length;
+  const replies = comments.reduce((sum, c) => sum + c.replies, 0);
+  return (
+    <details className="posted-outcomes">
+      <summary className="small">
+        {resolved} resolved, {changed} with the code changed since, {replies} repl{replies === 1 ? "y" : "ies"}
+      </summary>
+      <ul className="small">
+        {comments.map((c) => (
+          <li key={c.id} data-testid={`posted-comment-${c.id}`}>
+            <a href={c.html_url} target="_blank" rel="noopener noreferrer" className="mono">
+              {locationLabel(c.path, c.start_line ?? c.line, c.line)}
+            </a>{" "}
+            {c.resolved && <span className="badge change-fixed">resolved</span>}
+            {c.lines_changed && <span className="badge">code changed</span>}
+            {c.replies > 0 && (
+              <span className="badge">
+                {c.replies} repl{c.replies === 1 ? "y" : "ies"}
+              </span>
+            )}
+            <span className="muted"> {c.body.length > 120 ? `${c.body.slice(0, 120)}…` : c.body}</span>
+          </li>
+        ))}
+      </ul>
+    </details>
+  );
 }
 
 /** A draft whose code changed: shown with the reason, and can only be discarded. */
@@ -422,6 +453,7 @@ export function ReviewPanel({ detail, onChanged }: Props) {
                 </a>{" "}
                 on <span className="mono">{r.head_sha.slice(0, 7)}</span>, {r.comment_count} comment(s)
                 {r.outdated_count > 0 && <span className="warn"> ({r.outdated_count} outdated by later commits)</span>}
+                {(r.comments ?? []).length > 0 && <PostedOutcomes comments={r.comments ?? []} />}
               </li>
             ))}
           </ul>
