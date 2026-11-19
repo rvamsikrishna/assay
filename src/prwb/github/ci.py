@@ -138,31 +138,38 @@ def _annotations(rest: GitHubRest, ref: PrRef, run_id: int, room: int) -> list[A
     return sorted(found, key=lambda a: a.level != "failure")
 
 
-def ci_report(rest: GitHubRest, ref: PrRef, sha: str) -> CiReport:
-    """Check runs and commit statuses on a commit, with what failed and where."""
-    base = f"/repos/{ref.owner}/{ref.repo}/commits/{sha}"
+@dataclass
+class _Tally:
+    failed: list[FailedCheck] = field(default_factory=list)
+    pending: list[str] = field(default_factory=list)
+    passed: int = 0
+    problem: str | None = None
+
+
+def _read(rest: GitHubRest, base: str) -> tuple[list[Any], dict[str, Any], list[str]]:
+    """Check runs and the combined status, each if readable, and the permissions missing."""
+    missing: list[str] = []
     try:
         runs = list(rest.paginate(f"{base}/check-runs"))
+    except (GitHubAuthError, GitHubNotFoundError):
+        runs, missing = [], ["Checks"]
+    try:
         combined = rest.get_json(f"{base}/status")
     except (GitHubAuthError, GitHubNotFoundError):
-        return CiReport(
-            "unknown",
-            problem=NO_PERMISSION.format(what="checks", permission="Checks and Commit statuses"),
-        )
+        combined, missing = {}, [*missing, "Commit statuses"]
+    return runs, combined if isinstance(combined, dict) else {}, missing
 
-    failed: list[FailedCheck] = []
-    pending: list[str] = []
-    passed = 0
-    problem: str | None = None
+
+def _count_runs(rest: GitHubRest, ref: PrRef, runs: list[Any], tally: _Tally) -> None:
     room = MAX_ANNOTATIONS
     for run in runs:
         name = _str(run.get("name")) or "check"
         if run.get("status") != "completed":
-            pending.append(name)
+            tally.pending.append(name)
             continue
         conclusion = _str(run.get("conclusion"))
         if conclusion not in FAILED_CONCLUSIONS:
-            passed += 1
+            tally.passed += 1
             continue
         output = run.get("output") if isinstance(run.get("output"), dict) else {}
         annotations: list[Annotation] = []
@@ -171,9 +178,9 @@ def ci_report(rest: GitHubRest, ref: PrRef, sha: str) -> CiReport:
             try:
                 annotations = _annotations(rest, ref, run_id, room)
             except GitHubError as exc:
-                problem = f"annotations of {name} could not be read: {exc}"
+                tally.problem = f"annotations of {name} could not be read: {exc}"
             room -= len(annotations)
-        failed.append(
+        tally.failed.append(
             FailedCheck(
                 name=name,
                 kind="check",
@@ -185,7 +192,8 @@ def ci_report(rest: GitHubRest, ref: PrRef, sha: str) -> CiReport:
             )
         )
 
-    combined = combined if isinstance(combined, dict) else {}
+
+def _count_statuses(combined: dict[str, Any], tally: _Tally) -> None:
     statuses = combined.get("statuses")
     if not isinstance(statuses, list) or not statuses:
         # Only the combined state: one entry for it, if any status was reported at all.
@@ -197,7 +205,7 @@ def ci_report(rest: GitHubRest, ref: PrRef, sha: str) -> CiReport:
         state = _str(status.get("state"))
         name = _str(status.get("context")) or "status"
         if state in ("failure", "error"):
-            failed.append(
+            tally.failed.append(
                 FailedCheck(
                     name=name,
                     kind="status",
@@ -207,13 +215,35 @@ def ci_report(rest: GitHubRest, ref: PrRef, sha: str) -> CiReport:
                 )
             )
         elif state == "pending":
-            pending.append(name)
+            tally.pending.append(name)
         else:
-            passed += 1
+            tally.passed += 1
 
-    total = len(failed) + len(pending) + passed
+
+def ci_report(rest: GitHubRest, ref: PrRef, sha: str) -> CiReport:
+    """Check runs and commit statuses on a commit, with what failed and where.
+
+    They need two permissions; each source is used when it can be read, and a missing
+    permission is named in the report.
+    """
+    runs, combined, missing = _read(rest, f"/repos/{ref.owner}/{ref.repo}/commits/{sha}")
+    if len(missing) == 2:
+        return CiReport(
+            "unknown",
+            problem=NO_PERMISSION.format(what="checks", permission="Checks and Commit statuses"),
+        )
+    tally = _Tally()
+    if missing:
+        tally.problem = NO_PERMISSION.format(what=missing[0].lower(), permission=missing[0])
+    _count_runs(rest, ref, runs, tally)
+    _count_statuses(combined, tally)
+    failed, pending = tally.failed, tally.pending
+    total = len(failed) + len(pending) + tally.passed
     overall = "failure" if failed else "pending" if pending else "success" if total else "none"
-    return CiReport(overall, total, failed, pending, problem)
+    if missing and overall in ("success", "none"):
+        # What could not be read may have failed: only a failure or a run in progress is sure.
+        overall = "unknown"
+    return CiReport(overall, total, failed, pending, tally.problem)
 
 
 # --- linked issues --------------------------------------------------------------------------

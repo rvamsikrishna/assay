@@ -119,12 +119,48 @@ class TestCiReport:
         assert report.problem is not None
         assert report.problem.startswith("annotations of tests could not be read")
 
+    @staticmethod
+    def _refuse(fake: FakeGitHub, *suffixes: str) -> None:
+        """Answer 403 to requests whose path ends with any of the suffixes."""
+        original = fake._route
+
+        def route(request: httpx2.Request) -> httpx2.Response:
+            if request.url.path.endswith(suffixes):
+                return httpx2.Response(403, json={"message": "Resource not accessible"})
+            return original(request)
+
+        fake._route = route  # type: ignore[method-assign]
+
     def test_no_permission(self, fake: FakeGitHub) -> None:
-        fake.fail_next = [httpx2.Response(403, json={"message": "Resource not accessible"})]
+        self._refuse(fake, "/check-runs", "/status")
         report = ci_report(_rest(fake), REF, HEAD)
         assert report.status == "unknown"
         assert report.problem == (
             "the read token cannot read checks; give it Checks and Commit statuses read access"
+        )
+
+    def test_statuses_without_checks(self, fake: FakeGitHub) -> None:
+        self._refuse(fake, "/check-runs")
+        fake.statuses[HEAD] = {
+            "state": "failure",
+            "total_count": 1,
+            "statuses": [{"state": "failure", "context": "ci/legacy"}],
+        }
+        report = ci_report(_rest(fake), REF, HEAD)
+        assert report.status == "failure"
+        assert [c.name for c in report.failed] == ["ci/legacy"]
+        assert report.problem == "the read token cannot read checks; give it Checks read access"
+
+    def test_checks_without_statuses(self, fake: FakeGitHub) -> None:
+        self._refuse(fake, "/status")
+        fake.check_runs[HEAD] = [
+            {"id": 1, "name": "t", "status": "completed", "conclusion": "success"}
+        ]
+        report = ci_report(_rest(fake), REF, HEAD)
+        # A pass is not sure while the statuses cannot be read.
+        assert report.status == "unknown"
+        assert report.problem == (
+            "the read token cannot read commit statuses; give it Commit statuses read access"
         )
 
     def test_nothing_reported(self, fake: FakeGitHub) -> None:
