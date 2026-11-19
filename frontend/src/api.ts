@@ -114,7 +114,9 @@ export const api = {
   getPr: (id: number) => request<PrDetail>("GET", `/api/prs/${id}`),
   exportMarkdown: (id: number) => requestMarkdown(`/api/prs/${id}/export.md`),
   setStatus: (id: number, myStatus: string) => request<unknown>("PATCH", `/api/prs/${id}`, { my_status: myStatus }),
-  analyse: (id: number) => request<{ run_id: number }>("POST", `/api/prs/${id}/analyse`),
+  /** After an earlier analysis, only what changed is reviewed unless `full`. */
+  analyse: (id: number, full = false) =>
+    request<{ run_id: number }>("POST", `/api/prs/${id}/analyse${full ? "?full=true" : ""}`),
   checkPr: (id: number) => request<{ job_id: number }>("POST", `/api/prs/${id}/check`),
   checkAll: () => request<{ job_id: number }>("POST", "/api/prs/check"),
   getDiff: (id: number, commit: string | null = null) =>

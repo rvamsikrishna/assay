@@ -48,6 +48,7 @@ from prwb.pipeline.common import (
     load_snapshot_view,
     local_mirror,
 )
+from prwb.pipeline.incremental import Carry, IncrementalPlan, carry_for, earlier_results
 from prwb.pragent import PR_AGENT_SLUG
 from prwb.review.agents import (
     CONTRACT_SPEC,
@@ -99,6 +100,9 @@ class Selection:
     required: bool
     selected_by: str  # rule, triage, settings or user
     reason: str
+    # Triage gave no answer for this agent (it failed or skipped it), so it runs to be safe.
+    # A re-analysis asks again rather than reusing this.
+    fallback: bool = False
 
     def to_json(self) -> dict[str, Any]:
         return asdict(self)
@@ -112,6 +116,7 @@ class Selection:
             required=bool(data["required"]),
             selected_by=str(data["selected_by"]),
             reason=str(data["reason"]),
+            fallback=bool(data.get("fallback", False)),
         )
 
 
@@ -240,7 +245,9 @@ def triage_decisions(
         decision = decisions.get(agent.slug)
         if decision is None:
             reason = fallback or "triage gave no decision; run to be safe"
-            selections.append(Selection(agent.slug, agent.version, True, False, "triage", reason))
+            selections.append(
+                Selection(agent.slug, agent.version, True, False, "triage", reason, fallback=True)
+            )
         else:
             selections.append(
                 Selection(
@@ -266,6 +273,15 @@ def clear_agent_runs(session: Session, run_id: int, slugs: list[str] | None = No
     session.execute(update(LlmCall).where(LlmCall.agent_run_id.in_(ids)).values(agent_run_id=None))
     session.execute(delete(RawFinding).where(RawFinding.agent_run_id.in_(ids)))
     session.execute(delete(AgentRun).where(AgentRun.id.in_(ids)))
+
+
+def earlier_selections(session: Session, run_id: int) -> dict[str, Selection]:
+    """Triage's decisions in an earlier run, by agent."""
+    run = session.get(AnalysisRun, run_id)
+    if run is None:
+        return {}
+    selections = (Selection.from_json(s) for s in run.config.get("selection", []))
+    return {s.slug: s for s in selections if s.selected_by == "triage" and not s.fallback}
 
 
 def _get_run(session: Session, run_id: int) -> AnalysisRun:
@@ -295,6 +311,10 @@ def stage_triage(services: Services, run_id: int) -> None:
         overrides = dict(pr.agent_overrides) if pr is not None else {}
         only_required = bool(run.config.get("only_required"))
         linked = len(analysed_members(session, run.pr_id))
+        incremental = IncrementalPlan.from_json(run.config.get("incremental"))
+        earlier_plan = (
+            earlier_selections(session, incremental.baseline_run_id) if incremental else {}
+        )
 
     decided, candidates = plan_selection(
         agents, view.repo_id, reviewable_files(view.files), signals, overrides, linked
@@ -309,6 +329,17 @@ def stage_triage(services: Services, run_id: int) -> None:
             for s in decided
         ] + [Selection(a.slug, a.version, False, False, "user", reason) for a in candidates]
         candidates = []
+    if earlier_plan:
+        # A re-analysis keeps triage's earlier answers, so agents do not come and go between
+        # runs on the same PR; only agents it never decided on (at this version) are asked.
+        reused = [
+            dataclasses.replace(earlier, reason=f"{earlier.reason} (decided at the last analysis)")
+            for a in candidates
+            if (earlier := earlier_plan.get(a.slug)) is not None and earlier.version == a.version
+        ]
+        decided += reused
+        kept = {s.slug for s in reused}
+        candidates = [a for a in candidates if a.slug not in kept]
     if candidates:
         decided += triage_decisions(
             services, run_id, triage_payload(view, signals, candidates), candidates
@@ -349,6 +380,8 @@ class _AgentJob:
     agent: AgentConfig
     extra: str | None
     view: SnapshotView
+    # Set on a re-analysis when the agent builds on its earlier result.
+    carry: Carry | None = None
 
 
 def database_context(mirror: Mirror, view: SnapshotView, signals: dict[str, Any]) -> str | None:
@@ -417,27 +450,80 @@ def stage_review(services: Services, run_id: int) -> None:
             for s in plan
             if s.run and s.slug not in finished
         ]
+        incremental = IncrementalPlan.from_json(run.config.get("incremental"))
+        earlier = earlier_results(session, incremental.baseline_run_id) if incremental else {}
     if not todo:
         return
 
-    pack = context_pack_for(services, view)
+    def builds_on_earlier(selection: Selection) -> Carry | None:
+        result = earlier.get(selection.slug)
+        if incremental is None or result is None or selection.slug == CONTRACT_SLUG:
+            return None
+        return carry_for(result, incremental) if result.version == selection.version else None
+
+    carries = {s.slug: builds_on_earlier(s) for s, _agent in todo}
+    # Built locally from the mirror, without a model call; the scoped one only on re-analysis.
+    full_pack = context_pack_for(services, view)
+    scoped_pack = (
+        context_pack_for(services, view, incremental.review_only) if incremental else full_pack
+    )
     mirror = local_mirror(services, view)
-    jobs: list[_AgentJob] = []
+    full_jobs: list[_AgentJob] = []
+    scoped_jobs: list[_AgentJob] = []
     for selection, agent in todo:
+        carry = carries[selection.slug]
+        pack = full_pack if carry is None else scoped_pack
         if agent is None:
             _record(services, run_id, selection, None, pack, error="the agent no longer exists")
-            continue
-        extra = extra_context_for(services, agent, mirror, view, signals)
-        jobs.append(_AgentJob(selection, agent, extra, view))
+        elif carry is None:
+            extra = extra_context_for(services, agent, mirror, view, signals)
+            full_jobs.append(_AgentJob(selection, agent, extra, view))
+        elif not pack.files_included:
+            _record_carried(services, run_id, selection, agent, pack, carry)
+        else:
+            extra = extra_context_for(services, agent, mirror, view, signals)
+            reason = (
+                f"{selection.reason}; re-checked {len(pack.files_included)} changed file(s), "
+                f"kept results for {len(carry.files)} unchanged"
+            )
+            scoped = dataclasses.replace(selection, reason=reason)
+            scoped_jobs.append(_AgentJob(scoped, agent, extra, view, carry))
 
     with session_scope(services.sessions) as session:
         run = _get_run(session, run_id)
         run.config = {
             **run.config,
-            "conventions_read": pack.conventions_read,
-            "knowledge_notes": pack.notes_used,
+            "conventions_read": full_pack.conventions_read,
+            "knowledge_notes": full_pack.notes_used,
         }
-    run_in_parallel([partial(_run_agent, services, run_id, job, pack) for job in jobs])
+    # One group per pack, so each group's first agent writes the cache the others read.
+    for jobs, pack in ((full_jobs, full_pack), (scoped_jobs, scoped_pack)):
+        if jobs and pack is not None:
+            run_in_parallel([partial(_run_agent, services, run_id, job, pack) for job in jobs])
+
+
+def _record_carried(
+    services: Services,
+    run_id: int,
+    selection: Selection,
+    agent: AgentConfig,
+    pack: ContextPack,
+    carry: Carry,
+) -> None:
+    """No reviewable file changed for this agent: keep its earlier result without a call."""
+    output = ReviewOutput(categories_checked=list(carry.categories_checked or []))
+    _record(
+        services,
+        run_id,
+        dataclasses.replace(
+            selection, reason=f"{selection.reason}; nothing it reviews changed, results kept"
+        ),
+        agent,
+        pack,
+        output=output,
+        status=AgentRunStatus.DONE,
+        carried=carry,
+    )
 
 
 def run_in_parallel(tasks: list[Callable[[Callable[[], None]], None]]) -> None:
@@ -551,7 +637,15 @@ def _run_agent(
     if over_cap(services, run_id):
         on_start()
         selection = dataclasses.replace(job.selection, reason=f"not run: {OVER_CAP}")
-        _record(services, run_id, selection, agent, pack, status=AgentRunStatus.SKIPPED)
+        _record(
+            services,
+            run_id,
+            selection,
+            agent,
+            pack,
+            status=AgentRunStatus.SKIPPED,
+            carried=job.carry,
+        )
         return
     if agent.slug == PR_AGENT_SLUG:
         on_start()  # it shares no cache, so the others need not wait for it
@@ -590,6 +684,7 @@ def _run_agent(
         error=error,
         call_id=call_id,
         cost=cost,
+        carried=job.carry,
     )
 
 
@@ -634,7 +729,7 @@ def _run_pr_agent(services: Services, run_id: int, job: _AgentJob, pack: Context
     try:
         result, cost, model = run_pr_agent(services, agent, job.view, pack.files_included)
     except pragent.PrAgentError as exc:
-        _record(services, run_id, job.selection, agent, pack, error=str(exc))
+        _record(services, run_id, job.selection, agent, pack, error=str(exc), carried=job.carry)
         return
     with session_scope(services.sessions) as session:
         call = LlmCall(
@@ -671,6 +766,7 @@ def _run_pr_agent(services: Services, run_id: int, job: _AgentJob, pack: Context
         ),
         call_id=call_id,
         cost=cost,
+        carried=job.carry,
     )
 
 
@@ -686,11 +782,17 @@ def _record(  # noqa: PLR0913 - one agent run row
     error: str | None = None,
     call_id: int | None = None,
     cost: float = 0.0,
+    carried: Carry | None = None,
 ) -> None:
+    """Write one agent's result. A carry adds the earlier findings and files it builds on,
+    whatever happened to this call: they are still valid for the files that did not change."""
     categories = list(agent.categories) if agent else []
     checked = None
     if output is not None:
         checked = [c for c in categories if c in output.categories_checked]
+    examined = list(pack.files_included) if output is not None else []
+    if carried is not None:
+        examined += [f for f in carried.files if f not in examined]
     with session_scope(services.sessions) as session:
         clear_agent_runs(session, run_id, [selection.slug])
         agent_run = AgentRun(
@@ -703,10 +805,12 @@ def _record(  # noqa: PLR0913 - one agent run row
             selected_by=selection.selected_by,
             categories=categories,
             categories_checked=checked,
-            files_examined=pack.files_included if output is not None else [],
+            files_examined=examined,
             files_skipped=[{"path": p, "reason": r} for p, r in sorted(pack.files_skipped.items())],
             error=error,
             cost_usd=cost,
+            carried_from_run_id=carried.run_id if carried else None,
+            files_carried=list(carried.files) if carried else [],
         )
         session.add(agent_run)
         session.flush()
@@ -714,6 +818,8 @@ def _record(  # noqa: PLR0913 - one agent run row
             call = session.get(LlmCall, call_id)
             if call is not None:
                 call.agent_run_id = agent_run.id
-        if output is not None:
-            for item in output.findings:
-                session.add(RawFinding(agent_run_id=agent_run.id, payload=item))
+        payloads = list(output.findings) if output is not None else []
+        if carried is not None:
+            payloads += carried.payloads
+        for item in payloads:
+            session.add(RawFinding(agent_run_id=agent_run.id, payload=item))

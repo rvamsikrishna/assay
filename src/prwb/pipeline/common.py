@@ -122,7 +122,9 @@ def knowledge_for(session: Session, repo_id: int) -> list[str]:
     return [note.text for note in notes]
 
 
-def context_pack_for(services: Services, view: SnapshotView) -> ContextPack:
+def context_pack_for(
+    services: Services, view: SnapshotView, review_only: frozenset[str] | None = None
+) -> ContextPack:
     mirror = local_mirror(services, view)
     with services.sessions() as session:
         notes = knowledge_for(session, view.repo_id)
@@ -145,6 +147,7 @@ def context_pack_for(services: Services, view: SnapshotView) -> ContextPack:
             call_sites=view.call_sites,
         ),
         max_chars=services.settings.max_context_chars,
+        review_only=review_only,
     )
 
 

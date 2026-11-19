@@ -61,6 +61,8 @@ export function makeAgent(overrides: Partial<AgentView> = {}): AgentView {
     categories_checked: ["security"],
     files_examined: ["api.py"],
     files_skipped: [],
+    files_carried: [],
+    carried_from_run_id: null,
     cost_usd: 0.05,
     ...overrides,
   };

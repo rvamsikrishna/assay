@@ -21,6 +21,8 @@ export interface RunView {
   cost_cap?: number | null;
   /** The run stopped calling models because it reached its cap. */
   cap_reached?: boolean;
+  /** A re-analysis that reviewed only what changed since an earlier run. */
+  incremental?: { baseline_run_id: number; changed: string[]; unchanged_count: number } | null;
   created_at: string | null;
   finished_at: string | null;
 }
@@ -348,6 +350,9 @@ export interface AgentView {
   categories_checked: string[] | null;
   files_examined: string[];
   files_skipped: { path: string; reason: string }[];
+  /** Re-analysis: files whose earlier results this agent kept without reading them again. */
+  files_carried: string[];
+  carried_from_run_id: number | null;
   cost_usd: number;
 }
 

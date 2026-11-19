@@ -17,7 +17,7 @@ describe("UpdateNotice", () => {
     expect(screen.getByText("New commits (2)")).toBeInTheDocument();
     expect(screen.getByText(/Validate sort/)).toBeInTheDocument();
     expect(screen.queryByText(/Range-diff/)).not.toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Re-analyse at the new head" }));
+    await user.click(screen.getByRole("button", { name: "Re-check what changed" }));
     expect(reanalyse).toHaveBeenCalledOnce();
   });
 

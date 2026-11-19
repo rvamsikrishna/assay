@@ -284,7 +284,9 @@ class AnalysisRun(Base):
     created_at: Mapped[datetime] = mapped_column(default=utcnow)
     finished_at: Mapped[datetime | None]
 
-    agent_runs: Mapped[list[AgentRun]] = relationship(order_by="AgentRun.id")
+    agent_runs: Mapped[list[AgentRun]] = relationship(
+        order_by="AgentRun.id", foreign_keys="AgentRun.run_id"
+    )
     findings: Mapped[list[Finding]] = relationship(order_by="Finding.id")
 
 
@@ -375,6 +377,10 @@ class AgentRun(Base):
     categories_checked: Mapped[list[Any] | None] = mapped_column(JSON)
     files_examined: Mapped[list[Any]] = mapped_column(default=list)
     files_skipped: Mapped[list[Any]] = mapped_column(default=list)
+    # Re-analysis after new commits: the earlier run whose results for unchanged files were
+    # kept, and those files. Files examined includes them; this says they were not re-read.
+    carried_from_run_id: Mapped[int | None] = mapped_column(ForeignKey("analysis_runs.id"))
+    files_carried: Mapped[list[Any]] = mapped_column(default=list, server_default="[]")
     error: Mapped[str | None] = mapped_column(Text)
     cost_usd: Mapped[float] = mapped_column(default=0.0)
     created_at: Mapped[datetime] = mapped_column(default=utcnow)

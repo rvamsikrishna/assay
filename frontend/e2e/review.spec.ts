@@ -410,6 +410,15 @@ test.describe.serial("review a pull request end to end", () => {
     await page.getByLabel("Show").selectOption("all");
     await expect(row.getByText("1 new commit")).toBeVisible();
     await expect(page.getByText(/Last checked/)).toBeVisible();
+
+    // Re-checking reviews only the changed file and keeps the rest.
+    await row.getByRole("link").click();
+    await notice.getByRole("button", { name: "Re-check what changed" }).click();
+    await expect(notice).toBeHidden({ timeout: 20_000 });
+    await page.getByRole("tab", { name: /Assessment/ }).click();
+    await page.getByText(/Checks: \d+ ran, \d+ skipped/).click();
+    await expect(page.getByTestId("incremental")).toContainText("re-checked 1 changed file(s)");
+    await expect(page.getByTestId("agent-security")).toContainText("kept from the last analysis");
   });
 
   test("refuses API calls without the session token or from another origin", async ({ page }) => {

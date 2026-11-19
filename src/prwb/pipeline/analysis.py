@@ -61,6 +61,7 @@ from prwb.pipeline.common import (
     local_mirror,
     mirror_seed,
 )
+from prwb.pipeline.incremental import IncrementalPlan, plan_for
 from prwb.pipeline.merge import stage_merge
 from prwb.pipeline.specialists import (
     clear_agent_runs,
@@ -113,8 +114,14 @@ def get_or_create_pr(session: Session, services: Services, ref: PrRef) -> PullRe
     return pr
 
 
-def queue_analysis(session: Session, services: Services, pr: PullRequest) -> AnalysisRun:
-    """Queue a run, unless one is already queued or running for this PR."""
+def queue_analysis(
+    session: Session, services: Services, pr: PullRequest, *, full: bool = False
+) -> AnalysisRun:
+    """Queue a run, unless one is already queued or running for this PR.
+
+    After an earlier analysis, a run reviews only what changed since (pipeline.incremental)
+    unless `full` asks for everything to be reviewed again.
+    """
     active = session.scalar(
         select(AnalysisRun).where(
             AnalysisRun.pr_id == pr.id,
@@ -137,6 +144,7 @@ def queue_analysis(session: Session, services: Services, pr: PullRequest) -> Ana
                 "verifier": settings.verifier_model,
             },
             "effort": settings.review_effort,
+            "mode": "full" if full else "incremental",
         },
     )
     session.add(run)
@@ -192,10 +200,12 @@ def _waits_for_approval(services: Services, run_id: int) -> bool:
         signals = dict(snapshot.signals) if snapshot is not None else {}
         agents = load_agents(session)
         linked = len(analysed_members(session, run.pr_id))
+        incremental = run.config.get("incremental")
     decided, candidates = plan_selection(
         agents, view.repo_id, reviewable_files(view.files), signals, overrides, linked
     )
-    pack = context_pack_for(services, view)
+    plan = IncrementalPlan.from_json(incremental)
+    pack = context_pack_for(services, view, plan.review_only if plan else None)
     settings = services.settings
     guess = estimate(
         len(pack.text),
@@ -291,6 +301,9 @@ def stage_ingest(services: Services, run_id: int) -> None:
         }
         session.flush()
         run.snapshot_id = snapshot.id
+        plan = plan_for(session, run, snapshot) if run.config.get("mode") == "incremental" else None
+        run.kind = "re-analysis" if plan is not None else "assessment"
+        run.config = {**run.config, "incremental": plan.to_json() if plan else None}
 
         session.execute(delete(PrThread).where(PrThread.pr_id == pr.id))
         for comment in comments:

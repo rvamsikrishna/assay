@@ -59,7 +59,7 @@ export function UpdateNotice({ update, working, onReanalyse }: Props) {
       )}
       <div className="actions">
         <button type="button" className="primary" onClick={onReanalyse} disabled={working}>
-          {working ? "Analysing…" : "Re-analyse at the new head"}
+          {working ? "Analysing…" : "Re-check what changed"}
         </button>
       </div>
     </section>

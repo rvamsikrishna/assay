@@ -209,6 +209,12 @@ export function Assessment({ detail, onChanged, onShowInDiff }: Props) {
           Checks: {ran.length} ran, {skipped.length} skipped
         </summary>
         {detail.merge?.error && <p className="warn small">{detail.merge.error}</p>}
+        {detail.done_run.incremental && (
+          <p className="small" data-testid="incremental">
+            Re-analysis after new commits: re-checked {detail.done_run.incremental.changed.length} changed file(s) and
+            kept the results for {detail.done_run.incremental.unchanged_count} unchanged file(s).
+          </p>
+        )}
         {pending && (
           <p className="small" data-testid="overrides-pending">
             Your changes to the checks apply from the next analysis.{" "}
@@ -244,7 +250,14 @@ export function Assessment({ detail, onChanged, onShowInDiff }: Props) {
                 <td className="small">
                   <span className="muted">{SELECTED_BY[a.selected_by] ?? a.selected_by}:</span> {a.selection_reason}
                 </td>
-                <td>{a.files_examined.length}</td>
+                <td>
+                  {a.files_examined.length}
+                  {a.files_carried.length > 0 && (
+                    <div className="muted small" title={a.files_carried.join(", ")}>
+                      {a.files_carried.length} kept from the last analysis
+                    </div>
+                  )}
+                </td>
                 <td className="small">
                   {a.files_skipped.map((s) => (
                     <div key={s.path}>

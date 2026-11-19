@@ -69,10 +69,10 @@ export function PrPage({ prId, version }: { prId: number; version: number }) {
     }
   };
 
-  const reanalyse = async (): Promise<void> => {
+  const reanalyse = async (full = false): Promise<void> => {
     setActionError(null);
     try {
-      await api.analyse(prId);
+      await api.analyse(prId, full);
       detail.reload();
     } catch (err: unknown) {
       setActionError(err instanceof Error ? err.message : String(err));
@@ -155,6 +155,14 @@ export function PrPage({ prId, version }: { prId: number; version: number }) {
         <div className="actions">
           <button type="button" onClick={() => void reanalyse()} disabled={working}>
             {working ? "Analysing…" : "Re-analyse"}
+          </button>
+          <button
+            type="button"
+            onClick={() => void reanalyse(true)}
+            disabled={working}
+            title="Review every file again, not only what changed since the last analysis"
+          >
+            Full re-analysis
           </button>
           <button
             type="button"

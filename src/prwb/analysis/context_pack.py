@@ -39,6 +39,9 @@ class ContextPack:
     files_skipped: dict[str, str] = field(default_factory=dict)
     conventions_read: list[str] = field(default_factory=list)
     notes_used: int = 0
+    # Re-review after new commits: reviewable files left out because their change in the PR
+    # is the same as at the last analysis, whose results for them are carried forward.
+    files_carried: list[str] = field(default_factory=list)
 
     @property
     def complete(self) -> bool:
@@ -47,6 +50,7 @@ class ContextPack:
 
 
 OVER_BUDGET = "over the size budget for one context pack"
+CARRIED = "unchanged since the last review; not shown"
 
 
 def skip_reason(diff_file: DiffFile) -> str | None:
@@ -119,6 +123,46 @@ def render_surrounding(diff_file: DiffFile, content: bytes) -> str | None:
     return "\n".join(out)
 
 
+def _sort_files(
+    files: list[DiffFile], review_only: frozenset[str] | None
+) -> tuple[list[DiffFile], dict[str, str], list[str]]:
+    """Files to review, files kept out (with the reason), and files reviewed earlier."""
+    reviewable: list[DiffFile] = []
+    skipped: dict[str, str] = {}
+    carried: list[str] = []
+    for diff_file in files:
+        reason = skip_reason(diff_file)
+        if reason is not None:
+            skipped[diff_file.path] = reason
+        elif review_only is not None and diff_file.path not in review_only:
+            carried.append(diff_file.path)
+        else:
+            reviewable.append(diff_file)
+    return reviewable, skipped, carried
+
+
+def _trusted_sections(
+    repo_instructions: str, notes: list[str], rules: list[Convention]
+) -> list[str]:
+    """What the reviewer wrote, then what the repository enforces: first, before PR data."""
+    sections: list[str] = []
+    if repo_instructions.strip():
+        sections += [
+            "<reviewer_instructions>",
+            repo_instructions.strip(),
+            "</reviewer_instructions>",
+        ]
+    if notes:
+        sections += ["<team_knowledge>", *(f"- {note}" for note in notes), "</team_knowledge>"]
+    if rules:
+        sections += [
+            "<repository_conventions>",
+            render_conventions(rules),
+            "</repository_conventions>",
+        ]
+    return sections
+
+
 @dataclass(frozen=True)
 class PackExtras:
     """Context beyond the PR itself: the reviewer's rules, then what the repository says."""
@@ -136,23 +180,20 @@ def build_context_pack(
     extras: PackExtras | None = None,
     *,
     max_chars: int = 400_000,
+    review_only: frozenset[str] | None = None,
 ) -> ContextPack:
     """The pack, in two parts: what the reviewer wrote (trusted), then what the repository and
     the PR author wrote (data). The order never changes, so the bytes stay cacheable.
+
+    With `review_only`, only those files' diffs and code are included: a re-review after new
+    commits. The other files are still listed, marked as reviewed earlier.
     """
     extras = extras or PackExtras()
     repo_instructions = extras.repo_instructions
     notes = [n.strip() for n in extras.knowledge_notes if n.strip()]
     rules = extras.conventions
     call_sites = extras.call_sites
-    skipped: dict[str, str] = {}
-    reviewable: list[DiffFile] = []
-    for diff_file in files:
-        reason = skip_reason(diff_file)
-        if reason is None:
-            reviewable.append(diff_file)
-        else:
-            skipped[diff_file.path] = reason
+    reviewable, skipped, carried = _sort_files(files, review_only)
 
     diffs: list[str] = []
     included: list[DiffFile] = []
@@ -180,27 +221,10 @@ def build_context_pack(
     file_list = [
         f"- {f.path} ({f.status.value}, +{f.additions} -{f.deletions})"
         + (f" [not reviewed: {skipped[f.path]}]" if f.path in skipped else "")
+        + (f" [{CARRIED}]" if f.path in carried else "")
         for f in files
     ]
-    sections: list[str] = []
-    if repo_instructions.strip():
-        sections += [
-            "<reviewer_instructions>",
-            repo_instructions.strip(),
-            "</reviewer_instructions>",
-        ]
-    if notes:
-        sections += [
-            "<team_knowledge>",
-            *(f"- {note}" for note in notes),
-            "</team_knowledge>",
-        ]
-    if rules:
-        sections += [
-            "<repository_conventions>",
-            render_conventions(rules),
-            "</repository_conventions>",
-        ]
+    sections = _trusted_sections(repo_instructions, notes, rules)
     sections += [
         "<pull_request>",
         f"Repository: {pr.repo_full_name}",
@@ -211,6 +235,15 @@ def build_context_pack(
         pr.body.strip() or "(empty)",
         "</pull_request>",
     ]
+    if review_only is not None:
+        sections += [
+            "<re_review>",
+            "This PR was reviewed before and has new commits since. Review only the files whose "
+            "diff is shown below: their change is new or different. Files marked "
+            f'"{CARRIED}" were reviewed already and their findings are kept; do not report on '
+            "them unless a shown change breaks them.",
+            "</re_review>",
+        ]
     sections += [
         "<changed_files>",
         *file_list,
@@ -232,4 +265,5 @@ def build_context_pack(
         files_skipped=skipped,
         conventions_read=[c.path for c in rules],
         notes_used=len(notes),
+        files_carried=carried,
     )

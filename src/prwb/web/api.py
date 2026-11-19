@@ -211,9 +211,10 @@ def set_status(
 
 @router.post("/prs/{pr_id}/analyse")
 def analyse(
-    pr_id: int, session: SessionDep, services: ServicesDep, notify: NotifyDep
+    pr_id: int, session: SessionDep, services: ServicesDep, notify: NotifyDep, full: bool = False
 ) -> dict[str, Any]:
-    run = queue_analysis(session, services, _get_pr(session, pr_id))
+    """Queue an analysis. After an earlier one, only what changed is reviewed unless `full`."""
+    run = queue_analysis(session, services, _get_pr(session, pr_id), full=full)
     session.commit()
     _changed(services, notify)
     return {"run_id": run.id}

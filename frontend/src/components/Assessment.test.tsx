@@ -29,6 +29,21 @@ describe("Assessment", () => {
     expect(within(screen.getByTestId("agent-database")).getByText("Rule:")).toBeInTheDocument();
   });
 
+  it("says what a re-analysis checked again and what each check kept", () => {
+    const base = makeDetail();
+    if (base.done_run === null) throw new Error("fixture has no run");
+    const detail = makeDetail({
+      done_run: { ...base.done_run, incremental: { baseline_run_id: 1, changed: ["api.py"], unchanged_count: 2 } },
+      agents: [makeAgent({ files_examined: ["api.py", "config.py"], files_carried: ["config.py"], carried_from_run_id: 1 })],
+    });
+    render(<Assessment detail={detail} onChanged={vi.fn()} onShowInDiff={vi.fn()} />);
+    expect(screen.getByTestId("incremental")).toHaveTextContent(
+      "Re-analysis after new commits: re-checked 1 changed file(s) and kept the results for 2 unchanged file(s).",
+    );
+    const kept = within(screen.getByTestId("agent-security")).getByText("1 kept from the last analysis");
+    expect(kept).toHaveAttribute("title", "config.py");
+  });
+
   it("adds a skipped check to this PR and re-analyses", async () => {
     const user = userEvent.setup();
     const save = vi.spyOn(agentsApi, "setForPr").mockResolvedValue({ add: ["design"], remove: [] });

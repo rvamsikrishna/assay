@@ -53,6 +53,17 @@ def queue_positions(session: Session) -> dict[int, int]:
     return {int(j.payload.get("run_id", 0)): index for index, j in enumerate(waiting, start=1)}
 
 
+def incremental_view(plan: dict[str, Any] | None) -> dict[str, Any] | None:
+    """A re-analysis: what it reviewed again and what it kept from the run it built on."""
+    if not plan:
+        return None
+    return {
+        "baseline_run_id": plan["baseline_run_id"],
+        "changed": list(plan.get("changed", [])),
+        "unchanged_count": len(plan.get("unchanged", [])),
+    }
+
+
 def run_view(run: AnalysisRun | None) -> dict[str, Any] | None:
     if run is None:
         return None
@@ -68,6 +79,7 @@ def run_view(run: AnalysisRun | None) -> dict[str, Any] | None:
         "estimate": (run.config or {}).get("estimate"),
         "cost_cap": (run.config or {}).get("cost_cap"),
         "cap_reached": bool((run.config or {}).get("cap_reached")),
+        "incremental": incremental_view((run.config or {}).get("incremental")),
         "created_at": _time(run.created_at),
         "finished_at": _time(run.finished_at),
     }
@@ -323,6 +335,8 @@ def agent_view(agent: AgentRun, names: dict[str, str]) -> dict[str, Any]:
         "categories_checked": agent.categories_checked,
         "files_examined": agent.files_examined,
         "files_skipped": agent.files_skipped,
+        "files_carried": list(agent.files_carried),
+        "carried_from_run_id": agent.carried_from_run_id,
         "cost_usd": round(agent.cost_usd, 4),
     }
 
