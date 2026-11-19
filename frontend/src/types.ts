@@ -302,12 +302,15 @@ export interface CiReport {
   total: number;
   failed: {
     name: string;
-    kind: "check" | "status";
+    /** check: a check run; status: a commit status; actions: a GitHub Actions job. */
+    kind: "check" | "status" | "actions";
     conclusion: string;
     url: string;
     title: string;
     summary: string;
     annotations: CiAnnotation[];
+    /** Actions jobs: the end of the failed step's log. */
+    log?: string;
   }[];
   pending: string[];
   problem: string | null;

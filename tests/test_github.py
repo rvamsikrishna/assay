@@ -298,9 +298,12 @@ class TestCiStatus:
         assert self._status(fake) == expected
 
     def test_no_permission_gives_unknown(self, fake: FakeGitHub) -> None:
+        # Check runs refused, and neither Actions nor the rollup to stand in for them.
         fake.fail_next = [
             httpx2.Response(
                 403, json={"message": "Resource not accessible by personal access token"}
             )
         ]
+        fake.actions_runs = None
+        fake.graphql = False
         assert self._status(fake) == "unknown"

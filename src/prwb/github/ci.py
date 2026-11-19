@@ -9,8 +9,14 @@ Linked issues: the issues the PR says it closes, from GitHub's own link (GraphQL
 closingIssuesReferences, which also covers issues linked by hand in the sidebar). When that
 cannot be read, the closing keywords in the PR description ("Fixes #12", "closes acme/api#3").
 
-Both need the read token's Checks, Commit statuses and Issues permissions. Without them the
-report says so instead of failing the analysis.
+Fine-grained tokens cannot read check runs (they have no Checks permission). For them, the
+overall state comes from GitHub's rollup (GraphQL), and for GitHub Actions, with the Actions
+read permission, the failed jobs, their failed steps and the end of each failed step's log,
+where most test runners print the names of the tests that failed. Annotations, with their
+files and lines, need a token that can read check runs (classic, or a GitHub App).
+
+Commit statuses and issues need the Commit statuses and Issues read permissions. Whatever
+cannot be read is named in the report instead of failing the analysis.
 """
 
 from __future__ import annotations
@@ -32,6 +38,9 @@ MAX_MESSAGE_CHARS: Final = 600
 MAX_ISSUES: Final = 3
 MAX_ISSUE_BODY_CHARS: Final = 6000
 NO_PERMISSION: Final = "the read token cannot read {what}; give it {permission} read access"
+MAX_LOG_LINES: Final = 60
+MAX_LOG_CHARS: Final = 6000
+MAX_LOG_BYTES: Final = 500_000
 
 _CLOSING_RE = re.compile(
     r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s*:?\s+"
@@ -68,12 +77,14 @@ class Annotation:
 @dataclass(frozen=True)
 class FailedCheck:
     name: str
-    kind: str  # check (a check run) or status (a commit status)
+    kind: str  # check (a check run), status (a commit status) or actions (an Actions job)
     conclusion: str
     url: str
     title: str = ""
     summary: str = ""
     annotations: list[Annotation] = field(default_factory=list)
+    # Actions jobs: the end of the failed step's log.
+    log: str = ""
 
 
 @dataclass(frozen=True)
@@ -220,27 +231,172 @@ def _count_statuses(combined: dict[str, Any], tally: _Tally) -> None:
             tally.passed += 1
 
 
+# --- when check runs cannot be read: GitHub Actions and the rollup ---------------------------
+
+_TIMESTAMP_RE = re.compile(r"^\d{4}-\d\d-\d\dT[\d:.]+Z ?")
+# Terminal colour codes, with or without the escape character a log viewer may have dropped.
+_ANSI_RE = re.compile(r"\x1b?\[[0-9;]*m")
+_ROLLUP_QUERY: Final = """
+query($owner: String!, $name: String!, $oid: GitObjectID!) {
+  repository(owner: $owner, name: $name) {
+    object(oid: $oid) { ... on Commit { statusCheckRollup { state } } }
+  }
+}
+"""
+_ROLLUP_STATES: Final = {
+    "SUCCESS": "success",
+    "FAILURE": "failure",
+    "ERROR": "failure",
+    "PENDING": "pending",
+    "EXPECTED": "pending",
+}
+_SEVERITY: Final = {"none": 0, "success": 1, "pending": 2, "failure": 3}
+
+
+def rollup_state(rest: GitHubRest, ref: PrRef, sha: str) -> str | None:
+    """GitHub's overall CI state for a commit (all checks and statuses), or None if unreadable.
+
+    It can be read without the Checks permission that fine-grained tokens lack.
+    """
+    variables = {"owner": ref.owner, "name": ref.repo, "oid": sha}
+    try:
+        reply = rest.request(
+            "POST", "/graphql", json={"query": _ROLLUP_QUERY, "variables": variables}
+        ).json()
+        rollup = reply["data"]["repository"]["object"]["statusCheckRollup"]
+    except (GitHubError, ValueError, KeyError, TypeError):
+        return None
+    if rollup is None:
+        return "none"
+    return _ROLLUP_STATES.get(str(rollup.get("state")))
+
+
+def log_tail(raw: str, step: str) -> str:
+    """The end of one step's output in a job log, without timestamps or group markers."""
+    lines = [_ANSI_RE.sub("", _TIMESTAMP_RE.sub("", line.rstrip("\r"))) for line in raw.split("\n")]
+    start = next((i for i in range(len(lines) - 1, -1, -1) if lines[i] == f"##[group]{step}"), None)
+    section = lines if start is None else lines[start + 1 :]
+    if start is not None:
+        # The step opens with an echo of its command and environment, up to its endgroup.
+        echoed = next((i for i, line in enumerate(section) if line == "##[endgroup]"), -1)
+        section = section[echoed + 1 :]
+    # The step ends where the next one starts; without the step, the whole log is its end.
+    later = ("##[group]Run ", "##[group]Post ", "Post job cleanup")
+    end = next(
+        (i for i, line in enumerate(section) if start is not None and line.startswith(later)),
+        len(section),
+    )
+    kept = [
+        line.replace("##[error]", "error: ").replace("##[warning]", "warning: ")
+        for line in section[:end]
+        if line.strip() and not line.startswith(("##[endgroup]", "##[group]"))
+    ]
+    return _clip("\n".join(kept[-MAX_LOG_LINES:]), MAX_LOG_CHARS)
+
+
+def _job_log(rest: GitHubRest, ref: PrRef, job_id: int, step: str) -> str:
+    path = f"/repos/{ref.owner}/{ref.repo}/actions/jobs/{job_id}/logs"
+    try:
+        raw = rest.download(path, MAX_LOG_BYTES).decode("utf-8", errors="replace")
+    except GitHubError:
+        return ""
+    return log_tail(raw, step)
+
+
+def _count_actions(rest: GitHubRest, ref: PrRef, sha: str, tally: _Tally) -> None:
+    """Failed GitHub Actions jobs on the commit, with their failed steps and log tails.
+
+    Raises GitHubAuthError or GitHubNotFoundError without the Actions permission.
+    """
+    runs = rest.get_json(
+        f"/repos/{ref.owner}/{ref.repo}/actions/runs", params={"head_sha": sha, "per_page": 50}
+    )
+    for run in runs.get("workflow_runs") or []:
+        name = _str(run.get("name")) or "workflow"
+        if run.get("status") != "completed":
+            tally.pending.append(name)
+            continue
+        if _str(run.get("conclusion")) not in FAILED_CONCLUSIONS:
+            tally.passed += 1
+            continue
+        jobs = rest.get_json(f"/repos/{ref.owner}/{ref.repo}/actions/runs/{run['id']}/jobs")
+        for job in jobs.get("jobs") or []:
+            conclusion = _str(job.get("conclusion"))
+            if conclusion not in FAILED_CONCLUSIONS:
+                continue
+            steps = [
+                _str(s.get("name"))
+                for s in job.get("steps") or []
+                if _str(s.get("conclusion")) in FAILED_CONCLUSIONS
+            ]
+            job_id = _int(job.get("id"))
+            tally.failed.append(
+                FailedCheck(
+                    name=f"{name} / {_str(job.get('name')) or 'job'}",
+                    kind="actions",
+                    conclusion=conclusion,
+                    url=_str(job.get("html_url")),
+                    title=f"Failed step: {', '.join(steps)}" if steps else "",
+                    log=_job_log(rest, ref, job_id, steps[0]) if job_id and steps else "",
+                )
+            )
+
+
+def _without_checks(
+    rest: GitHubRest, ref: PrRef, sha: str, tally: _Tally
+) -> tuple[bool, str | None]:
+    """When check runs cannot be read: GitHub Actions details, and the overall state.
+
+    Returns whether Actions could be read, and the rollup state.
+    """
+    try:
+        _count_actions(rest, ref, sha, tally)
+        actions = True
+    except (GitHubAuthError, GitHubNotFoundError):
+        actions = False
+    return actions, rollup_state(rest, ref, sha)
+
+
+def _worst(*states: str | None) -> str:
+    known = [s for s in states if s in _SEVERITY]
+    return max(known, key=lambda s: _SEVERITY[s]) if known else "none"
+
+
 def ci_report(rest: GitHubRest, ref: PrRef, sha: str) -> CiReport:
     """Check runs and commit statuses on a commit, with what failed and where.
 
-    They need two permissions; each source is used when it can be read, and a missing
-    permission is named in the report.
+    Each source is used when it can be read. When check runs cannot be (a fine-grained
+    token), GitHub Actions and the rollup state stand in for them.
     """
     runs, combined, missing = _read(rest, f"/repos/{ref.owner}/{ref.repo}/commits/{sha}")
-    if len(missing) == 2:
-        return CiReport(
-            "unknown",
-            problem=NO_PERMISSION.format(what="checks", permission="Checks and Commit statuses"),
-        )
     tally = _Tally()
-    if missing:
-        tally.problem = NO_PERMISSION.format(what=missing[0].lower(), permission=missing[0])
     _count_runs(rest, ref, runs, tally)
     _count_statuses(combined, tally)
+    rollup: str | None = None
+    # Actions covers only Actions' own check runs; others are seen only through the rollup.
+    checks_unseen = "Checks" in missing
+    if checks_unseen:
+        actions, rollup = _without_checks(rest, ref, sha, tally)
+        if actions:
+            missing.remove("Checks")
+    if len(missing) == 2 and rollup is None:
+        return CiReport(
+            "unknown",
+            problem=NO_PERMISSION.format(
+                what="CI results", permission="Actions and Commit statuses"
+            ),
+        )
+    if "Checks" in missing:
+        tally.problem = NO_PERMISSION.format(what="GitHub Actions", permission="Actions")
+    elif missing:
+        tally.problem = NO_PERMISSION.format(what="commit statuses", permission="Commit statuses")
     failed, pending = tally.failed, tally.pending
     total = len(failed) + len(pending) + tally.passed
-    overall = "failure" if failed else "pending" if pending else "success" if total else "none"
-    if missing and overall in ("success", "none"):
+    counted = "failure" if failed else "pending" if pending else "success" if total else "none"
+    # The rollup also covers checks that could not be listed (other apps' check runs).
+    overall = _worst(counted, rollup)
+    unsure = (checks_unseen and rollup is None) or "Commit statuses" in missing
+    if unsure and overall in ("success", "none"):
         # What could not be read may have failed: only a failure or a run in progress is sure.
         overall = "unknown"
     return CiReport(overall, total, failed, pending, tally.problem)

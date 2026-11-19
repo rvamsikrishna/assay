@@ -85,6 +85,15 @@ class FakeGitHub:
         self.issues: dict[str, dict[str, Any]] = {}
         # When False, /graphql answers like a token without access (errors, no data).
         self.graphql = True
+        # Like a fine-grained token: check runs are refused (no Checks permission exists).
+        self.checks_refused = False
+        # GitHub Actions: runs by head SHA, jobs by run id, logs by job id (served from a
+        # storage host behind a redirect, as GitHub does). None refuses Actions.
+        self.actions_runs: dict[str, list[dict[str, Any]]] | None = {}
+        self.actions_jobs: dict[int, list[dict[str, Any]]] = {}
+        self.job_logs: dict[int, str] = {}
+        # The rollup state by commit SHA (SUCCESS, FAILURE, PENDING...), for GraphQL.
+        self.rollup: dict[str, str] = {}
 
     def writes(self) -> list[RecordedRequest]:
         """Requests that change something. GraphQL queries are reads, sent as POST."""
@@ -121,8 +130,9 @@ class FakeGitHub:
         path = request.url.path
         if path == "/user":
             return httpx2.Response(200, json={"login": self.login})
-        if path == "/graphql" and request.method == "POST":
-            return self._graphql(body or {})
+        special = self._special(request, path, body)
+        if special is not None:
+            return special
 
         match = re.fullmatch(r"/repos/[^/]+/[^/]+/check-runs/(\d+)/annotations", path)
         if match:
@@ -162,12 +172,49 @@ class FakeGitHub:
             )
         return httpx2.Response(404, json={"message": "Not Found"})
 
+    def _special(self, request: httpx2.Request, path: str, body: Any) -> httpx2.Response | None:
+        """GraphQL, log storage, refused check runs and GitHub Actions; None for the rest."""
+        if path == "/graphql" and request.method == "POST":
+            return self._graphql(body or {})
+        if request.url.host == "storage.example":
+            job_id = int(path.rsplit("/", 1)[1])
+            return httpx2.Response(200, text=self.job_logs.get(job_id, ""))
+        if path.endswith("/check-runs") and self.checks_refused:
+            return httpx2.Response(403, json={"message": "Resource not accessible"})
+        return self._actions(request, path)
+
+    def _actions(self, request: httpx2.Request, path: str) -> httpx2.Response | None:
+        """GitHub Actions endpoints, or None when the path is not one."""
+        if "/actions/" not in path:
+            return None
+        if self.actions_runs is None:
+            return httpx2.Response(403, json={"message": "Resource not accessible"})
+        if path.endswith("/actions/runs"):
+            runs = self.actions_runs.get(request.url.params.get("head_sha", ""), [])
+            return httpx2.Response(200, json={"total_count": len(runs), "workflow_runs": runs})
+        match = re.search(r"/actions/runs/(\d+)/jobs$", path)
+        if match:
+            jobs = self.actions_jobs.get(int(match[1]), [])
+            return httpx2.Response(200, json={"total_count": len(jobs), "jobs": jobs})
+        match = re.search(r"/actions/jobs/(\d+)/logs$", path)
+        if match:
+            if int(match[1]) not in self.job_logs:
+                return httpx2.Response(404, json={"message": "Not Found"})
+            location = f"https://storage.example/logs/{match[1]}"
+            return httpx2.Response(302, headers={"location": location})
+        return httpx2.Response(404, json={"message": "Not Found"})
+
     def _graphql(self, body: dict[str, Any]) -> httpx2.Response:
         if not self.graphql:
             return httpx2.Response(
                 200, json={"errors": [{"message": "Resource not accessible by integration"}]}
             )
         variables = body.get("variables") or {}
+        if "statusCheckRollup" in str(body.get("query")):
+            state = self.rollup.get(str(variables.get("oid")))
+            rollup = {"state": state} if state else None
+            commit = {"repository": {"object": {"statusCheckRollup": rollup}}}
+            return httpx2.Response(200, json={"data": commit})
         pull = self.pulls.get(
             (
                 str(variables.get("owner")).lower(),

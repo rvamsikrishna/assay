@@ -36,7 +36,7 @@ asks for each value with hidden input:
 
 | Secret | What to create |
 |---|---|
-| GitHub read-only token | Fine-grained token. Resource owner: the owner given with `--owner`. Repository access: only the repos to review. Repository permissions, all **read-only**: Contents, Pull requests, Issues, Checks, Commit statuses, Metadata. |
+| GitHub read-only token | Fine-grained token. Resource owner: the owner given with `--owner`. Repository access: only the repos to review. Repository permissions, all **read-only**: Contents, Pull requests, Issues, Actions, Commit statuses, Metadata. Fine-grained tokens cannot read check runs (GitHub offers them no Checks permission), so CI failures come from GitHub Actions jobs and their logs and from commit statuses; annotations with file and line need a token that can read check runs (classic). |
 | GitHub write token | A **second** fine-grained token, same owner and repos. Repository permissions: Pull requests **read and write**, Metadata read. Used only when you press "Post review". |
 | Anthropic API key | From console.anthropic.com, in a workspace with a spend limit. Not needed if you use your own Claude Code (below). |
 

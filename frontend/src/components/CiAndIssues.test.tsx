@@ -53,6 +53,38 @@ describe("CiAndIssues", () => {
     expect(screen.getByText("bug")).toBeInTheDocument();
   });
 
+  it("shows the end of a failed Actions step's log", async () => {
+    const user = userEvent.setup();
+    render(
+      <CiAndIssues
+        ci={{
+          ...FAILED,
+          pending: [],
+          failed: [
+            {
+              name: "tests / py312",
+              kind: "actions",
+              conclusion: "failure",
+              url: "https://github.com/acme/shop/actions/runs/1/job/11",
+              title: "Failed step: Run pytest",
+              summary: "",
+              annotations: [],
+              log: "FAILED tests/test_orders.py::test_sort - KeyError",
+            },
+          ],
+        }}
+        issues={[]}
+        issuesProblem={null}
+        onOpenFile={vi.fn()}
+        paths={[]}
+      />,
+    );
+    expect(screen.getByRole("link", { name: "tests / py312" })).toBeInTheDocument();
+    expect(screen.getByText(/Failed step: Run pytest/)).toBeInTheDocument();
+    await user.click(screen.getByText("End of the failed step's log"));
+    expect(screen.getByText("FAILED tests/test_orders.py::test_sort - KeyError")).toBeVisible();
+  });
+
   it("says what could not be read", () => {
     render(
       <CiAndIssues

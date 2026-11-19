@@ -52,6 +52,8 @@ def render_ci(ci: dict[str, Any] | None) -> str | None:
             block.append(f"Title: {check['title']}")
         if check.get("summary"):
             block.append(f"Summary: {check['summary']}")
+        if check.get("log"):
+            block += ["End of the failed step's log:", "```", str(check["log"]), "```"]
         for annotation in check.get("annotations") or []:
             title = f" {annotation['title']}:" if annotation.get("title") else ""
             block.append(

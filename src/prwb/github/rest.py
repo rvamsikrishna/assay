@@ -172,6 +172,24 @@ class GitHubRest:
     def get_json(self, path: str, params: dict[str, Any] | None = None) -> Any:  # noqa: ANN401
         return self.request("GET", path, params=params).json()
 
+    def download(self, path: str, max_bytes: int) -> bytes:
+        """A file GitHub serves by redirecting to its storage, such as a job log.
+
+        The redirect target is a pre-signed https URL on another host: it is fetched without
+        the token, which never leaves the API host. At most the last `max_bytes` are kept.
+        """
+        response = self.request("GET", path)
+        location = response.headers.get("location", "")
+        if response.status_code not in (301, 302, 307) or not location.startswith("https://"):
+            return response.content[-max_bytes:]
+        tail = b""
+        with self._http.stream("GET", location, timeout=_TIMEOUT_SECONDS) as stored:
+            if stored.status_code >= 400:
+                raise GitHubError(stored.status_code, "download failed", path=path)
+            for chunk in stored.iter_bytes():
+                tail = (tail + chunk)[-max_bytes:]
+        return tail
+
     def paginate(self, path: str, params: dict[str, Any] | None = None) -> Iterator[Any]:
         """Yield items across pages, following Link: rel="next"."""
         query = {"per_page": 100, **(params or {})}

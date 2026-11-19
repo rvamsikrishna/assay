@@ -48,6 +48,12 @@ export function CiAndIssues({ ci, issues, issuesProblem, onOpenFile, paths }: Pr
                   ({check.conclusion}
                   {check.title && `: ${check.title}`})
                 </span>
+                {check.log && (
+                  <details>
+                    <summary className="small">End of the failed step's log</summary>
+                    <pre className="range-diff">{check.log}</pre>
+                  </details>
+                )}
                 {check.annotations.length > 0 && (
                   <ul>
                     {check.annotations.map((a, index) => (

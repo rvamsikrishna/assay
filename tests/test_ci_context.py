@@ -11,11 +11,13 @@ from prwb.db.engine import session_scope
 from prwb.db.models import PrSnapshot
 from prwb.github.ci import (
     MAX_ANNOTATIONS_PER_CHECK,
+    MAX_LOG_LINES,
     ci_report,
     closing_references,
     linked_issues,
+    log_tail,
 )
-from prwb.github.rest import GitHubRest
+from prwb.github.rest import GitHubError, GitHubRest
 from prwb.github.urls import PrRef, parse_pr_ref
 from prwb.pipeline.analysis import get_or_create_pr, queue_analysis, run_analysis
 from tests.fakes import FakeGitHub, FakePull
@@ -133,14 +135,17 @@ class TestCiReport:
 
     def test_no_permission(self, fake: FakeGitHub) -> None:
         self._refuse(fake, "/check-runs", "/status")
+        fake.actions_runs = None
+        fake.graphql = False
         report = ci_report(_rest(fake), REF, HEAD)
         assert report.status == "unknown"
         assert report.problem == (
-            "the read token cannot read checks; give it Checks and Commit statuses read access"
+            "the read token cannot read CI results; give it Actions and Commit statuses read access"
         )
 
-    def test_statuses_without_checks(self, fake: FakeGitHub) -> None:
-        self._refuse(fake, "/check-runs")
+    def test_statuses_without_checks_or_actions(self, fake: FakeGitHub) -> None:
+        fake.checks_refused = True
+        fake.actions_runs = None
         fake.statuses[HEAD] = {
             "state": "failure",
             "total_count": 1,
@@ -149,7 +154,77 @@ class TestCiReport:
         report = ci_report(_rest(fake), REF, HEAD)
         assert report.status == "failure"
         assert [c.name for c in report.failed] == ["ci/legacy"]
-        assert report.problem == "the read token cannot read checks; give it Checks read access"
+        assert report.problem == (
+            "the read token cannot read GitHub Actions; give it Actions read access"
+        )
+
+    def test_the_rollup_stands_in_for_unreadable_checks(self, fake: FakeGitHub) -> None:
+        fake.checks_refused = True
+        fake.actions_runs = None
+        fake.rollup[HEAD] = "FAILURE"
+        report = ci_report(_rest(fake), REF, HEAD)
+        # Something failed that this token cannot list: the state is still known.
+        assert report.status == "failure"
+        assert report.failed == []
+
+    def test_a_fine_grained_token_gets_actions_jobs_and_logs(self, fake: FakeGitHub) -> None:
+        fake.checks_refused = True
+        fake.rollup[HEAD] = "FAILURE"
+        assert fake.actions_runs is not None
+        fake.actions_runs[HEAD] = [
+            {"id": 1, "name": "tests", "status": "completed", "conclusion": "failure"},
+            {"id": 2, "name": "lint", "status": "completed", "conclusion": "success"},
+            {"id": 3, "name": "deploy", "status": "in_progress", "conclusion": None},
+        ]
+        fake.actions_jobs[1] = [
+            {
+                "id": 11,
+                "name": "py312",
+                "conclusion": "failure",
+                "html_url": "https://github.com/acme/shop/actions/runs/1/job/11",
+                "steps": [
+                    {"name": "Set up job", "conclusion": "success"},
+                    {"name": "Run pytest", "conclusion": "failure"},
+                ],
+            },
+            {"id": 12, "name": "py311", "conclusion": "success", "steps": []},
+        ]
+        fake.job_logs[11] = JOB_LOG
+        rest = _rest(fake)
+        report = ci_report(rest, REF, HEAD)
+        assert report.status == "failure"
+        assert report.pending == ["deploy"]
+        assert report.problem is None
+        (job,) = report.failed
+        assert (job.name, job.kind, job.title) == (
+            "tests / py312",
+            "actions",
+            "Failed step: Run pytest",
+        )
+        assert job.log == (
+            "FAILED tests/test_orders.py::test_sort - KeyError: 'sort'\n"
+            "error: Process completed with exit code 1."
+        )
+        # The log comes from the storage host, without the token.
+        storage = [r for r in fake.requests if r.path == "/logs/11"]
+        assert [r.token for r in storage] == [""]
+
+    def test_an_unreadable_log_still_lists_the_job(self, fake: FakeGitHub) -> None:
+        fake.checks_refused = True
+        assert fake.actions_runs is not None
+        fake.actions_runs[HEAD] = [
+            {"id": 1, "name": "tests", "status": "completed", "conclusion": "failure"}
+        ]
+        fake.actions_jobs[1] = [
+            {
+                "id": 11,
+                "name": "unit",
+                "conclusion": "failure",
+                "steps": [{"name": "Run pytest", "conclusion": "failure"}],
+            }
+        ]
+        (job,) = ci_report(_rest(fake), REF, HEAD).failed
+        assert (job.name, job.log) == ("tests / unit", "")
 
     def test_checks_without_statuses(self, fake: FakeGitHub) -> None:
         self._refuse(fake, "/status")
@@ -165,6 +240,60 @@ class TestCiReport:
 
     def test_nothing_reported(self, fake: FakeGitHub) -> None:
         assert ci_report(_rest(fake), REF, HEAD).status == "none"
+
+
+JOB_LOG = (
+    "2026-11-19T09:55:10.0000000Z ##[group]Run actions/checkout@v4\n"
+    "2026-11-19T09:55:10.1000000Z checking out\n"
+    "2026-11-19T09:55:10.2000000Z ##[endgroup]\n"
+    "2026-11-19T09:55:11.0000000Z ##[group]Run pytest\n"
+    "2026-11-19T09:55:11.1000000Z \x1b[36;1mpytest -q\x1b[0m\n"
+    "2026-11-19T09:55:11.2000000Z shell: /usr/bin/bash -e {0}\n"
+    "2026-11-19T09:55:11.3000000Z ##[endgroup]\n"
+    "2026-11-19T09:55:12.0000000Z FAILED tests/test_orders.py::test_sort - KeyError: 'sort'\n"
+    "2026-11-19T09:55:12.1000000Z \n"
+    "2026-11-19T09:55:12.2000000Z ##[error]Process completed with exit code 1.\n"
+    "2026-11-19T09:55:13.0000000Z Post job cleanup.\n"
+    "2026-11-19T09:55:13.1000000Z removing files\n"
+)
+
+
+class TestLogTail:
+    def test_only_the_failed_steps_own_output(self) -> None:
+        assert log_tail(JOB_LOG, "Run pytest") == (
+            "FAILED tests/test_orders.py::test_sort - KeyError: 'sort'\n"
+            "error: Process completed with exit code 1."
+        )
+
+    def test_a_step_not_found_gives_the_end_of_the_log(self) -> None:
+        tail = log_tail(JOB_LOG, "Run something else")
+        assert tail.startswith("checking out")
+        assert "pytest -q" in tail  # no echo to skip without the step's group
+
+    def test_long_logs_keep_their_last_lines(self) -> None:
+        raw = "##[group]Run t\n##[endgroup]\n" + "".join(f"line {n}\n" for n in range(500))
+        tail = log_tail(raw, "Run t")
+        assert tail.splitlines()[-1] == "line 499"
+        assert len(tail.splitlines()) == MAX_LOG_LINES
+
+
+class TestDownload:
+    def test_without_a_redirect(self) -> None:
+        def handler(_request: httpx2.Request) -> httpx2.Response:
+            return httpx2.Response(200, content=b"0123456789")
+
+        rest = GitHubRest(READ_TOKEN, http=httpx2.Client(transport=httpx2.MockTransport(handler)))
+        assert rest.download("/x", 4) == b"6789"
+
+    def test_storage_errors(self) -> None:
+        def handler(request: httpx2.Request) -> httpx2.Response:
+            if request.url.host == "storage.example":
+                return httpx2.Response(410)
+            return httpx2.Response(302, headers={"location": "https://storage.example/l"})
+
+        rest = GitHubRest(READ_TOKEN, http=httpx2.Client(transport=httpx2.MockTransport(handler)))
+        with pytest.raises(GitHubError, match="download failed"):
+            rest.download("/x", 100)
 
 
 class TestLinkedIssues:
