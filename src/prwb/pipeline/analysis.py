@@ -51,6 +51,7 @@ from prwb.github.reader import GitHubReader, PullInfo
 from prwb.github.urls import PrRef
 from prwb.groups import analysed_members
 from prwb.llm.gateway import LlmError, LlmRequest, SystemBlock
+from prwb.pipeline import draft_carry
 from prwb.pipeline.budget import OVER_CAP, estimate, over_cap
 from prwb.pipeline.common import (
     LineReader,
@@ -711,12 +712,19 @@ def stage_verdict(services: Services, run_id: int) -> None:
 
     verdict, reasons = compute_verdict(finding_facts, agents)
     reason = _verdict_sentence(services, run_id, verdict, reasons, finding_facts)
+    with services.sessions() as session:
+        run = _get_run(session, run_id)
+        view = load_snapshot_view(session, _snapshot_id(services, run_id))
+        moves = draft_carry.plan(session, local_mirror(services, view), run)
 
     with session_scope(services.sessions) as session:
         run = _get_run(session, run_id)
+        # In the same transaction as "done": drafts follow the snapshot the user now sees.
+        carried = draft_carry.apply(session, moves, run_id)
         run.verdict = verdict
         run.verdict_reason = reason
         run.status = RunStatus.DONE
+        run.config = {**run.config, "drafts_carried": carried}
         run.finished_at = utcnow()
         run.cost_usd = float(
             session.scalar(

@@ -30,15 +30,25 @@ function scrollToFile(path: string): void {
 export function DiffView({ detail, focus, onChanged, onAsk }: Props) {
   const prId = detail.pr.id;
   const snapshotId = detail.snapshot?.id ?? 0;
-  const [commit, setCommit] = useState<string | null>(null);
-  const diff = useResource(() => api.getDiff(prId, commit), `${prId}:${snapshotId}:${commit ?? "all"}`);
+  // "" for all changes, a commit SHA, or "since:<sha>" for changes since an earlier head.
+  const [shown, setShown] = useState("");
+  const commit = shown && !shown.startsWith("since:") ? shown : null;
+  const since = shown.startsWith("since:") ? shown.slice("since:".length) : null;
+  const diff = useResource(() => api.getDiff(prId, commit, since), `${prId}:${snapshotId}:${shown || "all"}`);
+  const head = detail.snapshot?.head_sha;
+  const previous = detail.snapshot?.previous_head_sha ?? null;
+  const reviewed = detail.pr.last_reviewed_sha;
+  const sinceOptions = [
+    previous && previous !== head ? { label: "Since the last analysis", sha: previous } : null,
+    reviewed && reviewed !== head && reviewed !== previous ? { label: "Since your last review", sha: reviewed } : null,
+  ].filter((o): o is { label: string; sha: string } => o !== null);
   const commits = useResource(() => api.getCommits(prId), `${prId}:${snapshotId}`);
   const [mode, setMode] = useState<DiffMode>("unified");
   // Viewed marks the user changed here, shown at once while the server catches up.
   const [viewedOverrides, setViewedOverrides] = useState<Map<string, boolean>>(new Map());
   const [current, setCurrent] = useState(0);
   const [error, setError] = useState<string | null>(null);
-  const readOnly = commit !== null;
+  const readOnly = shown !== "";
 
   const generated = detail.snapshot?.signals.generated ?? {};
   const walkthrough = detail.explanation?.walkthrough;
@@ -151,13 +161,18 @@ export function DiffView({ detail, focus, onChanged, onAsk }: Props) {
             Show{" "}
             <select
               aria-label="Commit"
-              value={commit ?? ""}
+              value={shown}
               onChange={(e) => {
-                setCommit(e.target.value || null);
+                setShown(e.target.value);
                 setCurrent(0);
               }}
             >
               <option value="">All changes</option>
+              {sinceOptions.map((o) => (
+                <option key={o.label} value={`since:${o.sha}`}>
+                  {o.label} ({o.sha.slice(0, 7)})
+                </option>
+              ))}
               {(commits.data ?? []).map((c, index) => (
                 <option key={c.sha} value={c.sha}>
                   {index + 1}. {c.sha.slice(0, 7)} {c.subject}
@@ -165,8 +180,13 @@ export function DiffView({ detail, focus, onChanged, onAsk }: Props) {
               ))}
             </select>
           </label>
-          {readOnly && (
+          {commit !== null && (
             <span className="muted small">One commit's changes. Switch to all changes to comment.</span>
+          )}
+          {since !== null && (
+            <span className="muted small" data-testid="since-note">
+              Only what changed in the PR since {since.slice(0, 7)}. Switch to all changes to comment.
+            </span>
           )}
           {error && <span className="error">{error}</span>}
         </div>
@@ -175,7 +195,7 @@ export function DiffView({ detail, focus, onChanged, onAsk }: Props) {
           const focused = !readOnly && focus?.path === path;
           const focusLine = focused && focus.line !== null ? { side: focus.side, line: focus.line } : null;
           return (
-            <div key={`${commit ?? "all"}:${path}:${focused ? focus.nonce : 0}`} className={index === current ? "current-wrap" : ""}>
+            <div key={`${shown || "all"}:${path}:${focused ? focus.nonce : 0}`} className={index === current ? "current-wrap" : ""}>
               <DiffFileView
                 prId={prId}
                 file={file}

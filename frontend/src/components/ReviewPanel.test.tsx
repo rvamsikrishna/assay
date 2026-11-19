@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 
@@ -21,6 +21,39 @@ const plan: ReviewPlanResponse = {
 };
 
 describe("ReviewPanel", () => {
+  it("lists outdated drafts apart, with why, and only lets you discard them", async () => {
+    const user = userEvent.setup();
+    const patch = vi.spyOn(api, "patchDraft").mockResolvedValue(makeDraft({ state: "discarded" }));
+    const onChanged = vi.fn();
+    const detail = makeDetail({
+      drafts: [
+        makeDraft({ id: 1, body: "Still good." }),
+        makeDraft({ id: 2, body: "Was about old code.", state: "outdated", outdated_reason: "the lines it was on changed in the new commits" }),
+      ],
+    });
+    render(<ReviewPanel detail={detail} onChanged={onChanged} />);
+    expect(screen.getAllByLabelText("Include in review")).toHaveLength(1);
+    const outdated = screen.getByTestId("outdated-drafts");
+    expect(within(outdated).getByText("Outdated drafts (1)")).toBeInTheDocument();
+    await user.click(within(outdated).getByText("Outdated drafts (1)"));
+    expect(within(outdated).getByText("the lines it was on changed in the new commits")).toBeInTheDocument();
+    await user.click(within(outdated).getByRole("button", { name: "Discard" }));
+    expect(patch).toHaveBeenCalledWith(2, { state: "discarded" });
+    expect(onChanged).toHaveBeenCalled();
+  });
+
+  it("shows posted reviews and how many of their comments are outdated", () => {
+    const detail = makeDetail({
+      posted_reviews: [
+        { id: 7, event: "REQUEST_CHANGES", html_url: "https://github.com/x", head_sha: "c".repeat(40), posted_at: null, comment_count: 3, outdated_count: 1 },
+      ],
+    });
+    render(<ReviewPanel detail={detail} onChanged={vi.fn()} />);
+    expect(screen.getByTestId("posted-review-7")).toHaveTextContent(
+      "request changes on ccccccc, 3 comment(s) (1 outdated by later commits)",
+    );
+  });
+
   it("waits for a ticked draft to come back from the server before previewing", async () => {
     const user = userEvent.setup();
     vi.spyOn(api, "patchDraft").mockResolvedValue(makeDraft({ state: "selected" }));

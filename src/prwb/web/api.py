@@ -65,6 +65,7 @@ from prwb.review.categories import CATEGORY_SLUGS
 from prwb.review.strictness import LEVELS, strictness
 from prwb.secrets import SecretMissingError
 from prwb.services import Services
+from prwb.updates import changed_paths
 from prwb.web.views import chat_view, list_prs, pr_detail
 
 SSE_HEARTBEAT_SECONDS = 15.0
@@ -255,10 +256,13 @@ def diff(
     session: SessionDep,
     services: ServicesDep,
     commit: Annotated[str | None, Query(pattern="^[0-9a-f]{40}$")] = None,
+    since: Annotated[str | None, Query(pattern="^[0-9a-f]{40}$")] = None,
 ) -> dict[str, Any]:
     snapshot = _snapshot_or_404(session, pr_id)
     view = load_snapshot_view(session, snapshot.id)
     mirror = local_mirror(services, view)
+    if since is not None:
+        return _diff_since(session, mirror, snapshot, since)
     if commit is not None:
         # One commit's own changes. Not commentable: GitHub anchors comments to the PR diff.
         if commit not in {c.sha for c in mirror.commits(view.merge_base_sha, view.head_sha)}:
@@ -289,6 +293,39 @@ def diff(
         "commit": None,
         "files": _with_mechanical(view.files),
         "viewed_paths": viewed_paths,
+    }
+
+
+def _diff_since(
+    session: Session, mirror: Mirror, snapshot: PrSnapshot, since: str
+) -> dict[str, Any]:
+    """What changed in the PR since an earlier analysed head: read-only, like one commit.
+
+    Only files whose change in the PR is different are shown, so commits merged in from the
+    base do not appear; their diff is between the two heads.
+    """
+    earlier = session.scalar(
+        select(PrSnapshot)
+        .where(
+            PrSnapshot.pr_id == snapshot.pr_id,
+            PrSnapshot.head_sha == since,
+            PrSnapshot.id != snapshot.id,
+        )
+        .order_by(PrSnapshot.id.desc())
+        .limit(1)
+    )
+    if earlier is None:
+        raise HTTPException(404, "that commit was never analysed for this PR")
+    paths = set(changed_paths(list(earlier.files), list(snapshot.files)))
+    files = [f for f in mirror.diff(since, snapshot.head_sha) if f.path in paths]
+    return {
+        "snapshot_id": snapshot.id,
+        "head_sha": snapshot.head_sha,
+        "merge_base_sha": snapshot.merge_base_sha,
+        "commit": None,
+        "since": since,
+        "files": _with_mechanical(files),
+        "viewed_paths": [],
     }
 
 
@@ -430,6 +467,8 @@ def patch_draft(
         raise HTTPException(404, "draft not found")
     if draft.state is DraftState.POSTED:
         raise HTTPException(409, "already posted")
+    if draft.state is DraftState.OUTDATED and body.state in ("draft", "selected"):
+        raise HTTPException(409, f"outdated: {draft.outdated_reason or 'the code changed'}")
     if body.body is not None:
         draft.current_body = body.body
     if body.state is not None:

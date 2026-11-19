@@ -167,6 +167,8 @@ export interface Draft {
   severity: Severity | null;
   category: string | null;
   state: "draft" | "selected" | "discarded" | "posted" | "outdated";
+  /** Why an outdated draft can no longer be posted. */
+  outdated_reason: string | null;
 }
 
 export interface Heading {
@@ -394,6 +396,8 @@ export interface PrDetail {
     paths: string[];
     /** References outside the diff to the functions and classes the PR changes. */
     call_sites?: CallSite[];
+    /** The head the analysis before this one looked at; null on the first. */
+    previous_head_sha?: string | null;
     signals: {
       languages?: string[];
       sensitive?: Record<string, string[]>;
@@ -421,6 +425,8 @@ export interface PrDetail {
     head_sha: string;
     posted_at: string | null;
     comment_count: number;
+    /** Comments whose lines changed in later commits. */
+    outdated_count: number;
   }[];
 }
 
@@ -458,6 +464,8 @@ export interface DiffResponse {
   merge_base_sha: string;
   /** Set when showing one commit's own changes. */
   commit: string | null;
+  /** Set when showing what changed since an earlier analysed head. */
+  since?: string | null;
   files: DiffFileData[];
   /** Files marked viewed whose content has not changed since. */
   viewed_paths: string[];

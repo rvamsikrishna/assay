@@ -119,8 +119,12 @@ export const api = {
     request<{ run_id: number }>("POST", `/api/prs/${id}/analyse${full ? "?full=true" : ""}`),
   checkPr: (id: number) => request<{ job_id: number }>("POST", `/api/prs/${id}/check`),
   checkAll: () => request<{ job_id: number }>("POST", "/api/prs/check"),
-  getDiff: (id: number, commit: string | null = null) =>
-    request<DiffResponse>("GET", `/api/prs/${id}/diff${commit ? `?commit=${commit}` : ""}`),
+  /** The PR diff; or one commit's changes; or what changed since an earlier analysed head. */
+  getDiff: (id: number, commit: string | null = null, since: string | null = null) =>
+    request<DiffResponse>(
+      "GET",
+      `/api/prs/${id}/diff${commit ? `?commit=${commit}` : since ? `?since=${since}` : ""}`,
+    ),
   getCommits: (id: number) => request<CommitInfo[]>("GET", `/api/prs/${id}/commits`),
   setViewed: (id: number, path: string, viewed: boolean) =>
     request<unknown>("POST", `/api/prs/${id}/viewed`, { path, viewed }),

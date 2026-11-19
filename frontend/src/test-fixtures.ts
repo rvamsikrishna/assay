@@ -45,6 +45,7 @@ export function makeDraft(overrides: Partial<Draft> = {}): Draft {
     severity: "high",
     category: "security",
     state: "draft",
+    outdated_reason: null,
     ...overrides,
   };
 }

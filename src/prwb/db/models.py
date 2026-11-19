@@ -581,6 +581,8 @@ class DraftComment(Base):
     severity: Mapped[Severity | None] = mapped_column(_enum(Severity))
     category: Mapped[str | None] = mapped_column(String(64))
     state: Mapped[DraftState] = mapped_column(_enum(DraftState), default=DraftState.DRAFT)
+    # Why an outdated draft can no longer be posted (pipeline.draft_carry).
+    outdated_reason: Mapped[str | None] = mapped_column(Text)
     profile_version: Mapped[int | None]
     created_at: Mapped[datetime] = mapped_column(default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(default=utcnow, onupdate=utcnow)

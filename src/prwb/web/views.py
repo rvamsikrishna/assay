@@ -230,6 +230,7 @@ def draft_view(draft: DraftComment) -> dict[str, Any]:
         "severity": draft.severity.value if draft.severity else None,
         "category": draft.category,
         "state": draft.state.value,
+        "outdated_reason": draft.outdated_reason,
     }
 
 
@@ -352,6 +353,17 @@ def agent_view(agent: AgentRun, names: dict[str, str]) -> dict[str, Any]:
     }
 
 
+def previous_head(session: Session, run: AnalysisRun | None) -> str | None:
+    changes = (run.config or {}).get("changes") if run is not None else None
+    if not changes:
+        return None
+    baseline = session.get(AnalysisRun, changes["baseline_run_id"])
+    if baseline is None or baseline.snapshot_id is None:
+        return None
+    snapshot = session.get(PrSnapshot, baseline.snapshot_id)
+    return snapshot.head_sha if snapshot is not None else None
+
+
 def pr_detail(session: Session, pr: PullRequest) -> dict[str, Any]:
     jobs = active_jobs(session)
     run = latest_run(session, pr.id)
@@ -423,6 +435,8 @@ def pr_detail(session: Session, pr: PullRequest) -> dict[str, Any]:
             "signals": {k: v for k, v in snapshot.signals.items() if k != "call_sites"},
             "stats": snapshot.stats,
             "call_sites": snapshot.signals.get("call_sites", []),
+            # The head the analysis before this one looked at, for "changes since".
+            "previous_head_sha": previous_head(session, done),
         }
         if snapshot
         else None,
@@ -452,6 +466,8 @@ def pr_detail(session: Session, pr: PullRequest) -> dict[str, Any]:
                 "head_sha": p.head_sha,
                 "posted_at": _time(p.posted_at),
                 "comment_count": len(p.comments),
+                # Comments whose lines changed in later commits, as GitHub marks them.
+                "outdated_count": sum(1 for c in p.comments if c.outdated),
             }
             for p in posted
         ],

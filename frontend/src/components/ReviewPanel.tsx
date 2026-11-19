@@ -18,6 +18,29 @@ interface PendingSelection {
   selected: boolean;
 }
 
+/** A draft whose code changed: shown with the reason, and can only be discarded. */
+function OutdatedDraft({ draft, onChanged }: { draft: Draft; onChanged: () => void }) {
+  const [error, setError] = useState<string | null>(null);
+  const discard = (): void => {
+    api.patchDraft(draft.id, { state: "discarded" }).then(onChanged, (err: unknown) => {
+      setError(errorMessage(err));
+    });
+  };
+  return (
+    <li className="draft state-outdated" data-testid={`draft-${draft.id}`}>
+      <div className="draft-head">
+        <span className="mono">{locationLabel(draft.path, draft.start_line, draft.end_line)}</span>
+        <span className="warn small">{draft.outdated_reason}</span>
+      </div>
+      <p>{draft.body}</p>
+      <button type="button" onClick={discard}>
+        Discard
+      </button>
+      {error && <span className="error">{error}</span>}
+    </li>
+  );
+}
+
 interface DraftEditorProps {
   draft: Draft;
   onChanged: () => void;
@@ -168,7 +191,8 @@ export function ReviewPanel({ detail, onChanged }: Props) {
   const plan = preview?.key === previewKey ? preview.plan : null;
 
   const generating = detail.pr.job === "generate_review";
-  const drafts = detail.drafts.filter((d) => d.state !== "posted");
+  const drafts = detail.drafts.filter((d) => d.state !== "posted" && d.state !== "outdated");
+  const outdated = detail.drafts.filter((d) => d.state === "outdated");
   const postedDrafts = detail.drafts.filter((d) => d.state === "posted");
   const selectedCount = drafts.filter((d) => d.state === "selected").length;
   // A preview made before the drafts reload would be keyed to the old selection and vanish
@@ -376,6 +400,33 @@ export function ReviewPanel({ detail, onChanged }: Props) {
         )}
       </section>
 
+      {outdated.length > 0 && (
+        <details data-testid="outdated-drafts">
+          <summary>Outdated drafts ({outdated.length})</summary>
+          <p className="muted small">The code these were written for changed. They are not posted.</p>
+          <ul className="drafts">
+            {outdated.map((d) => (
+              <OutdatedDraft key={d.id} draft={d} onChanged={onChanged} />
+            ))}
+          </ul>
+        </details>
+      )}
+      {detail.posted_reviews.length > 0 && (
+        <section className="posted-reviews">
+          <h3>Posted reviews</h3>
+          <ul>
+            {detail.posted_reviews.map((r) => (
+              <li key={r.id} data-testid={`posted-review-${r.id}`}>
+                <a href={r.html_url} target="_blank" rel="noopener noreferrer">
+                  {r.event.replace("_", " ").toLowerCase()}
+                </a>{" "}
+                on <span className="mono">{r.head_sha.slice(0, 7)}</span>, {r.comment_count} comment(s)
+                {r.outdated_count > 0 && <span className="warn"> ({r.outdated_count} outdated by later commits)</span>}
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
       {postedDrafts.length > 0 && (
         <details>
           <summary>Posted comments ({postedDrafts.length})</summary>

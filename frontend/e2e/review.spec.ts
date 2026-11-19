@@ -423,6 +423,14 @@ test.describe.serial("review a pull request end to end", () => {
     // and correctness, so the contract check's finding counts as new.)
     await expect(page.getByTestId("tracking")).toContainText(/Since the last analysis: \d+ new, [1-9]\d* still open, 0 fixed\./);
     await expect(page.getByText("still open").first()).toBeVisible();
+
+    // Only what changed since the last analysis, read-only.
+    await page.getByRole("tab", { name: "Changes" }).click();
+    const show = page.getByLabel("Commit");
+    await show.selectOption({ label: await show.locator("option", { hasText: "Since the last analysis" }).innerText() });
+    await expect(page.getByTestId("since-note")).toBeVisible();
+    await expect(page.locator("[data-path]")).toHaveCount(1);
+    await expect(page.locator('[data-path="api.py"]')).toBeVisible();
   });
 
   test("refuses API calls without the session token or from another origin", async ({ page }) => {

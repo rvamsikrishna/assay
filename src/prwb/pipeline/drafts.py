@@ -102,10 +102,13 @@ def generate_drafts(services: Services, run_id: int) -> None:
         ).all()
         # Judged by fingerprint, not finding id: re-analysing the same head creates new
         # finding rows for the same problems, and those must not get a second draft.
+        # An outdated draft no longer covers its finding: a still-open one gets a new draft.
         kept_ids = [
             d.source_finding_id
             for d in kept
-            if d.source_finding_id is not None and not _replaceable(d)
+            if d.source_finding_id is not None
+            and not _replaceable(d)
+            and d.state is not DraftState.OUTDATED
         ]
         covered = set(session.scalars(select(Finding.fingerprint).where(Finding.id.in_(kept_ids))))
         inputs = [
