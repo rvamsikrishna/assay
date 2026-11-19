@@ -112,6 +112,8 @@ class FindingState(StrEnum):
     CONVERTED = "converted"
     FIXED = "fixed"
     OUTDATED = "outdated"
+    # Hidden by one of the user's dismissal rules (prwb.rules); counted and viewable.
+    SUPPRESSED = "suppressed"
 
 
 class DraftOrigin(StrEnum):
@@ -560,7 +562,39 @@ class Finding(Base):
     change: Mapped[str | None] = mapped_column(String(16))
     change_reason: Mapped[str | None] = mapped_column(Text)
     previous_finding_id: Mapped[int | None] = mapped_column(ForeignKey("findings.id"))
+    # The dismissal rule that matched it: it hid the finding, or would have, had the finding
+    # not been confirmed high or critical (prwb.rules).
+    rule_id: Mapped[int | None] = mapped_column(ForeignKey("dismissal_rules.id"))
     created_at: Mapped[datetime] = mapped_column(default=utcnow)
+
+    rule: Mapped[DismissalRule | None] = relationship()
+
+
+class DismissalRule(Base):
+    """A "don't raise this kind of thing here again" rule (prwb.rules).
+
+    A rule covers one repository, or all of them when repo_id is empty, and narrows by any of
+    category, a path pattern and text in the finding; at least one of the three is set.
+    """
+
+    __tablename__ = "dismissal_rules"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(default=LOCAL_USER_ID)
+    repo_id: Mapped[int | None] = mapped_column(ForeignKey("repos.id"))
+    category: Mapped[str | None] = mapped_column(String(64))
+    # fnmatch pattern on the finding's path, such as "legacy/*" or "*.sql".
+    path_glob: Mapped[str | None] = mapped_column(String(500))
+    # Case-insensitive text looked for in the title, why it matters and detail.
+    pattern: Mapped[str | None] = mapped_column(String(500))
+    reason: Mapped[str] = mapped_column(Text, default="")
+    example_title: Mapped[str] = mapped_column(String(500), default="")
+    enabled: Mapped[bool] = mapped_column(default=True)
+    hits: Mapped[int] = mapped_column(default=0)
+    last_hit_at: Mapped[datetime | None]
+    created_at: Mapped[datetime] = mapped_column(default=utcnow)
+
+    repo: Mapped[Repo | None] = relationship()
 
 
 class DraftComment(Base):

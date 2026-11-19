@@ -89,6 +89,15 @@ class HeadingState:
     files_examined: list[str]
 
 
+# Set aside: dismissed, refuted, fixed since, or hidden by a dismissal rule.
+_NOT_COUNTED = (
+    FindingState.DISMISSED,
+    FindingState.REJECTED,
+    FindingState.FIXED,
+    FindingState.SUPPRESSED,
+)
+
+
 def heading_states(
     findings: Iterable[FindingFacts], agents: Iterable[AgentFacts]
 ) -> dict[str, HeadingState]:
@@ -96,7 +105,7 @@ def heading_states(
     agent_list = list(agents)
     counts: dict[str, int] = {}
     for finding in findings:
-        if finding.state not in (FindingState.DISMISSED, FindingState.REJECTED, FindingState.FIXED):
+        if finding.state not in _NOT_COUNTED:
             counts[finding.category] = counts.get(finding.category, 0) + 1
 
     states: dict[str, HeadingState] = {}

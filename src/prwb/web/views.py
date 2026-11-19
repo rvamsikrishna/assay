@@ -34,6 +34,7 @@ from prwb.review.agents import REQUIRED_SLUGS
 from prwb.review.categories import CATEGORIES
 from prwb.review.strictness import Strictness, strictness
 from prwb.review.verdict import FindingFacts, heading_states
+from prwb.rules import describe
 
 
 def _time(value: datetime | None) -> str | None:
@@ -193,6 +194,10 @@ def finding_view(finding: Finding, level: Strictness | None = None) -> dict[str,
         "verification": finding.verification,
         "related": finding.related,
         "state": finding.state.value,
+        # The dismissal rule that hid it, or matched it but left a confirmed high finding shown.
+        "rule": {"id": finding.rule.id, "description": describe(finding.rule)}
+        if finding.rule is not None
+        else None,
         # Re-analysis: new, still_open or fixed since the run it built on (pipeline.tracking).
         "change": finding.change,
         "change_reason": finding.change_reason,

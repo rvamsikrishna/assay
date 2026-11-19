@@ -439,6 +439,25 @@ test.describe.serial("review a pull request end to end", () => {
     await expect(page.locator('[data-path="api.py"]')).toBeVisible();
   });
 
+  test("makes a dismissal rule from a finding and manages it", async ({ page }) => {
+    await page.goto("/");
+    await page.getByLabel("Show").selectOption("all");
+    await page.getByRole("row", { name: /acme\/shop#1/ }).getByRole("link").click();
+    await page.getByRole("tab", { name: /Assessment/ }).click();
+    const card = page.locator(".finding").filter({ hasText: "Missing sort parameter raises KeyError" }).first();
+    await card.getByRole("button", { name: "Don't raise this here again…" }).click();
+    await card.getByLabel("Text in the finding").fill("KeyError");
+    await card.getByRole("button", { name: "Save rule and dismiss" }).click();
+    await expect(page.locator(".dismissed-list").getByText("Missing sort parameter raises KeyError").first()).toBeAttached();
+
+    await page.getByRole("link", { name: "Rules" }).click();
+    const row = page.getByTestId(/^rule-\d+$/);
+    await expect(row).toHaveCount(1);
+    await expect(row).toContainText('Correctness findings mentioning "KeyError" in acme/shop');
+    await row.getByRole("button", { name: "Delete" }).click();
+    await expect(page.getByText("No rules yet.")).toBeVisible();
+  });
+
   test("refuses API calls without the session token or from another origin", async ({ page }) => {
     await page.goto("/");
     const results = await page.evaluate(async () => {

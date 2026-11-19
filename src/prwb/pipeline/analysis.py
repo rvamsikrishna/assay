@@ -83,6 +83,7 @@ from prwb.review.schema import (
     parse_items,
 )
 from prwb.review.verdict import AgentFacts, FindingFacts, compute_verdict
+from prwb.rules import settle_after_verification, stage_rules
 from prwb.services import Services
 from prwb.updates import queue_check
 
@@ -95,6 +96,7 @@ STAGES = (
     "anchor",
     "merge",
     "track",
+    "rules",
     "verify",
     "verdict",
 )
@@ -717,6 +719,8 @@ def _secret_findings(view: SnapshotView, committed: list[dict[str, Any]]) -> lis
 
 def stage_verdict(services: Services, run_id: int) -> None:
     with session_scope(services.sessions) as session:
+        settle_after_verification(session, run_id)
+    with session_scope(services.sessions) as session:
         run = _get_run(session, run_id)
         finding_facts = [
             FindingFacts(f.category, f.severity, f.confidence_tier, f.state, f.title)
@@ -852,6 +856,7 @@ _STAGE_FUNCTIONS: dict[str, Callable[[Services, int], None]] = {
     "anchor": stage_anchor,
     "merge": stage_merge,
     "track": stage_track,
+    "rules": stage_rules,
     "verify": stage_verify,
     "verdict": stage_verdict,
 }

@@ -25,9 +25,9 @@ export function locationLabel(path: string | null, start: number | null, end: nu
   return start === end || end === null ? `${path}:${start}` : `${path}:${start}-${end}`;
 }
 
-/** Dismissed, refuted by verification, or fixed by later commits: shown only in their own lists. */
+/** Dismissed, refuted, fixed by later commits or hidden by a rule: shown only in their own lists. */
 export function isSetAside(finding: { state: string }): boolean {
-  return finding.state === "dismissed" || finding.state === "rejected" || finding.state === "fixed";
+  return ["dismissed", "rejected", "fixed", "suppressed"].includes(finding.state);
 }
 
 /** Shown in the diff and counted: not set aside, and not below the repository's strictness. */

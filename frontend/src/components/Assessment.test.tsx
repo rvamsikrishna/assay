@@ -29,6 +29,19 @@ describe("Assessment", () => {
     expect(within(screen.getByTestId("agent-database")).getByText("Rule:")).toBeInTheDocument();
   });
 
+  it("lists findings hidden by your rules apart", async () => {
+    const user = userEvent.setup();
+    const detail = makeDetail({
+      findings: [
+        makeFinding({ id: 3, title: "Hidden one", state: "suppressed", rule: { id: 1, description: "a rule" } }),
+      ],
+    });
+    render(<Assessment detail={detail} onChanged={vi.fn()} onShowInDiff={vi.fn()} />);
+    const hidden = screen.getByTestId("hidden-list");
+    await user.click(within(hidden).getByText("Hidden by your rules (1)"));
+    expect(within(hidden).getByText("Hidden one")).toBeInTheDocument();
+  });
+
   it("lists findings fixed since the last analysis apart, and counts the changes", async () => {
     const user = userEvent.setup();
     const base = makeDetail();

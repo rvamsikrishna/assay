@@ -26,6 +26,8 @@ import type {
   Side,
   UpdateSettings,
   ModelSource,
+  DismissalRuleView,
+  NewRule,
 } from "./types";
 
 export class ApiError extends Error {
@@ -212,6 +214,16 @@ export const spendingApi = {
   save: (spending: Spending) => request<Spending>("PUT", "/api/settings/spending", spending),
   decide: (prId: number, runId: number, choice: "all" | "required" | "skip") =>
     request<{ status: string }>("POST", `/api/prs/${prId}/runs/${runId}/decision`, { choice }),
+};
+
+export const rulesApi = {
+  list: () => request<DismissalRuleView[]>("GET", "/api/rules"),
+  /** Make a rule from a finding; the finding is dismissed. */
+  create: (findingId: number, rule: NewRule) =>
+    request<DismissalRuleView>("POST", `/api/findings/${findingId}/rule`, rule),
+  update: (id: number, changes: { enabled?: boolean; path_glob?: string; pattern?: string; reason?: string }) =>
+    request<DismissalRuleView>("PATCH", `/api/rules/${id}`, changes),
+  remove: (id: number) => request<unknown>("DELETE", `/api/rules/${id}`),
 };
 
 export const modelSourceApi = {

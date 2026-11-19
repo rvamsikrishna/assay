@@ -96,8 +96,9 @@ def build_report(session: Session) -> Report:
             if d.state is DraftState.POSTED and d.source_finding_id is not None
         }
         for finding in findings:
-            if finding.state is FindingState.FIXED:
-                continue  # a copy of an earlier run's finding, kept to show it was resolved
+            if finding.state in (FindingState.FIXED, FindingState.SUPPRESSED):
+                # A copy kept to show it was resolved, or hidden by the reviewer's own rule.
+                continue
             for agent in {str(s.get("agent")) for s in finding.sources}:
                 stats = report.agents.setdefault(agent, AgentStats())
                 stats.raised += 1

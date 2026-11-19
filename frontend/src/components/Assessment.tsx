@@ -76,6 +76,7 @@ export function Assessment({ detail, onChanged, onShowInDiff }: Props) {
   const dismissed = findings.filter((f) => f.state === "dismissed");
   const rejected = findings.filter((f) => f.state === "rejected");
   const fixed = findings.filter((f) => f.state === "fixed");
+  const hidden = findings.filter((f) => f.state === "suppressed");
   const [overrides, setOverridesState] = useState(detail.pr.agent_overrides);
   const [adjustError, setAdjustError] = useState<string | null>(null);
   const ranThisWay = (a: AgentView): boolean =>
@@ -194,6 +195,14 @@ export function Assessment({ detail, onChanged, onShowInDiff }: Props) {
             </div>
           ))}
         </section>
+      )}
+      {hidden.length > 0 && (
+        <details className="dismissed-list" data-testid="hidden-list">
+          <summary>Hidden by your rules ({hidden.length})</summary>
+          {hidden.map((f) => (
+            <FindingCard key={f.id} finding={f} onChanged={onChanged} compact />
+          ))}
+        </details>
       )}
       {fixed.length > 0 && (
         <details className="dismissed-list" data-testid="fixed-list">

@@ -112,7 +112,9 @@ export interface Finding {
     original_severity?: Severity;
     evidence?: { path: string; version: "head" | "base"; start_line: number; end_line: number; quote: string }[];
   };
-  state: "open" | "dismissed" | "rejected" | "converted" | "fixed" | "outdated";
+  state: "open" | "dismissed" | "rejected" | "converted" | "fixed" | "outdated" | "suppressed";
+  /** The dismissal rule that hid it (suppressed), or matched it but left a confirmed high finding shown. */
+  rule?: { id: number; description: string } | null;
   /** Compared with the analysis before this one; null on a PR's first analysis. */
   change: "new" | "still_open" | "fixed" | null;
   /** Why it is fixed or still open, when that was re-checked after new commits. */
@@ -324,6 +326,31 @@ export interface LinkedIssue {
   url: string;
   body: string;
   labels: string[];
+}
+
+/** "Don't raise this here again" (src/prwb/rules.py). */
+export interface DismissalRuleView {
+  id: number;
+  /** owner/name, or null for every repository. */
+  repo: string | null;
+  repo_id: number | null;
+  category: string | null;
+  path_glob: string | null;
+  pattern: string | null;
+  reason: string;
+  example_title: string;
+  enabled: boolean;
+  hits: number;
+  last_hit_at: string | null;
+  description: string;
+}
+
+export interface NewRule {
+  all_repos: boolean;
+  same_category: boolean;
+  path_glob: string | null;
+  pattern: string | null;
+  reason: string;
 }
 
 /** Where model requests go: an Anthropic API key, or the user's own Claude Code. */

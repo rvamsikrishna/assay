@@ -6,6 +6,7 @@ import { navigate } from "../lib/hooks";
 import type { Finding, RelatedSide } from "../types";
 import { ConfidenceBadge, SeverityBadge } from "./Badges";
 import { Markdown } from "./Markdown";
+import { RuleForm } from "./RuleForm";
 
 interface Props {
   finding: Finding;
@@ -53,6 +54,8 @@ export function FindingCard({ finding, onChanged, onShowInDiff, compact = false 
   const [error, setError] = useState<string | null>(null);
   const dismissed = finding.state === "dismissed";
   const rejected = finding.state === "rejected";
+  const suppressed = finding.state === "suppressed";
+  const [ruling, setRuling] = useState(false);
   const verification = finding.verification;
   const decided = ["confirmed", "plausible", "refuted"].includes(verification.status);
   const reRated = decided && verification.original_severity && verification.original_severity !== finding.severity;
@@ -61,7 +64,7 @@ export function FindingCard({ finding, onChanged, onShowInDiff, compact = false 
     setBusy(true);
     setError(null);
     try {
-      await api.setFindingState(finding.id, dismissed || rejected ? "open" : "dismissed");
+      await api.setFindingState(finding.id, dismissed || rejected || suppressed ? "open" : "dismissed");
       onChanged();
     } catch (err: unknown) {
       setError(errorMessage(err));
@@ -72,7 +75,7 @@ export function FindingCard({ finding, onChanged, onShowInDiff, compact = false 
 
   const classes = ["finding", `sev-border-${finding.severity}`];
   if (speculative) classes.push("speculative");
-  if (dismissed || rejected) classes.push("dismissed");
+  if (dismissed || rejected || suppressed) classes.push("dismissed");
 
   return (
     <article className={classes.join(" ")} data-testid={`finding-${finding.id}`}>
@@ -176,13 +179,42 @@ export function FindingCard({ finding, onChanged, onShowInDiff, compact = false 
               ))}
             </div>
           )}
+          {finding.rule && (
+            <p className="small muted" data-testid="rule-note">
+              {suppressed
+                ? `Hidden by your rule: ${finding.rule.description}.`
+                : `Matches your rule (${finding.rule.description}), but shown: it was confirmed ${finding.severity}.`}
+            </p>
+          )}
           {finding.state !== "fixed" && (
             <div className="actions">
               <button type="button" onClick={() => void toggleDismiss()} disabled={busy}>
-                {dismissed || rejected ? "Reopen" : "Dismiss"}
+                {suppressed ? "Show anyway" : dismissed || rejected ? "Reopen" : "Dismiss"}
               </button>
+              {!dismissed && !rejected && !suppressed && !ruling && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setRuling(true);
+                  }}
+                >
+                  Don't raise this here again…
+                </button>
+              )}
               {error && <span className="error">{error}</span>}
             </div>
+          )}
+          {ruling && (
+            <RuleForm
+              finding={finding}
+              onDone={() => {
+                setRuling(false);
+                onChanged();
+              }}
+              onCancel={() => {
+                setRuling(false);
+              }}
+            />
           )}
         </div>
       )}
