@@ -570,6 +570,21 @@ class Finding(Base):
     rule: Mapped[DismissalRule | None] = relationship()
 
 
+class Diagram(Base):
+    """The flow a run's PR changes, as a validated graph (pipeline.diagram, PLAN.md section 5)."""
+
+    __tablename__ = "diagrams"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    run_id: Mapped[int] = mapped_column(ForeignKey("analysis_runs.id"), unique=True)
+    applicable: Mapped[bool] = mapped_column(default=True)
+    reason: Mapped[str] = mapped_column(Text, default="")
+    # {"nodes": [...], "edges": [...], "dropped": {...}} after validation.
+    graph: Mapped[dict[str, Any]] = mapped_column(default=dict)
+    error: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(default=utcnow)
+
+
 class DismissalRule(Base):
     """A "don't raise this kind of thing here again" rule (prwb.rules).
 

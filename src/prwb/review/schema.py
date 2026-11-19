@@ -122,6 +122,50 @@ WRITER_SCHEMA = _strict_object(
 
 VERDICT_REASON_SCHEMA = _strict_object({"reason": _STRING})
 
+NODE_KINDS = (
+    "entry_point",
+    "function",
+    "component",
+    "data_store",
+    "event",
+    "external_service",
+    "config",
+)
+EDGE_KINDS = ("calls", "reads", "writes", "emits", "consumes")
+CHANGE_STATUSES = ("added", "modified", "removed", "unchanged")
+_LOCATION = _strict_object({"path": _STRING, "start_line": _INTEGER, "end_line": _INTEGER})
+DIAGRAM_SCHEMA = _strict_object(
+    {
+        "applicable": {"type": "boolean"},
+        "reason": _STRING,
+        "nodes": {
+            "type": "array",
+            "items": _strict_object(
+                {
+                    "id": _STRING,
+                    "kind": {"type": "string", "enum": list(NODE_KINDS)},
+                    "label": _STRING,
+                    "status": {"type": "string", "enum": list(CHANGE_STATUSES)},
+                    "description": _STRING,
+                    "anchors": {"type": "array", "items": _LOCATION},
+                }
+            ),
+        },
+        "edges": {
+            "type": "array",
+            "items": _strict_object(
+                {
+                    "from": _STRING,
+                    "to": _STRING,
+                    "kind": {"type": "string", "enum": list(EDGE_KINDS)},
+                    "status": {"type": "string", "enum": list(CHANGE_STATUSES)},
+                    "evidence": {"type": "array", "items": _LOCATION},
+                }
+            ),
+        },
+    }
+)
+
 RECHECK_SCHEMA = _strict_object(
     {
         "status": {"type": "string", "enum": ["fixed", "still_present", "unclear"]},

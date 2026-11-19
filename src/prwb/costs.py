@@ -33,6 +33,7 @@ _PURPOSES = {
     "triage": "Triage",
     "review": "Specialist reviews",
     "explain": "Explanations",
+    "diagram": "Flow diagrams",
     "merge": "Merging findings",
     "recheck": "Re-checks after new commits",
     "connection_test": "Connection tests",

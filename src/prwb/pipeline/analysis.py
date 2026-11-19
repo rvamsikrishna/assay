@@ -62,6 +62,7 @@ from prwb.pipeline.common import (
     local_mirror,
     mirror_seed,
 )
+from prwb.pipeline.diagram import stage_diagram
 from prwb.pipeline.incremental import IncrementalPlan, record_changes
 from prwb.pipeline.merge import stage_merge
 from prwb.pipeline.specialists import (
@@ -93,6 +94,7 @@ STAGES = (
     "triage",
     "review",
     "explain",
+    "diagram",
     "anchor",
     "merge",
     "track",
@@ -853,6 +855,7 @@ _STAGE_FUNCTIONS: dict[str, Callable[[Services, int], None]] = {
     "triage": stage_triage,
     "review": stage_review,
     "explain": stage_explain,
+    "diagram": stage_diagram,
     "anchor": stage_anchor,
     "merge": stage_merge,
     "track": stage_track,

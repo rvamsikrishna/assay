@@ -341,7 +341,13 @@ class TestPipeline:
             "review:testing",
         ]
         # Two findings are verified, each in two turns (read a file, then decide).
-        assert purposes[7:] == ["explain", "merge", *["verify"] * 4, "verdict_reason"]
+        assert purposes[7:] == [
+            "explain",
+            "diagram",
+            "merge",
+            *["verify"] * 4,
+            "verdict_reason",
+        ]
         triage = next(r for r in h.anthropic.requests if "decisions" in str(r["output_config"]))
         assert triage["model"] == "claude-haiku-5-5"
         assert "Ignore" not in triage["system"][0]["text"]

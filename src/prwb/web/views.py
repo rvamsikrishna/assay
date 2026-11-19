@@ -14,6 +14,7 @@ from prwb.chat.conversation import chat_job_active, latest_conversation
 from prwb.db.models import (
     AgentRun,
     AnalysisRun,
+    Diagram,
     DraftComment,
     DraftState,
     Explanation,
@@ -30,6 +31,7 @@ from prwb.groups import group_members
 from prwb.outcomes import comment_view
 from prwb.pipeline.analysis import SECRET_AGENT, agent_facts
 from prwb.pipeline.common import latest_run, review_snapshot
+from prwb.pipeline.diagram import attach_findings
 from prwb.review.agents import REQUIRED_SLUGS
 from prwb.review.categories import CATEGORIES
 from prwb.review.strictness import Strictness, strictness
@@ -298,6 +300,26 @@ def chat_view(session: Session, pr_id: int) -> dict[str, Any]:
     }
 
 
+def diagram_view(
+    session: Session, run: AnalysisRun | None, findings: list[Finding]
+) -> dict[str, Any] | None:
+    """The flow diagram, with each node's open findings attached by overlapping lines."""
+    if run is None:
+        return None
+    diagram = session.scalar(select(Diagram).where(Diagram.run_id == run.id))
+    if diagram is None:
+        return None
+    graph = attach_findings(diagram.graph, findings) if diagram.graph else {}
+    return {
+        "applicable": diagram.applicable,
+        "reason": diagram.reason,
+        "error": diagram.error,
+        "nodes": graph.get("nodes", []),
+        "edges": graph.get("edges", []),
+        "dropped": graph.get("dropped", {}),
+    }
+
+
 def explanation_view(session: Session, run: AnalysisRun | None) -> dict[str, Any] | None:
     if run is None:
         return None
@@ -426,6 +448,7 @@ def pr_detail(session: Session, pr: PullRequest) -> dict[str, Any]:
             "knowledge_notes": int((done.config or {}).get("knowledge_notes", 0)) if done else 0,
         },
         "explanation": explanation_view(session, done),
+        "diagram": diagram_view(session, done, findings),
         "risk": [
             {"reason": part.reason, "points": part.points}
             for part in risk_parts(

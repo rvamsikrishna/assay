@@ -25,6 +25,7 @@ from prwb.services import Services
 _AGENT_PROMPT_TOKENS = 1_500
 _AGENT_OUTPUT_TOKENS = 2_000
 _EXPLAIN_OUTPUT_TOKENS = 700
+_DIAGRAM_OUTPUT_TOKENS = 3000
 _VERIFY_INPUT_TOKENS = 2_000
 _VERIFY_OUTPUT_TOKENS = 400
 _VERIFY_TURNS = 2
@@ -97,6 +98,13 @@ def estimate(
         specialist_model,
         input_tokens=300,
         output_tokens=_EXPLAIN_OUTPUT_TOKENS,
+        cache_read=pack,
+        cache_write=0,
+    )
+    total += cost_usd(
+        specialist_model,
+        input_tokens=600,
+        output_tokens=_DIAGRAM_OUTPUT_TOKENS,
         cache_read=pack,
         cache_write=0,
     )

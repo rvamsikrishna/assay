@@ -79,6 +79,31 @@ Use file paths exactly as they appear in <changed_files>.
 
 EXPLAIN_TASK = "Explain this pull request."
 
+DIAGRAM = """\
+Draw the flow this pull request changes, as a small graph a reviewer can read at a glance.
+
+Nodes are the parts that take part in the flow: entry_point (a route, command, handler or job \
+that starts it), function, component (a class, module or UI component), data_store (a table, \
+cache or file), event (a message or topic), external_service (another service or API) and \
+config. Edges say how they connect: calls, reads, writes, emits, consumes.
+
+- status: added, modified or removed for what the PR changes; unchanged for parts it does not \
+change but that the flow needs to make sense. Keep unchanged parts to the few that matter.
+- anchors: where each node is, as path and line range. Use new line numbers for added, \
+modified and unchanged code, and old line numbers for removed code. Every added, modified or \
+removed node must point at changed lines in the diff.
+- evidence on each edge: the lines where the call, read, write or message happens. Leave it \
+empty only when the connection is your inference, not something the code shows.
+- ids are short and unique; labels are short names a reader recognises (the function or table \
+name, the route).
+- At most 25 nodes. Prefer the main path over completeness.
+
+If the PR has no flow to draw (a rename, documentation, formatting, a dependency bump or \
+configuration only), set applicable to false, say why in reason, and return no nodes or edges.
+"""
+
+DIAGRAM_TASK = "Draw the flow this pull request changes."
+
 WRITER = """\
 You are writing review comments that the engineer will post on this pull request under their \
 own name.

@@ -171,6 +171,65 @@ def review_findings() -> list[dict[str, Any]]:
     ]
 
 
+def diagram_graph() -> dict[str, Any]:
+    """The flow the fake model draws: the route reads a sort value into a query."""
+    return {
+        "applicable": True,
+        "reason": "",
+        "nodes": [
+            {
+                "id": "list_orders",
+                "kind": "entry_point",
+                "label": "list_orders",
+                "status": "modified",
+                "description": "Reads the sort parameter and builds the query.",
+                "anchors": [{"path": "api.py", "start_line": 4, "end_line": 7}],
+            },
+            {
+                "id": "orders",
+                "kind": "data_store",
+                "label": "orders table",
+                "status": "unchanged",
+                "description": "Queried, sorted by the parameter.",
+                "anchors": [],
+            },
+            {
+                "id": "count",
+                "kind": "function",
+                "label": "count_orders",
+                "status": "added",
+                "description": "Counts orders.",
+                "anchors": [{"path": "api.py", "start_line": 10, "end_line": 11}],
+            },
+            {
+                "id": "ghost",
+                "kind": "function",
+                "label": "invented",
+                "status": "added",
+                "description": "Not in the diff.",
+                "anchors": [{"path": "api.py", "start_line": 1, "end_line": 1}],
+            },
+        ],
+        "edges": [
+            {
+                "from": "list_orders",
+                "to": "orders",
+                "kind": "reads",
+                "status": "modified",
+                "evidence": [{"path": "api.py", "start_line": 7, "end_line": 7}],
+            },
+            {"from": "count", "to": "orders", "kind": "reads", "status": "added", "evidence": []},
+            {
+                "from": "list_orders",
+                "to": "nowhere",
+                "kind": "calls",
+                "status": "added",
+                "evidence": [],
+            },
+        ],
+    }
+
+
 @dataclass
 class Scenario:
     with_secret: bool = True
@@ -188,6 +247,7 @@ class Scenario:
     # title (fixed, still_present or unclear); still_present when no word matches.
     rechecks: dict[str, str] = field(default_factory=dict)
     recheck_reply: Reply | None = None
+    diagram_reply: Reply | None = None
     writer_reply: Reply | None = None
     verdict_reply: Reply | None = None
     explain_reply: Reply | None = None
@@ -315,6 +375,8 @@ class Harness:
                 },
                 cache_read=5000,
             )
+        if "nodes" in properties:
+            return self.scenario.diagram_reply or Reply.json(diagram_graph(), cache_read=5000)
         if "reading_order" in properties:
             return self.scenario.explain_reply or Reply.json(
                 {
