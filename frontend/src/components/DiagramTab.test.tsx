@@ -1,0 +1,127 @@
+import { fireEvent, render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { beforeAll, describe, expect, it, vi } from "vitest";
+
+import { anchorLabel, kindLabel, layoutDiagram, NODE_WIDTH, worstSeverity } from "../lib/diagram";
+import { toFlow } from "../lib/flow";
+import type { DiagramEdge, DiagramNode, DiagramView } from "../types";
+import { DiagramTab } from "./DiagramTab";
+
+function node(id: string, overrides: Partial<DiagramNode> = {}): DiagramNode {
+  return {
+    id,
+    kind: "function",
+    label: id,
+    status: "unchanged",
+    description: `${id} does things`,
+    anchors: [{ path: "api.py", start_line: 4, end_line: 7 }],
+    findings: [],
+    ...overrides,
+  };
+}
+
+const EDGES: DiagramEdge[] = [
+  { from: "route", to: "query", kind: "calls", status: "added", evidence: [{ path: "api.py", start_line: 5, end_line: 5 }], inferred: false },
+  { from: "query", to: "table", kind: "reads", status: "unchanged", evidence: [], inferred: true },
+];
+
+const DIAGRAM: DiagramView = {
+  applicable: true,
+  reason: "",
+  error: null,
+  nodes: [
+    node("route", { kind: "entry_point", status: "modified" }),
+    node("query", {
+      status: "added",
+      findings: [
+        { id: 2, severity: "medium", title: "Slow" },
+        { id: 1, severity: "high", title: "Injectable" },
+      ],
+    }),
+    node("table", { kind: "data_store", anchors: [] }),
+    node("old", { status: "removed", anchors: [{ path: "old.py", start_line: 3, end_line: 3 }] }),
+  ],
+  edges: EDGES,
+  dropped: { statuses: 1 },
+};
+
+beforeAll(() => {
+  // React Flow measures its container; jsdom has no layout engine.
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe = vi.fn();
+      unobserve = vi.fn();
+      disconnect = vi.fn();
+    },
+  );
+});
+
+describe("diagram helpers", () => {
+  it("lays the flow out left to right", () => {
+    const placed = new Map(layoutDiagram(DIAGRAM.nodes, EDGES).map((p) => [p.id, p]));
+    const x = (id: string): number => placed.get(id)?.x ?? Number.NaN;
+    expect(x("route")).toBeLessThan(x("query"));
+    expect(x("query") - x("route")).toBeGreaterThanOrEqual(NODE_WIDTH);
+    expect(x("query")).toBeLessThan(x("table"));
+  });
+
+  it("names, places and ranks", () => {
+    const query = DIAGRAM.nodes.find((n) => n.id === "query");
+    if (!query) throw new Error("fixture has no query node");
+    expect(worstSeverity(query)).toBe("high");
+    expect(worstSeverity(node("x"))).toBeNull();
+    expect(anchorLabel(node("x"))).toBe("api.py:4-7");
+    expect(anchorLabel(node("x", { anchors: [{ path: "a.py", start_line: 2, end_line: 2 }] }))).toBe("a.py:2");
+    expect(anchorLabel(node("x", { anchors: [] }))).toBeNull();
+    expect(kindLabel("external_service")).toBe("external service");
+  });
+
+  it("draws inferred edges dashed", () => {
+    const flow = toFlow(DIAGRAM);
+    expect(flow.nodes.map((n) => n.id)).toEqual(["route", "query", "table", "old"]);
+    const [shown, inferred] = flow.edges;
+    expect(shown?.label).toBe("calls");
+    expect(shown?.style).toBeUndefined();
+    expect(inferred?.label).toBe("reads (inferred)");
+    expect(inferred?.style).toEqual({ strokeDasharray: "6 4" });
+    expect(inferred?.className).toContain("flow-inferred");
+  });
+});
+
+describe("DiagramTab", () => {
+  it("draws the graph and opens a part's code from the list", async () => {
+    const user = userEvent.setup();
+    const open = vi.fn();
+    render(<DiagramTab diagram={DIAGRAM} onOpen={open} />);
+    expect(screen.getByTestId("diagram-canvas")).toBeInTheDocument();
+    expect(screen.getByText(/1 part\(s\) said to change are shown as unchanged/)).toBeInTheDocument();
+    expect(await screen.findByTestId("flow-node-query")).toHaveTextContent("2 high");
+    await user.click(screen.getByText("The same as a list"));
+    await user.click(screen.getByRole("button", { name: "route" }));
+    expect(open).toHaveBeenCalledWith({ path: "api.py", start_line: 4, end_line: 7 }, "RIGHT");
+    await user.click(screen.getByRole("button", { name: "old" }));
+    expect(open).toHaveBeenLastCalledWith({ path: "old.py", start_line: 3, end_line: 3 }, "LEFT");
+    expect(screen.queryByRole("button", { name: "table" })).toBeNull();
+    expect(screen.getByText("query reads table (inferred)")).toBeInTheDocument();
+  });
+
+  it("opens a part's code from the canvas", async () => {
+    const open = vi.fn();
+    render(<DiagramTab diagram={DIAGRAM} onOpen={open} />);
+    // A click alone: jsdom cannot run the pan-and-zoom handler a full mouse press reaches.
+    fireEvent.click(await screen.findByTestId("flow-node-route"));
+    expect(open).toHaveBeenCalledWith({ path: "api.py", start_line: 4, end_line: 7 }, "RIGHT");
+  });
+
+  it("says why there is no drawing", () => {
+    const { rerender } = render(<DiagramTab diagram={null} onOpen={vi.fn()} />);
+    expect(screen.getByText("No diagram for this analysis. Re-analyse to draw one.")).toBeInTheDocument();
+    rerender(<DiagramTab diagram={{ ...DIAGRAM, error: "skipped: over the cap" }} onOpen={vi.fn()} />);
+    expect(screen.getByText("No diagram: skipped: over the cap")).toBeInTheDocument();
+    rerender(<DiagramTab diagram={{ ...DIAGRAM, applicable: false, reason: "A rename only.", nodes: [] }} onOpen={vi.fn()} />);
+    expect(screen.getByText("No flow to draw: A rename only..")).toBeInTheDocument();
+    rerender(<DiagramTab diagram={{ ...DIAGRAM, applicable: false, reason: "", nodes: [] }} onOpen={vi.fn()} />);
+    expect(screen.getByText("No flow to draw: nothing to show.")).toBeInTheDocument();
+  });
+});

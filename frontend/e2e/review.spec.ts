@@ -458,6 +458,24 @@ test.describe.serial("review a pull request end to end", () => {
     await expect(page.getByText("No rules yet.")).toBeVisible();
   });
 
+  test("draws the flow and opens a part's code from it", async ({ page }) => {
+    await page.goto("/");
+    await page.getByLabel("Show").selectOption("all");
+    await page.getByRole("row", { name: /acme\/shop#1/ }).getByRole("link").click();
+    await page.getByRole("tab", { name: "Diagram" }).click();
+    const canvas = page.getByTestId("diagram-canvas");
+    await expect(canvas.getByTestId("flow-node-list_orders")).toContainText("list_orders");
+    await expect(canvas.getByTestId("flow-node-orders")).toContainText("orders table");
+    // The model said "added" for a line the PR did not change: shown as unchanged, with the claim.
+    await expect(canvas.getByTestId("flow-node-ghost")).toContainText("said added, not shown in the diff");
+    await expect(canvas.locator(".react-flow__edge")).toHaveCount(2);
+    await expect(canvas.locator(".flow-inferred")).toHaveCount(1);
+
+    await canvas.getByTestId("flow-node-list_orders").click();
+    await expect(page.getByRole("tab", { name: "Changes" })).toHaveAttribute("aria-selected", "true");
+    await expect(page.locator('[data-path="api.py"]')).toBeVisible();
+  });
+
   test("refuses API calls without the session token or from another origin", async ({ page }) => {
     await page.goto("/");
     const results = await page.evaluate(async () => {

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { lazy, Suspense, useState } from "react";
 
 import { api } from "../api";
 import { Assessment } from "../components/Assessment";
@@ -17,8 +17,11 @@ import { navigate, useResource } from "../lib/hooks";
 import { useKeys } from "../lib/keys";
 import type { ChatContext, Finding } from "../types";
 
-type Tab = "overview" | "assessment" | "changes" | "chat" | "review";
-const TAB_ORDER: Tab[] = ["overview", "assessment", "changes", "chat", "review"];
+// The diagram renderer is large and rarely needed: it loads when the tab is first opened.
+const DiagramTab = lazy(async () => ({ default: (await import("../components/DiagramTab")).DiagramTab }));
+
+type Tab = "overview" | "assessment" | "changes" | "chat" | "review" | "diagram";
+const TAB_ORDER: Tab[] = ["overview", "assessment", "changes", "chat", "review", "diagram"];
 
 export function PrPage({ prId, version }: { prId: number; version: number }) {
   const detail = useResource(() => api.getPr(prId), `${prId}:${version}`);
@@ -190,6 +193,7 @@ export function PrPage({ prId, version }: { prId: number; version: number }) {
             ["changes", "Changes"],
             ["chat", "Chat"],
             ["review", `Review (${pendingDrafts})`],
+            ["diagram", "Diagram"],
           ] as const
         ).map(([key, label]) => (
           <button
@@ -256,6 +260,17 @@ export function PrPage({ prId, version }: { prId: number; version: number }) {
         ) : (
           <p className="muted">The diff appears once the PR has been fetched.</p>
         ))}
+      {tab === "diagram" && (
+        <Suspense fallback={<p className="muted">Loading the diagram…</p>}>
+          <DiagramTab
+            diagram={data.diagram}
+            onOpen={(location, side) => {
+              setFocus({ path: location.path, side, line: location.start_line, nonce: Date.now() });
+              setTab("changes");
+            }}
+          />
+        </Suspense>
+      )}
       {tab === "chat" && (
         <ChatPanel
           prId={prId}

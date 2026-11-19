@@ -328,6 +328,47 @@ export interface LinkedIssue {
   labels: string[];
 }
 
+export interface DiagramLocation {
+  path: string;
+  start_line: number;
+  end_line: number;
+}
+
+export type ChangeStatus = "added" | "modified" | "removed" | "unchanged";
+
+export interface DiagramNode {
+  id: string;
+  kind: "entry_point" | "function" | "component" | "data_store" | "event" | "external_service" | "config";
+  label: string;
+  status: ChangeStatus;
+  description: string;
+  anchors: DiagramLocation[];
+  /** What the model said when the code did not bear it out (the node is shown as unchanged). */
+  claimed_status?: ChangeStatus;
+  /** Open findings at the node's lines, worst first. */
+  findings: { id: number; severity: Severity; title: string }[];
+}
+
+export interface DiagramEdge {
+  from: string;
+  to: string;
+  kind: "calls" | "reads" | "writes" | "emits" | "consumes";
+  status: ChangeStatus;
+  evidence: DiagramLocation[];
+  /** No evidence in the code: the model's inference, drawn dashed. */
+  inferred: boolean;
+}
+
+/** The flow diagram (src/prwb/pipeline/diagram.py). */
+export interface DiagramView {
+  applicable: boolean;
+  reason: string;
+  error: string | null;
+  nodes: DiagramNode[];
+  edges: DiagramEdge[];
+  dropped: { nodes?: number; edges?: number; locations?: number; statuses?: number };
+}
+
 /** "Don't raise this here again" (src/prwb/rules.py). */
 export interface DismissalRuleView {
   id: number;
@@ -456,6 +497,8 @@ export interface PrDetail {
   repo_id: number;
   /** Context the finished review had beyond the PR itself. */
   context_used: { conventions_read: string[]; knowledge_notes: number };
+  /** The flow diagram of the latest analysis; null before one was drawn. */
+  diagram?: DiagramView | null;
   explanation: {
     why: string;
     how: string;

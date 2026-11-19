@@ -326,3 +326,21 @@ button.danger { color: var(--high); }
 .estimate-prompt { border: 1px solid var(--border); border-left: 4px solid var(--medium); border-radius: 6px; padding: 0.5rem 0.8rem; margin: 0.5rem 0; }
 .state.waiting { color: var(--medium); }
 .other-side { margin: 0.4rem 0; padding: 0.3rem 0.6rem; border-left: 3px solid var(--border); }
+
+/* Flow diagram (components/DiagramTab.tsx) */
+.diagram-canvas { height: 560px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); }
+.flow-card { width: 230px; min-height: 84px; box-sizing: border-box; padding: 6px 8px 6px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg-soft); color: var(--fg); border-left: 6px solid var(--low); font-size: 0.8rem; }
+.flow-added { border-left-color: var(--ok); }
+.flow-modified { border-left-color: var(--medium); }
+.flow-removed { border-left-color: var(--high); }
+.flow-card-head { display: flex; gap: 6px; align-items: center; justify-content: space-between; }
+.flow-kind { color: var(--fg-muted); text-transform: uppercase; font-size: 0.65rem; letter-spacing: 0.04em; }
+.flow-status { font-size: 0.7rem; color: var(--fg-muted); }
+.flow-label { font-weight: 600; word-break: break-word; }
+.flow-where { word-break: break-all; }
+.diagram-list ul { margin: 0.25rem 0; }
+.react-flow__edge-text { font-size: 10px; fill: var(--fg-muted); }
+.react-flow__edge-textbg { fill: var(--bg); }
+.flow-edge-added .react-flow__edge-path { stroke: var(--ok); }
+.flow-edge-removed .react-flow__edge-path { stroke: var(--high); }
+.flow-clickable { cursor: pointer; }
