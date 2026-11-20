@@ -481,8 +481,20 @@ class TestPosting:
         sql = next(c for c in payload["comments"] if c["line"] == 6)
         assert "```suggestion\n" + SQL_FIX + "\n```" in sql["body"]
         assert "start_line" not in sql
+        # Each comment from a finding opens with badges for its severity and heading.
+        shields = "https://img.shields.io/badge/"
+        assert sql["body"].startswith(
+            f"![High: fix before merging]({shields}High-fix_before_merging-555555"
+            "?style=flat-square&labelColor=d93f0b) "
+            f"![Security risks]({shields}Security_risks-eaeef2?style=flat-square)\n\n"
+        )
+        # A nit says so in its badge, so the writer's "nit:" is not repeated.
+        nit = next(c for c in payload["comments"] if "name the query." in c["body"])
+        assert nit["body"].startswith("![Nit: optional]")
+        assert nit["body"].endswith(")\n\nname the query.")
         # The unanchored finding cannot be an inline comment, so it moves into the body.
         assert "Comment: Invented problem" in payload["body"]
+        assert "- ![Minor: low priority](" in payload["body"]
         assert payload["body"].startswith("Summary.")
         assert len(plan.moved_to_body) == 1
 
@@ -758,6 +770,22 @@ class TestPostingHelpers:
             html_url="w",
         )
         assert [d.thread_author for d in find_duplicates([draft], [near])] == ["x"]
+        # A comment posted earlier from this app carries a tag line; the text is what counts.
+        tagged = PrThread(
+            path="a.py",
+            side=Side.RIGHT,
+            line=12,
+            start_line=None,
+            original_line=None,
+            body=(
+                "![Critical: must fix](https://img.shields.io/badge/Critical-must_fix-555555) "
+                "![Security risks](https://img.shields.io/badge/Security_risks-eaeef2)"
+                "\n\nSame text here"
+            ),
+            author="t",
+            html_url="u",
+        )
+        assert [d.thread_author for d in find_duplicates([draft], [tagged])] == ["t"]
         assert find_duplicates([draft], [far, other_side, no_line]) == []
         assert [d.thread_author for d in find_duplicates([draft], [outdated])] == ["y"]
         unanchored = DraftComment(

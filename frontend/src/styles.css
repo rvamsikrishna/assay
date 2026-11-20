@@ -454,6 +454,9 @@ label.block { display: flex; flex-direction: column; gap: var(--sp-3); margin: v
 .markdown code { font-size: .9em; }
 .markdown :not(pre) > code { padding: 1px 4px; border-radius: var(--radius-sm); background: var(--surface-2); }
 .md-image { color: var(--text-3); font-style: italic; }
+/* A shields.io badge, drawn locally (Markdown.tsx); flat-square, as GitHub shows it. */
+.shield { display: inline-flex; vertical-align: middle; height: 20px; margin-right: 4px; font: 600 11px/20px var(--font-ui); white-space: nowrap; }
+.shield-part { padding: 0 6px; }
 pre.code { margin: 0; padding: var(--sp-4) var(--sp-5); border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface-2); font: 400 var(--fs-13)/var(--lh-code) var(--font-mono); overflow-x: auto; white-space: pre; }
 
 /* Syntax highlighting (highlight.js classes) */

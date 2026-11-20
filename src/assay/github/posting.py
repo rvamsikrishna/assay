@@ -12,9 +12,11 @@ from __future__ import annotations
 import difflib
 import hashlib
 import json
+import re
 import threading
 from dataclasses import dataclass, field
 from typing import Any
+from urllib.parse import quote
 
 from sqlalchemy import func, select
 
@@ -32,12 +34,14 @@ from assay.db.models import (
     PullRequest,
     ReviewEvent,
     RunStatus,
+    Severity,
     Side,
 )
 from assay.git.diff_parse import DiffFile, DiffSide
 from assay.github.reader import GitHubReader, ReviewComment
 from assay.github.rest import GitHubError, GitHubRest
 from assay.github.urls import PrRef
+from assay.review.categories import CATEGORIES
 from assay.services import Services
 
 DUPLICATE_SIMILARITY = 0.6
@@ -126,6 +130,67 @@ class ReviewPlan:
         }
 
 
+# The first line of every comment made from a finding: badges for how serious it is, what that
+# asks of the author, and its heading, so the PR shows at a glance what blocks the merge.
+# GitHub comments take no styling, so the badges are shields.io images (GitHub fetches them
+# through its image proxy); the alt text stands in if they do not load. The URLs carry only
+# these fixed words. Assay's preview draws them itself without loading them (Markdown.tsx).
+SHIELDS = "https://img.shields.io/badge/"
+# Severity: (label, what it asks, colour of the label).
+SEVERITY_BADGES: dict[Severity, tuple[str, str, str]] = {
+    Severity.CRITICAL: ("Critical", "must fix", "b60205"),
+    Severity.HIGH: ("High", "fix before merging", "d93f0b"),
+    Severity.MEDIUM: ("Medium", "worth fixing", "bf8700"),
+    Severity.LOW: ("Minor", "low priority", "1f6feb"),
+    Severity.NIT: ("Nit", "optional", "6e7781"),
+}
+_MESSAGE_COLOUR = "555555"
+_HEADING_COLOUR = "eaeef2"
+_NIT_PREFIX = re.compile(r"^nit:\s*", re.IGNORECASE)
+
+
+def _shield_text(text: str) -> str:
+    """Text for a shields.io badge path: dashes and underscores doubled, spaces as underscores."""
+    escaped = text.replace("-", "--").replace("_", "__").replace(" ", "_")
+    return quote(escaped, safe="_-")
+
+
+def _badge(alt: str, parts: list[str], colour: str, label_colour: str | None = None) -> str:
+    path = "-".join([*(_shield_text(p) for p in parts), colour])
+    query = "style=flat-square" + (f"&labelColor={label_colour}" if label_colour else "")
+    return f"![{alt}]({SHIELDS}{path}?{query})"
+
+
+def severity_tag(draft: DraftComment) -> str | None:
+    """The badge line for a comment made from a finding; None if you wrote it yourself."""
+    if draft.severity is None:
+        return None
+    label, ask, colour = SEVERITY_BADGES[draft.severity]
+    badges = [_badge(f"{label}: {ask}", [label, ask], _MESSAGE_COLOUR, label_colour=colour)]
+    heading = CATEGORIES.get(draft.category or "")
+    if heading:
+        badges.append(_badge(heading, [heading], _HEADING_COLOUR))
+    return " ".join(badges)
+
+
+def _text(draft: DraftComment) -> str:
+    """The comment's text, without a leading "nit:" that the Nit tag already says."""
+    body = draft.current_body.strip()
+    return _NIT_PREFIX.sub("", body, count=1) if draft.severity is Severity.NIT else body
+
+
+def tagged_body(draft: DraftComment) -> str:
+    """The comment as posted inline: its tag line, then the text."""
+    tag = severity_tag(draft)
+    return f"{tag}\n\n{_text(draft)}" if tag else _text(draft)
+
+
+def _untagged(body: str) -> str:
+    """A posted comment without its tag line, to compare with a draft's text."""
+    first, _, rest = body.partition("\n")
+    return rest.strip() if first.startswith("![") and f"]({SHIELDS}" in first else body
+
+
 def with_suggestion(body: str, code: str | None) -> str:
     if code is None:
         return body
@@ -172,7 +237,7 @@ def find_duplicates(
             lines = _thread_lines(thread)
             if lines is None or lines[1] < draft.start_line or draft.end_line < lines[0]:
                 continue
-            score = similar(draft.current_body, thread.body)
+            score = similar(_text(draft), _untagged(thread.body))
             if score >= DUPLICATE_SIMILARITY:
                 found.append(Duplicate(draft.id, thread.author, thread.html_url, round(score, 2)))
                 break
@@ -248,7 +313,7 @@ def _place_drafts(plan: ReviewPlan, drafts: list[DraftComment], files: dict[str,
     """Inline comments where GitHub will accept them; everything else goes into the body."""
     moved: list[str] = []
     for draft in drafts:
-        text = with_suggestion(draft.current_body.strip(), draft.suggestion_code)
+        text = with_suggestion(tagged_body(draft), draft.suggestion_code)
         diff_file = files.get(draft.path or "")
         side = draft.side or Side.RIGHT
         commentable = (
@@ -269,7 +334,9 @@ def _place_drafts(plan: ReviewPlan, drafts: list[DraftComment], files: dict[str,
                 if draft.path
                 else ""
             )
-            moved.append(f"- {where}{draft.current_body.strip()}")
+            # One list item each, so the badges go in front of the text, not on a line of their own.
+            tag = severity_tag(draft)
+            moved.append(f"- {f'{tag} ' if tag else ''}{where}{_text(draft)}")
     if moved:
         plan.body = "\n\n".join(p for p in (plan.body, "\n".join(moved)) if p)
 

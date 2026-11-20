@@ -306,6 +306,8 @@ test.describe.serial("review a pull request end to end", () => {
     await expect(preview.getByText(/resembles a comment by bob/)).toBeVisible();
     await expect(preview).toContainText("REQUEST_CHANGES");
     await expect(preview).toContainText("3 inline comments");
+    // The severity badges are drawn in the preview, not loaded from shields.io.
+    await expect(preview.locator(".shield").first()).toBeVisible();
     // The preview is the only place with a working post button; a possible duplicate holds it.
     const post = preview.getByRole("button", { name: "Post review" });
     await expect(post).toBeDisabled();
@@ -329,6 +331,8 @@ test.describe.serial("review a pull request end to end", () => {
       ["api.py", 11, "RIGHT"],
     ]);
     expect(comments.find((c) => c.line === 6)?.body).toContain("```suggestion\n");
+    // Each comment from a finding opens with severity and heading badges.
+    expect(comments.find((c) => c.line === 6)?.body).toMatch(/^!\[\w+: [^\]]+\]\(https:\/\/img\.shields\.io\/badge\//);
     expect(comments.find((c) => c.line === 11)).toMatchObject({ start_line: 10 });
 
     // Every GitHub read used the read-only token.
