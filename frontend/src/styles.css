@@ -10,6 +10,7 @@
 /* ---------- Light theme (default) ---------- */
 :root, [data-theme="light"] {
   color-scheme: light;
+  --tag-bg-l: 91%; --tag-fg-l: 30%;
 
   /* Brand */
   --brand-ink: #1B2230;
@@ -92,6 +93,7 @@
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     color-scheme: dark;
+    --tag-bg-l: 22%; --tag-fg-l: 78%;
     --brand-ink: #E6E9EE; --brand-brass: #D9A441;
     --bg: #0E1116; --surface: #151920; --surface-2: #1B2029; --surface-3: #252C37;
     --border: #2A313C; --border-strong: #3D4652;
@@ -115,6 +117,7 @@
 }
 [data-theme="dark"] {
   color-scheme: dark;
+  --tag-bg-l: 22%; --tag-fg-l: 78%;
   --brand-ink: #E6E9EE; --brand-brass: #D9A441;
   --bg: #0E1116; --surface: #151920; --surface-2: #1B2029; --surface-3: #252C37;
   --border: #2A313C; --border-strong: #3D4652;
@@ -429,6 +432,16 @@ details > summary::-webkit-details-marker { display: none; }
 .my-status.tone-ok { background: var(--ok-weak); color: var(--ok); }
 .my-status.tone-error { background: var(--error-weak); color: var(--error); }
 .my-status option { color: var(--text); background: var(--surface); }
+
+/* Your tags (components/Tags.tsx): a hue from the name; lightness from the theme. */
+.tag-pill { display: inline-flex; align-items: center; gap: 2px; height: 20px; padding: 0 8px; border: 0; border-radius: var(--radius-pill); background: hsl(var(--tag-hue) 70% var(--tag-bg-l)); color: hsl(var(--tag-hue) 60% var(--tag-fg-l)); font: 600 var(--fs-12)/1 var(--font-ui); white-space: nowrap; }
+.tag-pill.is-button { min-height: 0; cursor: pointer; }
+.tag-pill.is-button:hover { box-shadow: inset 0 0 0 1px currentColor; }
+.tag-remove { display: inline-flex; align-items: center; justify-content: center; min-height: 0; width: 16px; height: 16px; margin-right: -4px; padding: 0; border: 0; border-radius: 50%; background: transparent; color: inherit; font-size: 14px; line-height: 1; cursor: pointer; }
+.tag-remove:hover { background: hsl(var(--tag-hue) 60% var(--tag-fg-l) / .15); }
+.tag-row { gap: var(--sp-2); }
+.tag-editor { gap: var(--sp-3); }
+.tag-input { width: 220px; }
 
 /* Settings > Credentials (components/Credentials.tsx). */
 .credentials { gap: var(--sp-5); }

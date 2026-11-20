@@ -497,6 +497,23 @@ test.describe.serial("review a pull request end to end", () => {
     await expect(page.locator('[data-path="api.py"]')).toBeVisible();
   });
 
+  test("tags a PR on its page and filters the list by the tag", async ({ page }) => {
+    await page.goto("/");
+    // Reviewed by now (an earlier test posted on it), so "To review" hides it.
+    await page.getByLabel("Show").selectOption("all");
+    await page.getByRole("row", { name: /acme\/shop#1/ }).locator(".pr-link").click();
+    await page.getByLabel("Add a tag").fill("Back  Merge");
+    await page.getByLabel("Add a tag").press("Enter");
+    await expect(page.getByRole("button", { name: "Remove tag back merge" })).toBeVisible();
+
+    await page.goto("/");
+    await page.getByLabel("Show").selectOption("all");
+    const row = page.getByRole("row", { name: /acme\/shop#1/ });
+    await row.getByRole("button", { name: "back merge" }).click();
+    await expect(page.getByLabel("Tag", { exact: true })).toHaveValue("back merge");
+    await expect(row).toBeVisible();
+  });
+
   test("shows the stored credentials masked and saves a new one", async ({ page }) => {
     await page.goto("/settings");
     // Already in the credential store (seeded by the test server): shown, not asked for again.

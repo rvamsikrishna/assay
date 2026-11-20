@@ -218,10 +218,39 @@ class TestApi:
             "my_status": "ignored",
             "priority": "normal",
             "due_on": None,
+            "tags": [],
         }
         assert client.patch(f"/api/prs/{pr_id}", json={"my_status": "posted"}).status_code == 422
         run = client.post(f"/api/prs/{pr_id}/analyse").json()
         assert run["run_id"] > 0
+
+    def test_tags(self, client: TestClient, h: Harness) -> None:
+        pr_id = _add_and_analyse(client, h)
+        assert client.get("/api/prs").json()[0]["tags"] == []
+        assert client.get("/api/tags").json() == []
+
+        set_tags = {"tags": ["Frontend", "  back   merge ", "frontend", ""]}
+        assert client.patch(f"/api/prs/{pr_id}", json=set_tags).json()["tags"] == [
+            "frontend",
+            "back merge",
+        ]
+        assert client.get(f"/api/prs/{pr_id}").json()["pr"]["tags"] == ["frontend", "back merge"]
+        assert client.get("/api/tags").json() == [
+            {"tag": "back merge", "count": 1},
+            {"tag": "frontend", "count": 1},
+        ]
+        # Other fields leave the tags alone; an empty list clears them.
+        client.patch(f"/api/prs/{pr_id}", json={"priority": "high"})
+        assert client.get("/api/prs").json()[0]["tags"] == ["frontend", "back merge"]
+        assert client.patch(f"/api/prs/{pr_id}", json={"tags": []}).json()["tags"] == []
+        assert client.get("/api/tags").json() == []
+
+        too_long = {"tags": ["x" * 41]}
+        assert client.patch(f"/api/prs/{pr_id}", json=too_long).status_code == 422
+        too_many = {"tags": [f"t{i}" for i in range(11)]}
+        refused = client.patch(f"/api/prs/{pr_id}", json=too_many)
+        assert refused.status_code == 422
+        assert "at most 10 tags" in refused.json()["detail"]
 
     def test_priority_and_due_date(self, client: TestClient, h: Harness) -> None:
         pr_id = _add_and_analyse(client, h)
@@ -232,6 +261,7 @@ class TestApi:
         assert client.patch(f"/api/prs/{pr_id}", json=set_both).json() == {
             "my_status": "analysed",
             **set_both,
+            "tags": [],
         }
         # Fields left out stay as they are.
         client.patch(f"/api/prs/{pr_id}", json={"my_status": "in_review"})

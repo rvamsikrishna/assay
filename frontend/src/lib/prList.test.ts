@@ -35,6 +35,13 @@ describe("matches", () => {
     expect(matches(pr({ verdict: "safe" }), { ...DEFAULT_FILTERS, verdict: "none" })).toBe(false);
   });
 
+  it("filters by one of your tags", () => {
+    const backend = { ...DEFAULT_FILTERS, tag: "backend" };
+    expect(matches(pr({ tags: ["frontend", "backend"] }), backend)).toBe(true);
+    expect(matches(pr({ tags: ["frontend"] }), backend)).toBe(false);
+    expect(matches(pr({ tags: [] }), DEFAULT_FILTERS)).toBe(true);
+  });
+
   it("matches text in title, repo, author or repo#number", () => {
     const item = pr({ title: "Fix login", repo: "acme/web", author: "bob", number: 42 });
     for (const text of ["login", "ACME/WEB", "bob", "web#42"]) {
@@ -82,7 +89,7 @@ describe("visiblePrs", () => {
 
 describe("parseListView", () => {
   it("reads back a saved view", () => {
-    const view = { filters: { text: "shop", verdict: "safe", status: "all", openOnly: false }, sort: "repo" };
+    const view = { filters: { text: "shop", verdict: "safe", status: "all", openOnly: false, tag: "backend" }, sort: "repo" };
     expect(parseListView(JSON.stringify(view))).toEqual(view);
   });
 

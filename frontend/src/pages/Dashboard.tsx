@@ -4,9 +4,11 @@ import { api, updatesApi } from "../api";
 import { RiskBadge, RunState, SeverityCounts, VerdictBadge } from "../components/Badges";
 import { Icon, type IconName } from "../components/Icon";
 import { DueDate, PriorityBadge } from "../components/Priority";
+import { TagPill } from "../components/Tags";
 import { errorMessage, SEVERITY_ORDER } from "../lib/format";
 import { navigate, useResource } from "../lib/hooks";
 import { useKeys } from "../lib/keys";
+import { allTags } from "../lib/tags";
 import { updateLabel } from "../lib/updates";
 import {
   DEFAULT_FILTERS,
@@ -280,6 +282,7 @@ export function Dashboard({ version }: { version: number }) {
 
   const all = prs.data ?? [];
   const today = localToday();
+  const tags = allTags(all.map((pr) => pr.tags));
   const rows = visiblePrs(all, filters, sort);
   const nextUp = visiblePrs(all, { ...DEFAULT_FILTERS }, "risk").find(
     (pr) => pr.risk_score !== null && pr.run?.status === "done",
@@ -412,6 +415,23 @@ export function Dashboard({ version }: { version: number }) {
           <option value="safe">Safe to approve</option>
           <option value="none">Not assessed</option>
         </select>
+        {(tags.length > 0 || filters.tag) && (
+          <select
+            className="select"
+            aria-label="Tag"
+            value={filters.tag}
+            onChange={(e) => {
+              update({ tag: e.target.value });
+            }}
+          >
+            <option value="">Any tag</option>
+            {(tags.includes(filters.tag) || !filters.tag ? tags : [...tags, filters.tag]).map((t) => (
+              <option key={t} value={t}>
+                {t}
+              </option>
+            ))}
+          </select>
+        )}
         <label className="check">
           <input
             type="checkbox"
@@ -514,6 +534,20 @@ export function Dashboard({ version }: { version: number }) {
                           </span>
                         )}
                       </span>
+                      {pr.tags.length > 0 && (
+                        <span className="row wrap tag-row">
+                          {pr.tags.map((t) => (
+                            <TagPill
+                              key={t}
+                              tag={t}
+                              title={`Show only PRs tagged ${t}`}
+                              onClick={() => {
+                                update({ tag: t });
+                              }}
+                            />
+                          ))}
+                        </span>
+                      )}
                       {pr.run?.status === "failed" && (
                         <div className="row wrap small">
                           <span className="state-error">{pr.run.error}</span>

@@ -11,6 +11,7 @@ import { Icon } from "../components/Icon";
 import { Markdown } from "../components/Markdown";
 import { Overview } from "../components/Overview";
 import { PriorityFields } from "../components/Priority";
+import { TagEditor } from "../components/Tags";
 import { Related } from "../components/Related";
 import { ReviewPanel } from "../components/ReviewPanel";
 import { UpdateNotice } from "../components/UpdateNotice";
@@ -230,6 +231,7 @@ export function PrPage({ prId, version }: { prId: number; version: number }) {
                 </details>
               )}
               <PriorityFields pr={pr} today={localToday()} onChanged={detail.reload} />
+              <TagEditor pr={pr} onChanged={detail.reload} />
               <div className="row wrap pr-actions">
                 <span className="btn-group">
                   <button type="button" className="btn" onClick={() => void reanalyse()} disabled={working}>

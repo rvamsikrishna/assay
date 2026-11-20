@@ -11,9 +11,11 @@ export interface ListFilters {
   verdict: VerdictFilter;
   status: StatusFilter;
   openOnly: boolean;
+  /** One of your tags, or "" for any. */
+  tag: string;
 }
 
-export const DEFAULT_FILTERS: ListFilters = { text: "", verdict: "all", status: "todo", openOnly: true };
+export const DEFAULT_FILTERS: ListFilters = { text: "", verdict: "all", status: "todo", openOnly: true, tag: "" };
 
 /** Statuses meaning your review is out the door. */
 const REVIEWED = new Set(["posted", "approved", "changes_requested"]);
@@ -33,6 +35,7 @@ export function matches(pr: PrSummary, filters: ListFilters): boolean {
     return false;
   }
   if (filters.openOnly && pr.state !== "open") return false;
+  if (filters.tag && !pr.tags.includes(filters.tag)) return false;
   switch (filters.status) {
     case "todo":
       return pr.my_status !== "ignored" && !REVIEWED.has(pr.my_status);
@@ -104,6 +107,7 @@ export function parseListView(raw: string | null): ListView {
       verdict: pick(f.verdict, VERDICTS, DEFAULT_FILTERS.verdict),
       status: pick(f.status, STATUSES, DEFAULT_FILTERS.status),
       openOnly: typeof f.openOnly === "boolean" ? f.openOnly : DEFAULT_FILTERS.openOnly,
+      tag: typeof f.tag === "string" ? f.tag : DEFAULT_FILTERS.tag,
     },
     sort: pick(sort, SORTS, DEFAULT_VIEW.sort),
   };

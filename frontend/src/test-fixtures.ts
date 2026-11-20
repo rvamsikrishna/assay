@@ -85,6 +85,7 @@ export function makeDetail(overrides: Partial<PrDetail> = {}): PrDetail {
       my_status: "analysed",
       priority: "normal",
       due_on: null,
+      tags: [],
       verdict: "careful_look",
       severity_counts: { high: 1 },
       risk_score: 42,

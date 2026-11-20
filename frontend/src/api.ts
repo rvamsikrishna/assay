@@ -126,6 +126,10 @@ export const api = {
   setPriority: (id: number, priority: Priority) => request<unknown>("PATCH", `/api/prs/${id}`, { priority }),
   /** null clears the date. */
   setDue: (id: number, dueOn: string | null) => request<unknown>("PATCH", `/api/prs/${id}`, { due_on: dueOn }),
+  /** The whole list; it replaces the PR's tags. */
+  setTags: (id: number, tags: string[]) => request<{ tags: string[] }>("PATCH", `/api/prs/${id}`, { tags }),
+  /** The tags on your PRs, most used first. */
+  listTags: () => request<{ tag: string; count: number }[]>("GET", "/api/tags"),
   /** After an earlier analysis, only what changed is reviewed unless `full`. */
   analyse: (id: number, full = false) =>
     request<{ run_id: number }>("POST", `/api/prs/${id}/analyse${full ? "?full=true" : ""}`),

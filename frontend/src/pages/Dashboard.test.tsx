@@ -168,6 +168,34 @@ describe("Dashboard", () => {
     expect(screen.getByText(/Sorted by your priority/)).toBeInTheDocument();
   });
 
+  it("shows tags as pills that filter the list, and a tag filter", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api, "listPrs").mockResolvedValue([
+      row({ id: 1, title: "Styles", tags: ["frontend"] }),
+      row({ id: 2, title: "Merge", tags: ["back merge", "backend"] }),
+      row({ id: 3, title: "Untagged", tags: [] }),
+    ]);
+    render(<Dashboard version={0} />);
+    const titles = async () =>
+      within(await screen.findByRole("table", { name: "Pull requests" }))
+        .getAllByRole("link")
+        .filter((a) => a.classList.contains("pr-link"))
+        .map((a) => a.textContent);
+    expect(await titles()).toHaveLength(3);
+    const filter = screen.getByLabelText("Tag");
+    expect([...filter.querySelectorAll("option")].map((o) => o.textContent)).toEqual([
+      "Any tag",
+      "back merge",
+      "backend",
+      "frontend",
+    ]);
+    await user.click(screen.getByRole("button", { name: "frontend" }));
+    expect(await titles()).toEqual(["Styles"]);
+    expect(filter).toHaveValue("frontend");
+    await user.selectOptions(filter, "");
+    expect(await titles()).toHaveLength(3);
+  });
+
   it("explains an empty list caused by filters", async () => {
     vi.spyOn(api, "listPrs").mockResolvedValue([row({ my_status: "ignored" })]);
     render(<Dashboard version={0} />);
