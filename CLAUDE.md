@@ -153,6 +153,9 @@ for Playwright and screenshots). Frontend unit tests sit beside the code (`*.tes
 
 Phases 0–4 of PLAN.md are built, plus the rename to Assay, the visual design, and a round of
 fixes (dashboard links and remembered view, hot reload, prompt shutdown, severity badges on
-posted comments, priority and review-by date, "My review" pills, error page). Next is Phase 5
-(style profile, writer step, learning from edits, outcome stats, pending-review mode,
-retention): propose the step breakdown and wait for approval before building.
+posted comments, priority and review-by date, "My review" pills, error page). Next is Phase 5,
+probing (PLAN.md section 6; eight steps listed in section 7, approved): run a changed Python or
+TypeScript function in a locked-down Docker sandbox with your own or suggested inputs, stubs
+for outside services, and a recorded run replayed in the diff and on the diagram. Adapters and
+sandbox backends are plugins. Go and Rust are left to plugins. Phase 6 is review style (style
+profile, writer step, learning from edits, outcome stats, pending-review mode, retention).

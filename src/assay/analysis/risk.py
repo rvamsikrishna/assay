@@ -1,4 +1,4 @@
-"""Risk ranking for the dashboard (PLAN.md section 6, Phase 2).
+"""Risk ranking for the dashboard (PLAN.md section 7, Phase 2).
 
 A rule-based score from 0 to 100, built only from signals and findings already collected, so it
 costs nothing and is the same every time. It orders the queue; it does not judge the PR.
