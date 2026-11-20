@@ -2,11 +2,13 @@ import { useEffect, useMemo, useState } from "react";
 
 import { api } from "../api";
 import { filePath } from "../lib/diff";
-import { errorMessage, inView } from "../lib/format";
+import { errorMessage, inView, SEVERITY_ORDER } from "../lib/format";
 import { useResource } from "../lib/hooks";
 import { useKeys } from "../lib/keys";
-import type { ChatContext, PrDetail, Side } from "../types";
+import type { ChatContext, PrDetail, Severity, Side } from "../types";
+import { SeverityBadge } from "./Badges";
 import { DiffFileView, type DiffMode } from "./DiffFileView";
+import { Icon } from "./Icon";
 
 export interface DiffFocus {
   path: string;
@@ -69,10 +71,14 @@ export function DiffView({ detail, focus, onChanged, onAsk }: Props) {
     scrollToFile(focus.path);
   }, [focus, diff.data]);
 
+  // Per file: how many findings, and the most severe of them.
   const counts = useMemo(() => {
-    const map = new Map<string, number>();
+    const map = new Map<string, { count: number; worst: Severity }>();
     for (const f of detail.findings) {
-      if (f.path && inView(f)) map.set(f.path, (map.get(f.path) ?? 0) + 1);
+      if (!f.path || !inView(f)) continue;
+      const seen = map.get(f.path);
+      const worst = seen && SEVERITY_ORDER.indexOf(seen.worst) < SEVERITY_ORDER.indexOf(f.severity) ? seen.worst : f.severity;
+      map.set(f.path, { count: (seen?.count ?? 0) + 1, worst });
     }
     return map;
   }, [detail.findings]);
@@ -112,54 +118,75 @@ export function DiffView({ detail, focus, onChanged, onAsk }: Props) {
   if (!diff.data) return <p className="muted">Loading diff…</p>;
 
   return (
-    <div className="diff-view">
-      <aside className="file-tree" aria-label="Changed files">
-        <div className="mode-toggle" role="group" aria-label="Diff layout">
-          <button type="button" aria-pressed={mode === "unified"} onClick={() => { setMode("unified"); }}>
+    <div className="with-rail diff-view">
+      <aside className="rail file-rail" aria-label="Changed files">
+        <span className="btn-group" role="group" aria-label="Diff layout">
+          <button type="button" className="btn" aria-pressed={mode === "unified"} onClick={() => { setMode("unified"); }}>
             Unified
           </button>
-          <button type="button" aria-pressed={mode === "split"} onClick={() => { setMode("split"); }}>
+          <button type="button" className="btn" aria-pressed={mode === "split"} onClick={() => { setMode("split"); }}>
             Split
           </button>
-        </div>
+        </span>
         {!readOnly && (
-          <p className="muted small">
-            {viewedCount} of {files.length} viewed
-          </p>
+          <div className="stack viewed-progress">
+            <div className="row xs sub">
+              <span>
+                {viewedCount} of {files.length} viewed
+              </span>
+              <span>{files.length > 0 ? Math.round((viewedCount / files.length) * 100) : 0}%</span>
+            </div>
+            <div className="progress">
+              <span style={{ width: `${files.length > 0 ? (viewedCount / files.length) * 100 : 0}%` }} />
+            </div>
+          </div>
         )}
-        <ul>
+        <nav className="tree" aria-label="Files">
           {files.map((file, index) => {
             const path = filePath(file);
-            const count = counts.get(path) ?? 0;
+            const found = counts.get(path);
+            const viewed = isViewed(path) && !readOnly;
             return (
-              <li key={path}>
-                <a
-                  href={`#file-${encodeURIComponent(path)}`}
-                  className={`tree-item status-${file.status}${isViewed(path) && !readOnly ? " viewed" : ""}`}
-                  onClick={(e) => {
-                    e.preventDefault();
-                    setCurrent(index);
-                    scrollToFile(path);
-                  }}
-                >
-                  {isViewed(path) && !readOnly && <span aria-label="viewed">✓ </span>}
-                  <span className="mono">{path}</span>
-                  {count > 0 && !readOnly && <span className="badge">{count}</span>}
-                  {path in generated && <span className="muted small"> (generated)</span>}
-                </a>
-              </li>
+              <a
+                key={path}
+                href={`#file-${encodeURIComponent(path)}`}
+                aria-current={index === current ? "true" : undefined}
+                className={`status-${file.status}`}
+                onClick={(e) => {
+                  e.preventDefault();
+                  setCurrent(index);
+                  scrollToFile(path);
+                }}
+              >
+                {viewed ? <Icon name="check" size="sm" className="state-ok" /> : <Icon name="file" size="sm" className="muted" />}
+                <span className={`mono grow tree-path${viewed ? " is-viewed" : ""}`}>
+                  {viewed && <span className="sr-only">viewed: </span>}
+                  {path}
+                </span>
+                {found && !readOnly && <SeverityBadge severity={found.worst} count={found.count} />}
+                {path in generated && <span className="xs muted">generated</span>}
+              </a>
             );
           })}
-        </ul>
-        <p className="muted small">
-          <kbd>j</kbd>/<kbd>k</kbd> next/previous file, <kbd>v</kbd> viewed
-        </p>
+        </nav>
+        <div className="stack xs muted rail-keys">
+          <span>
+            <kbd>j</kbd> <kbd>k</kbd> next / previous file
+          </span>
+          <span>
+            <kbd>v</kbd> mark viewed
+          </span>
+          <span>
+            <kbd>Shift</kbd> + click a line number to select a range
+          </span>
+        </div>
       </aside>
-      <div className="diff-files">
-        <div className="diff-toolbar">
-          <label>
-            Show{" "}
+      <div className="stack rail-main diff-files">
+        <div className="row wrap diff-toolbar">
+          <label className="row small">
+            Show
             <select
+              className="select"
               aria-label="Commit"
               value={shown}
               onChange={(e) => {
@@ -180,23 +207,23 @@ export function DiffView({ detail, focus, onChanged, onAsk }: Props) {
               ))}
             </select>
           </label>
-          {commit !== null && (
-            <span className="muted small">One commit's changes. Switch to all changes to comment.</span>
-          )}
+          {commit !== null && <span className="xs muted">One commit's changes. Switch to all changes to comment.</span>}
           {since !== null && (
-            <span className="muted small" data-testid="since-note">
+            <span className="xs muted" data-testid="since-note">
               Only what changed in the PR since {since.slice(0, 7)}. Switch to all changes to comment.
             </span>
           )}
-          {error && <span className="error">{error}</span>}
+          {error && <span className="error small">{error}</span>}
+          {commit === null && since === null && <span className="xs muted toolbar-end">Findings show under the line they point at</span>}
         </div>
         {files.map((file, index) => {
           const path = filePath(file);
           const focused = !readOnly && focus?.path === path;
           const focusLine = focused && focus.line !== null ? { side: focus.side, line: focus.line } : null;
           return (
-            <div key={`${shown || "all"}:${path}:${focused ? focus.nonce : 0}`} className={index === current ? "current-wrap" : ""}>
+            <div key={`${shown || "all"}:${path}:${focused ? focus.nonce : 0}`}>
               <DiffFileView
+                current={index === current}
                 prId={prId}
                 file={file}
                 mode={mode}

@@ -1,12 +1,30 @@
+import type { ReactNode } from "react";
+
+import { inView, SEVERITY_ORDER } from "../lib/format";
+import type { PrDetail, Severity } from "../types";
+import { SeverityBadge } from "./Badges";
 import { CiAndIssues } from "./CiAndIssues";
-import type { PrDetail } from "../types";
+import { Icon } from "./Icon";
 
 interface Props {
   detail: PrDetail;
   onOpenFile: (path: string) => void;
+  /** The related-changes panel, shown in the side column. */
+  related?: ReactNode;
 }
 
-export function Overview({ detail, onOpenFile }: Props) {
+function FileBadges({ counts }: { counts: Partial<Record<Severity, number>> | undefined }) {
+  if (!counts) return null;
+  return (
+    <span className="row file-badges">
+      {SEVERITY_ORDER.filter((s) => (counts[s] ?? 0) > 0).map((s) => (
+        <SeverityBadge key={s} severity={s} count={counts[s] ?? 0} />
+      ))}
+    </span>
+  );
+}
+
+export function Overview({ detail, onOpenFile, related }: Props) {
   const explanation = detail.explanation;
   const summary = detail.done_run?.summary;
 
@@ -15,49 +33,70 @@ export function Overview({ detail, onOpenFile }: Props) {
   const reviewed = explanation?.walkthrough.filter((w) => !w.skipped) ?? [];
   const skipped = explanation?.walkthrough.filter((w) => w.skipped) ?? [];
   const callSites = detail.snapshot?.call_sites ?? [];
+  const byFile = new Map<string, Partial<Record<Severity, number>>>();
+  for (const f of detail.findings) {
+    if (!f.path || !inView(f)) continue;
+    const counts = byFile.get(f.path) ?? {};
+    counts[f.severity] = (counts[f.severity] ?? 0) + 1;
+    byFile.set(f.path, counts);
+  }
 
   return (
-    <div className="overview">
-      {summary && (
-        <section>
-          <h3>Summary</h3>
-          <p>{summary}</p>
-        </section>
-      )}
-      {explanation === null ? (
-        <p className="muted">This analysis has no explanation. Re-analyse to get one.</p>
-      ) : explanation.error ? (
-        <p className="muted">No explanation: {explanation.error}</p>
-      ) : (
-        <>
-          <section>
-            <h3>Why</h3>
-            <p>{explanation.why || "—"}</p>
-          </section>
-          <section>
-            <h3>How</h3>
-            <p>{explanation.how || "—"}</p>
-          </section>
-          <section>
-            <h3>Reading order</h3>
+    <div className="two-col overview">
+      <div className="stack col-main">
+        <article className="card summary-card">
+          {summary && (
+            <div className="stack">
+              <div className="label">Summary</div>
+              <p className="summary-lead">{summary}</p>
+            </div>
+          )}
+          {explanation === null ? (
+            <p className="muted">This analysis has no explanation. Re-analyse to get one.</p>
+          ) : explanation.error ? (
+            <p className="muted">No explanation: {explanation.error}</p>
+          ) : (
+            <div className="why-how">
+              <div className="stack">
+                <h3>Why</h3>
+                <p className="sub prose">{explanation.why || "—"}</p>
+              </div>
+              <div className="stack">
+                <h3>How</h3>
+                <p className="sub prose">{explanation.how || "—"}</p>
+              </div>
+            </div>
+          )}
+        </article>
+
+        {explanation && !explanation.error && (
+          <section className="card section-card" aria-labelledby="reading-order">
+            <div className="section-title">
+              <h3 id="reading-order" className="row">
+                <Icon name="list" className="muted" />
+                Reading order
+              </h3>
+            </div>
             <ol className="reading-order">
-              {reviewed.map((item) => (
+              {reviewed.map((item, index) => (
                 <li key={item.path}>
+                  <span className="mono muted">{index + 1}</span>
                   <button
                     type="button"
-                    className="link-button mono"
+                    className="linkbtn mono"
                     onClick={() => {
                       onOpenFile(item.path);
                     }}
                   >
                     {item.path}
                   </button>
-                  {item.summary && <span className="file-note"> — {item.summary}</span>}
+                  <span className="sub small">{item.summary}</span>
+                  <FileBadges counts={byFile.get(item.path)} />
                 </li>
               ))}
             </ol>
             {(detail.context_used.conventions_read.length > 0 || detail.context_used.knowledge_notes > 0) && (
-              <p className="muted small">
+              <p className="xs muted section-foot">
                 Also used:{" "}
                 {[
                   ...detail.context_used.conventions_read,
@@ -68,47 +107,65 @@ export function Overview({ detail, onOpenFile }: Props) {
               </p>
             )}
             {skipped.length > 0 && (
-              <p className="muted small">
+              <p className="xs muted section-foot">
                 Not reviewed: {skipped.map((s) => `${s.path} (${s.skipped ?? ""})`).join(", ")}
               </p>
             )}
           </section>
-        </>
-      )}
-      <CiAndIssues
-        ci={detail.snapshot?.signals.ci}
-        issues={detail.snapshot?.signals.linked_issues ?? []}
-        issuesProblem={detail.snapshot?.signals.linked_issues_problem}
-        onOpenFile={onOpenFile}
-        paths={detail.snapshot?.paths ?? []}
-      />
-      {callSites.length > 0 && (
-        <section data-testid="call-sites">
-          <h3>Code outside the diff that uses what changed</h3>
-          <p className="muted small">Found by name, so some may be unrelated; the reviewers saw this list.</p>
-          <ul className="call-sites">
-            {callSites.map((site) => (
-              <li key={site.symbol}>
-                <span className="mono">{site.symbol}</span> <span className="muted small">({site.defined_in})</span>:{" "}
-                {site.too_common
-                  ? `${site.total} references, too common to list`
-                  : site.total === 0
-                    ? "no references outside the diff"
-                    : `${site.total} reference${site.total === 1 ? "" : "s"}`}
-                {site.hits.length > 0 && (
-                  <ul>
-                    {site.hits.map((hit) => (
-                      <li key={`${hit.path}:${hit.line}`} className="mono small">
-                        {hit.path}:{hit.line} <span className="muted">{hit.text}</span>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
+        )}
+
+        {callSites.length > 0 && (
+          <section className="card section-card" data-testid="call-sites" aria-labelledby="callers">
+            <div className="section-title">
+              <h3 id="callers" className="row">
+                <Icon name="callers" className="muted" />
+                Code outside the diff that uses what changed
+              </h3>
+            </div>
+            <p className="xs muted">Found by name, so some may be unrelated; the reviewers saw this list.</p>
+            <ul className="stack call-sites">
+              {callSites.map((site) => (
+                <li key={site.symbol} className="stack">
+                  <span className="row wrap">
+                    <b className="mono small">{site.symbol}</b>{" "}
+                    <span className="xs muted">
+                      ({site.defined_in}):{" "}
+                      {site.too_common
+                        ? `${site.total} references, too common to list`
+                        : site.total === 0
+                          ? "no references outside the diff"
+                          : `${site.total} reference${site.total === 1 ? "" : "s"}`}
+                    </span>
+                  </span>
+                  {site.hits.length > 0 && (
+                    <ul className="code-block call-hits">
+                      {site.hits.map((hit) => (
+                        <li key={`${hit.path}:${hit.line}`}>
+                          <span className="loc">
+                            {hit.path}:{hit.line}
+                          </span>{" "}
+                          <span>{hit.text}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
+      </div>
+
+      <aside className="stack col-side" aria-label="Context">
+        <CiAndIssues
+          ci={detail.snapshot?.signals.ci}
+          issues={detail.snapshot?.signals.linked_issues ?? []}
+          issuesProblem={detail.snapshot?.signals.linked_issues_problem}
+          onOpenFile={onOpenFile}
+          paths={detail.snapshot?.paths ?? []}
+        />
+        {related}
+      </aside>
     </div>
   );
 }

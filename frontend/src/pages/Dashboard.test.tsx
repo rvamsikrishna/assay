@@ -82,8 +82,11 @@ describe("Dashboard", () => {
       row({ id: 3, title: "Already posted", my_status: "posted" }),
     ]);
     render(<Dashboard version={0} />);
+    // The PR links in the table, not the "Next up" strip above it.
     const titles = async () =>
-      (await screen.findAllByRole("link")).map((a) => a.textContent).map((t) => t.replace(/^\S+ /, ""));
+      within(await screen.findByRole("table", { name: "Pull requests" }))
+        .getAllByRole("link")
+        .map((a) => a.textContent);
     expect(await titles()).toEqual(["High risk", "Low risk"]);
 
     await user.type(screen.getByLabelText("Filter"), "web");
@@ -106,8 +109,8 @@ describe("Dashboard", () => {
       row({ id: 2, title: "Working", risk_score: null, run: run({ status: "running", stage: "ingest" }) }),
     ]);
     render(<Dashboard version={0} />);
-    expect(await screen.findByText("queued (#2)")).toBeInTheDocument();
-    expect(screen.getByText("reviewing…")).toBeInTheDocument();
+    expect(await screen.findByText("Queued (#2)")).toBeInTheDocument();
+    expect(screen.getByText("Reviewing…")).toBeInTheDocument();
   });
 
   it("retries a failed analysis", async () => {
@@ -139,7 +142,10 @@ describe("Dashboard", () => {
       errors: [{ url: "nope", error: "not a pull request URL" }],
     });
     render(<Dashboard version={0} />);
-    await user.type(screen.getByLabelText("Pull request URLs"), "https://github.com/o/r/pull/1\nnope");
+    // Enter submits the bar, so several lines arrive by pasting.
+    await screen.findByText("Nothing to review yet");
+    await user.click(screen.getByLabelText("Pull request URLs"));
+    await user.paste("https://github.com/o/r/pull/1\nnope");
     await user.click(screen.getByRole("button", { name: "Analyse" }));
     expect(add).toHaveBeenCalledWith(["https://github.com/o/r/pull/1", "nope"]);
     const alert = await screen.findByRole("alert");

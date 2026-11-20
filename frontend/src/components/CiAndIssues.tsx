@@ -1,4 +1,5 @@
 import type { CiAnnotation, CiReport, LinkedIssue } from "../types";
+import { Icon } from "./Icon";
 
 interface Props {
   ci: CiReport | null | undefined;
@@ -24,84 +25,114 @@ export function CiAndIssues({ ci, issues, issuesProblem, onOpenFile, paths }: Pr
   const inPr = new Set(paths);
 
   return (
-    <section data-testid="ci-and-issues">
-      <h3>CI and linked issues</h3>
-      <p className="muted small">The reviewers were given this.</p>
-      {showCi && ci.status === "unknown" && <p className="warn small">CI could not be read: {ci.problem}.</p>}
-      {showCi && ci.status !== "unknown" && (
-        <>
-          <p>
-            CI: <strong>{ci.status}</strong>, {failed.length} of {ci.total} checks failed
-            {pending.length > 0 && `, still running: ${pending.join(", ")}`}.
-          </p>
-          <ul className="ci-checks">
-            {failed.map((check) => (
-              <li key={`${check.kind}:${check.name}`}>
-                {check.url ? (
-                  <a href={check.url} target="_blank" rel="noopener noreferrer">
-                    {check.name}
-                  </a>
-                ) : (
-                  check.name
-                )}{" "}
-                <span className="muted small">
-                  ({check.conclusion}
-                  {check.title && `: ${check.title}`})
-                </span>
-                {check.log && (
-                  <details>
-                    <summary className="small">End of the failed step's log</summary>
-                    <pre className="range-diff">{check.log}</pre>
-                  </details>
-                )}
-                {check.annotations.length > 0 && (
-                  <ul>
-                    {check.annotations.map((a, index) => (
-                      <li key={index} className="small">
-                        <span className={a.level === "failure" ? "error" : "warn"}>[{a.level}]</span>{" "}
-                        {a.path && inPr.has(a.path) ? (
-                          <button
-                            type="button"
-                            className="link-button mono"
-                            onClick={() => {
-                              onOpenFile(a.path);
-                            }}
-                          >
-                            {location(a)}
-                          </button>
-                        ) : (
-                          <span className="mono">{location(a)}</span>
-                        )}{" "}
-                        {a.title && <strong>{a.title}</strong>} {a.message}
-                      </li>
+    <div className="stack" data-testid="ci-and-issues">
+      {showCi && (
+        <section className="card side-card" aria-labelledby="ci-title">
+          <div className="row side-card-head">
+            <h3 id="ci-title">CI</h3>
+            {ci.status !== "unknown" && failed.length > 0 && (
+              <span className="row small state-error ci-count">
+                <Icon name="x-circle" size="sm" />
+                {failed.length} of {ci.total} failed
+              </span>
+            )}
+          </div>
+          <p className="xs muted">The reviewers were given this.</p>
+          {ci.status === "unknown" && <p className="notice notice-warn">CI could not be read: {ci.problem}.</p>}
+          {ci.status !== "unknown" && (
+            <>
+              <p className="small">
+                CI: <strong>{ci.status}</strong>, {failed.length} of {ci.total} checks failed
+                {pending.length > 0 && `, still running: ${pending.join(", ")}`}.
+              </p>
+              <ul className="ci-checks">
+                {failed.map((check) => (
+                  <li key={`${check.kind}:${check.name}`} className="stack">
+                    <span className="row wrap">
+                      {check.url ? (
+                        <a href={check.url} target="_blank" rel="noopener noreferrer" className="ci-name">
+                          {check.name}
+                        </a>
+                      ) : (
+                        <b>{check.name}</b>
+                      )}
+                      <span className="xs muted">
+                        {check.conclusion}
+                        {check.title && `: ${check.title}`}
+                      </span>
+                    </span>
+                    {check.annotations.length > 0 && (
+                      <ul className="stack ci-annotations">
+                        {check.annotations.map((a, index) => (
+                          <li key={index} className="stack">
+                            <span className="row wrap">
+                              <span className={`tag ${a.level === "failure" ? "tag-error" : "tag-warn"}`}>{a.level}</span>
+                              {a.title && <b className="mono xs">{a.title}</b>}
+                            </span>
+                            {a.path && inPr.has(a.path) ? (
+                              <button
+                                type="button"
+                                className="linkbtn loc"
+                                onClick={() => {
+                                  onOpenFile(a.path);
+                                }}
+                              >
+                                {location(a)}
+                              </button>
+                            ) : (
+                              <span className="mono xs muted">{location(a)}</span>
+                            )}
+                            {a.message && <code className="xs sub ci-message">{a.message}</code>}
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                    {check.log && (
+                      <details>
+                        <summary className="small">
+                          <Icon name="chevron-right" size="sm" className="disclosure-icon" />
+                          End of the failed step's log
+                        </summary>
+                        <pre className="code-block ci-log">{check.log}</pre>
+                      </details>
+                    )}
+                  </li>
+                ))}
+              </ul>
+              {ci.problem && <p className="xs muted">{ci.problem}.</p>}
+            </>
+          )}
+        </section>
+      )}
+      {(issues.length > 0 || issuesProblem) && (
+        <section className="card side-card" aria-labelledby="issue-title">
+          <h3 id="issue-title">Linked issue{issues.length === 1 ? "" : "s"}</h3>
+          {issuesProblem && <p className="notice notice-warn">Linked issues could not be read: {issuesProblem}.</p>}
+          {issues.length > 0 && (
+            <ul className="stack linked-issues">
+              {issues.map((issue) => (
+                <li key={`${issue.repo}#${issue.number}`} className="stack">
+                  <span className="row wrap">
+                    <span className="xs muted">Closes</span>
+                    <a href={issue.url} target="_blank" rel="noopener noreferrer" className="mono small">
+                      {issue.repo}#{issue.number}
+                    </a>
+                    <span className="small">{issue.title}</span>
+                  </span>
+                  <span className="row wrap">
+                    <span className={`tag ${issue.state === "open" ? "tag-ok" : ""}`}>{issue.state}</span>
+                    {issue.labels.map((label) => (
+                      <span key={label} className="tag">
+                        {label}
+                      </span>
                     ))}
-                  </ul>
-                )}
-              </li>
-            ))}
-          </ul>
-          {ci.problem && <p className="muted small">{ci.problem}.</p>}
-        </>
-      )}
-      {issuesProblem && <p className="warn small">Linked issues could not be read: {issuesProblem}.</p>}
-      {issues.length > 0 && (
-        <ul className="linked-issues">
-          {issues.map((issue) => (
-            <li key={`${issue.repo}#${issue.number}`}>
-              Closes{" "}
-              <a href={issue.url} target="_blank" rel="noopener noreferrer" className="mono">
-                {issue.repo}#{issue.number}
-              </a>{" "}
-              {issue.title} <span className="muted small">({issue.state})</span>
-              {issue.labels.map((label) => (
-                <span key={label} className="badge">
-                  {label}
-                </span>
+                  </span>
+                </li>
               ))}
-            </li>
-          ))}
-        </ul>
+            </ul>
+          )}
+        </section>
       )}
-    </section>
+    </div>
   );
 }

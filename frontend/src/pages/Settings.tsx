@@ -6,6 +6,7 @@ import { ModelsForm } from "../components/ModelsForm";
 import { ModelSourceForm } from "../components/ModelSourceForm";
 import { NotesEditor } from "../components/NotesEditor";
 import { ServiceLinkList } from "../components/Related";
+import { ThemeSwitch } from "../components/ThemeSwitch";
 import { errorMessage } from "../lib/format";
 import { navigate, useResource } from "../lib/hooks";
 
@@ -123,6 +124,12 @@ export function Settings({ version }: { version: number }) {
 
   return (
     <main className="page settings">
+      <h1>Settings</h1>
+      <section>
+        <h2>Appearance</h2>
+        <p className="muted small">System follows your operating system, switching live. Kept in this browser.</p>
+        <ThemeSwitch showLabels />
+      </section>
       <section>
         <h2>Model</h2>
         <ModelSourceForm version={version} />

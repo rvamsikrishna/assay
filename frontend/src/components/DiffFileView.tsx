@@ -5,7 +5,8 @@ import { expandGap, filePath, gaps, gapSize, hunkRows, inOneHunk, rowSide, toSpl
 import { HEADINGS, inView } from "../lib/format";
 import { highlightLines, languageForPath, type Token } from "../lib/highlight";
 import type { ChatContext, DiffFileData, DiffHunk, Draft, Finding, Side, Thread } from "../types";
-import { FindingCard } from "./FindingCard";
+import { FindingAnnotation, FindingCard } from "./FindingCard";
+import { Icon } from "./Icon";
 import { Markdown } from "./Markdown";
 
 export type DiffMode = "unified" | "split";
@@ -37,6 +38,8 @@ interface Props {
   onToggleViewed?: (viewed: boolean) => void;
   /** A single commit's diff: its line numbers are not the PR's, so nothing is commentable. */
   readOnly?: boolean;
+  /** The file the j / k keys are on. */
+  current?: boolean;
 }
 
 type Contents = Partial<Record<Side, string[] | null>>;
@@ -90,6 +93,7 @@ export function DiffFileView({
   viewed = false,
   onToggleViewed,
   readOnly = false,
+  current = false,
 }: Props) {
   const path = filePath(file);
   const tooBig = file.additions + file.deletions > 1500;
@@ -161,19 +165,19 @@ export function DiffFileView({
     };
     for (const f of findings) {
       if (f.in_diff && inView(f)) {
-        add(f.side, f.end_line, <FindingCard key={`f${f.id}`} finding={f} onChanged={onChanged} compact />);
+        add(f.side, f.end_line, <FindingAnnotation key={`f${f.id}`} finding={f} onChanged={onChanged} />);
       }
     }
     for (const t of threads) {
       add(
         t.side,
         t.line,
-        <div key={`t${t.id}`} className="thread">
-          <div className="thread-head">
-            <strong>{t.author}</strong> commented on GitHub{" "}
+        <div key={`t${t.id}`} className="annot annot-thread thread">
+          <div className="row xs sub thread-head">
+            <b>{t.author}</b> commented on GitHub
             {t.html_url && (
               <a href={t.html_url} target="_blank" rel="noopener noreferrer">
-                view
+                view thread
               </a>
             )}
           </div>
@@ -186,8 +190,8 @@ export function DiffFileView({
       add(
         d.side,
         d.end_line,
-        <div key={`d${d.id}`} className={`draft-inline state-${d.state}`}>
-          <div className="thread-head">
+        <div key={`d${d.id}`} className={`annot annot-draft draft-inline state-${d.state}`}>
+          <div className="row xs sub thread-head">
             <strong>Your {d.state === "posted" ? "posted comment" : "draft"}</strong>
             {d.state === "selected" && " (selected for posting)"}
           </div>
@@ -247,12 +251,14 @@ export function DiffFileView({
   };
 
   const composer = (
-    <div className="composer">
-      <div className="muted small">
+    <div className="card composer">
+      <div className="small composer-title">
         Comment on {selection?.side === "LEFT" ? "old" : "new"} line
         {selection && selection.start !== selection.end ? `s ${selection.start}-${selection.end}` : ` ${selection?.start ?? ""}`}
       </div>
       <textarea
+        className="textarea"
+        placeholder="Write a review comment, or ask a question about these lines"
         aria-label="New comment"
         value={draftText}
         rows={3}
@@ -260,9 +266,10 @@ export function DiffFileView({
           setDraftText(e.target.value);
         }}
       />
-      <label className="small">
-        Heading{" "}
+      <label className="row wrap small">
+        Heading
         <select
+          className="select select-sm"
           aria-label="Heading"
           value={draftHeading}
           onChange={(e) => {
@@ -275,16 +282,17 @@ export function DiffFileView({
               {label}
             </option>
           ))}
-        </select>{" "}
-        <span className="muted">(a comment no finding covers counts as a miss for its heading)</span>
+        </select>
+        <span className="xs muted">A comment no finding covers counts as a miss for its heading.</span>
       </label>
-      <div className="actions">
-        <button type="button" className="primary" onClick={() => void saveDraft()} disabled={!draftText.trim()}>
+      <div className="row wrap">
+        <button type="button" className="btn btn-primary" onClick={() => void saveDraft()} disabled={!draftText.trim()}>
           Add to review
         </button>
         {onAsk && selection && (
           <button
             type="button"
+            className="btn"
             onClick={() => {
               onAsk({ path, side: selection.side, start_line: selection.start, end_line: selection.end });
               setSelection(null);
@@ -295,6 +303,7 @@ export function DiffFileView({
         )}
         <button
           type="button"
+          className="btn btn-quiet"
           onClick={() => {
             setSelection(null);
             setSaveError(null);
@@ -302,7 +311,7 @@ export function DiffFileView({
         >
           Cancel
         </button>
-        {saveError && <span className="error">{saveError}</span>}
+        {saveError && <span className="error small">{saveError}</span>}
       </div>
     </div>
   );
@@ -323,7 +332,7 @@ export function DiffFileView({
         <td colSpan={columns}>
           <button
             type="button"
-            className="link-button"
+            className="expander"
             disabled={!canExpand}
             onClick={() => {
               setExpanded(new Set([...expanded, gap.index]));
@@ -435,7 +444,7 @@ export function DiffFileView({
           <tr key={key} className={rowClass(row)}>
             {numberCell(row, "LEFT")}
             {numberCell(row, "RIGHT")}
-            <td className="marker">{row.kind === "add" ? "+" : row.kind === "del" ? "-" : " "}</td>
+            <td className="marker">{row.kind === "add" ? "+" : row.kind === "del" ? "−" : " "}</td>
             <td className="code">
               <Code tokens={tokensFor(row)} text={row.text} />
               {row.noNewline && <span className="no-newline" title="No newline at end of file"> ⏎̸</span>}
@@ -459,6 +468,12 @@ export function DiffFileView({
     }
     return (
       <table className="diff unified">
+        <colgroup>
+          <col className="num-col" />
+          <col className="num-col" />
+          <col className="marker-col" />
+          <col />
+        </colgroup>
         <tbody>{body}</tbody>
       </table>
     );
@@ -514,26 +529,31 @@ export function DiffFileView({
   const unanchoredHere = readOnly ? [] : findings.filter((f) => !f.in_diff && inView(f));
 
   return (
-    <section className="diff-file" data-path={path}>
-      <header className="diff-file-head">
+    <section className={`file diff-file${current ? " is-current" : ""}`} data-path={path} aria-label={path}>
+      <header className="file-head diff-file-head">
         <button
           type="button"
-          className="link-button"
+          className="linkbtn row file-toggle"
           aria-expanded={!collapsed}
           onClick={() => {
             setCollapsed(!collapsed);
           }}
         >
-          {collapsed ? "▸" : "▾"} <span className="mono">{title}</span>
+          <Icon name={collapsed ? "chevron-right" : "chevron-down"} size="sm" />
+          <b className="mono small">{title}</b>
         </button>
-        <span className="muted small">
-          {file.status} <span className="add">+{file.additions}</span> <span className="del">-{file.deletions}</span>
-          {generatedReason && ` · not reviewed: ${generatedReason}`}
+        <span className={`tag status-tag status-${file.status}`}>{file.status}</span>
+        <span className="mono xs">
+          <span className="state-ok">+{file.additions}</span> <span className="state-error">−{file.deletions}</span>
+        </span>
+        <span className="xs muted file-head-note">
+          {note}
+          {generatedReason && `Not reviewed: ${generatedReason}`}
           {file.binary && " · binary"}
           {file.old_mode !== file.new_mode && file.old_mode && file.new_mode && ` · mode ${file.old_mode} → ${file.new_mode}`}
         </span>
         {onToggleViewed && (
-          <label className="viewed-toggle small">
+          <label className="check viewed-toggle">
             <input
               type="checkbox"
               checked={viewed}
@@ -541,18 +561,17 @@ export function DiffFileView({
                 onToggleViewed(e.target.checked);
                 setCollapsed(e.target.checked);
               }}
-            />{" "}
+            />
             Viewed
           </label>
         )}
       </header>
-      {note && <p className="file-note-line small">{note}</p>}
       {!collapsed && !file.binary && (
         <div className="diff-body">
           {file.hunks.length === 0 ? <p className="muted small">No content changes.</p> : mode === "split" ? split() : unified()}
           {unanchoredHere.length > 0 && (
-            <div className="outside-diff">
-              <p className="muted small">Findings in this file outside the diff:</p>
+            <div className="stack outside-diff">
+              <p className="xs muted">Findings in this file outside the diff</p>
               {unanchoredHere.map((f) => (
                 <FindingCard key={f.id} finding={f} onChanged={onChanged} compact />
               ))}

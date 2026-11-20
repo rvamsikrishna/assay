@@ -123,13 +123,15 @@ describe("ReviewPanel", () => {
     const onChanged = vi.fn();
     render(<ReviewPanel detail={makeDetail({ drafts: [makeDraft({ state: "selected" })] })} onChanged={onChanged} />);
 
-    const postButton = screen.getByRole("button", { name: "Post review to GitHub" });
-    expect(postButton).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Post review to GitHub" })).toBeDisabled();
 
     await user.click(screen.getByLabelText("Request changes"));
     await user.click(screen.getByRole("button", { name: "Preview what will be sent" }));
     expect(previewSpy).toHaveBeenCalledWith(1, "REQUEST_CHANGES", "Two problems.");
-    expect(await screen.findByTestId("preview")).toHaveTextContent("1 inline comment");
+    const sheet = await screen.findByTestId("preview");
+    expect(sheet).toHaveTextContent("1 inline comment");
+    // The working post button exists only on the preview sheet.
+    const postButton = within(sheet).getByRole("button", { name: "Post review" });
     expect(postButton).toBeEnabled();
 
     await user.click(postButton);
@@ -144,6 +146,7 @@ describe("ReviewPanel", () => {
     render(<ReviewPanel detail={makeDetail({ drafts: [makeDraft({ state: "selected" })] })} onChanged={vi.fn()} />);
     await user.click(screen.getByRole("button", { name: "Preview what will be sent" }));
     await screen.findByTestId("preview");
+    await user.click(screen.getByRole("button", { name: "Edit drafts" }));
     await user.click(screen.getByLabelText("Approve"));
     expect(screen.queryByTestId("preview")).toBeNull();
     expect(screen.getByRole("button", { name: "Post review to GitHub" })).toBeDisabled();
@@ -155,7 +158,7 @@ describe("ReviewPanel", () => {
     render(<ReviewPanel detail={makeDetail()} onChanged={vi.fn()} />);
     await user.click(screen.getByRole("button", { name: "Preview what will be sent" }));
     expect(await screen.findByText("The PR has new commits.")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Post review to GitHub" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Post review" })).toBeDisabled();
   });
 
   it("requires confirmation to post likely duplicates", async () => {
@@ -168,9 +171,9 @@ describe("ReviewPanel", () => {
     render(<ReviewPanel detail={makeDetail()} onChanged={vi.fn()} />);
     await user.click(screen.getByRole("button", { name: "Preview what will be sent" }));
     expect(await screen.findByText(/resembles a comment by bob/)).toBeInTheDocument();
-    const postButton = screen.getByRole("button", { name: "Post review to GitHub" });
+    const postButton = screen.getByRole("button", { name: "Post review" });
     expect(postButton).toBeDisabled();
-    await user.click(screen.getByLabelText("Post them anyway"));
+    await user.click(screen.getByRole("button", { name: "Keep both" }));
     await user.click(postButton);
     expect(postSpy).toHaveBeenCalledWith(1, "COMMENT", "Two problems.", "f".repeat(64), true);
   });
@@ -181,7 +184,7 @@ describe("ReviewPanel", () => {
     vi.spyOn(api, "postReview").mockRejectedValue(new ApiError(409, "x", ["You have a pending review."]));
     render(<ReviewPanel detail={makeDetail()} onChanged={vi.fn()} />);
     await user.click(screen.getByRole("button", { name: "Preview what will be sent" }));
-    await user.click(await screen.findByRole("button", { name: "Post review to GitHub" }));
+    await user.click(await screen.findByRole("button", { name: "Post review" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("You have a pending review.");
   });
 

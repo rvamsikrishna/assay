@@ -121,7 +121,7 @@ export function Related({ prId, repo, version }: Props) {
   const unmapped = data.references.filter((r) => !r.mapped);
 
   return (
-    <section className="related" aria-label="Related changes">
+    <section className="card side-card related" aria-label="Related changes">
       <h3>Related changes</h3>
       {data.group ? (
         <>

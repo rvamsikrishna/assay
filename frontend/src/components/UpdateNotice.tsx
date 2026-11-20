@@ -1,5 +1,6 @@
 import { rangeDiffSummary, updateSentence } from "../lib/updates";
 import type { PrUpdateDetail } from "../types";
+import { Icon } from "./Icon";
 
 interface Props {
   update: PrUpdateDetail;
@@ -11,14 +12,16 @@ interface Props {
 export function UpdateNotice({ update, working, onReanalyse }: Props) {
   const shown = update.files.length;
   return (
-    <section className="update-notice" aria-label="Changes since this analysis">
+    <section className="notice notice-info update-notice" aria-label="Changes since this analysis">
+      <Icon name="commit" />
+      <div className="stack grow">
       <p>
         <strong>{updateSentence(update)}</strong>{" "}
-        <span className="mono small muted">
+        <span className="mono xs muted">
           {update.from_head.slice(0, 7)} → {update.to_head.slice(0, 7)}
         </span>
       </p>
-      <p className="small muted">The assessment, diff and drafts below are for the analysed commit.</p>
+      <p className="xs sub">The assessment, diff and drafts below are for the analysed commit.</p>
       {shown > 0 && (
         <details>
           <summary>
@@ -54,13 +57,14 @@ export function UpdateNotice({ update, working, onReanalyse }: Props) {
             Range-diff: {rangeDiffSummary(update.range_diff.counts)}
             {update.range_diff.truncated ? " (output shortened)" : ""}
           </summary>
-          <pre className="range-diff">{update.range_diff.text}</pre>
+          <pre className="code-block range-diff">{update.range_diff.text}</pre>
         </details>
       )}
-      <div className="actions">
-        <button type="button" className="primary" onClick={onReanalyse} disabled={working}>
+      <div className="row">
+        <button type="button" className="btn btn-sm btn-primary" onClick={onReanalyse} disabled={working}>
           {working ? "Analysing…" : "Re-check what changed"}
         </button>
+      </div>
       </div>
     </section>
   );

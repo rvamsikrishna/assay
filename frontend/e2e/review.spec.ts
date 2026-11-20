@@ -45,7 +45,7 @@ test.describe.serial("review a pull request end to end", () => {
 
     const row = page.getByRole("row", { name: /acme\/shop#1/ });
     await expect(row.getByText("Needs changes")).toBeVisible();
-    await expect(row.locator(".state.done")).toHaveText("analysed");
+    await expect(row.locator(".run-state")).toHaveText("Analysed");
 
     await row.getByRole("link").click();
     await expect(page).toHaveURL(/\/prs\/\d+$/);
@@ -69,18 +69,21 @@ test.describe.serial("review a pull request end to end", () => {
     await page.getByRole("tab", { name: /Assessment/ }).click();
 
     const security = page.getByTestId("heading-security");
-    await expect(security.getByText("Findings (2)")).toBeVisible();
-    // Two checks reported the injection; merging left one finding, marked as corroborated.
+    await expect(security.getByText("2 findings")).toBeVisible();
+    // Two checks reported the injection; merging left one finding, and says both agree.
     const sql = security.locator(".finding").filter({ hasText: "Sort parameter is injected into SQL" });
-    await expect(sql.getByText("corroborated")).toBeVisible();
-    await expect(sql.getByText("· security, correctness")).toBeVisible();
+    await expect(sql.getByText("2 checks agree")).toBeVisible();
+    await expect(sql.locator(".finding-meta .tag")).toHaveText(["security", "correctness"]);
     // The verifier read the code and confirmed it, quoting the line.
-    await expect(sql.getByText("confirmed", { exact: true })).toBeVisible();
-    await expect(sql.getByText("Verifier (confirmed):")).toBeVisible();
+    await expect(sql.locator(".conf-confirmed")).toHaveText("Confirmed");
+    await expect(sql.getByText("Verifier confirmed", { exact: true })).toBeVisible();
     await expect(security.getByText("GitHub token committed in config.py")).toBeVisible();
-    await expect(page.getByTestId("heading-tests").getByText("Checked, nothing found")).toBeVisible();
+    // Headings without findings are accounted for in the coverage card.
+    const coverage = page.locator("#coverage");
+    await expect(coverage.getByText("Checked, nothing found")).toBeVisible();
+    await expect(coverage.getByTestId("heading-tests")).toBeVisible();
+    await expect(coverage.getByText("Not checked", { exact: true })).toBeVisible();
     const design = page.getByTestId("heading-design");
-    await expect(design.getByText("Not checked")).toBeVisible();
     await expect(design.getByText("'design' skipped: triage says design")).toBeVisible();
 
     // Every check is listed with who chose it and why.
@@ -119,8 +122,9 @@ test.describe.serial("review a pull request end to end", () => {
     await correctness.getByRole("button", { name: "Dismiss" }).click();
     await expect(correctness.getByText("Missing sort parameter raises KeyError")).toBeHidden();
     await page.getByText(/^Dismissed \(1\)/).click();
-    await page.locator(".dismissed-list").getByRole("button", { name: "Missing sort parameter raises KeyError" }).click();
-    await page.locator(".dismissed-list").getByRole("button", { name: "Reopen" }).click();
+    const dismissed = page.locator("details.set-aside").filter({ hasText: /^Dismissed \(1\)/ });
+    await dismissed.getByRole("button", { name: "Missing sort parameter raises KeyError" }).click();
+    await dismissed.getByRole("button", { name: "Reopen" }).click();
     await expect(correctness.getByText("Missing sort parameter raises KeyError")).toBeVisible();
   });
 
@@ -131,7 +135,7 @@ test.describe.serial("review a pull request end to end", () => {
 
     const tree = page.getByRole("complementary", { name: "Changed files" });
     await expect(tree.getByText("api.py")).toBeVisible();
-    await expect(tree.getByText("(generated)")).toBeVisible();
+    await expect(tree.getByText("generated", { exact: true })).toBeVisible();
 
     const apiFile = page.locator('[data-path="api.py"]');
     await expect(apiFile.locator(".hljs-keyword").first()).toBeVisible();
@@ -192,10 +196,10 @@ test.describe.serial("review a pull request end to end", () => {
     await page.keyboard.press("Escape");
     await expect(page.getByRole("dialog", { name: "Keyboard shortcuts" })).toBeHidden();
 
-    await page.getByLabel("Commit").selectOption({ index: 1 });
+    await page.getByLabel("Commit", { exact: true }).selectOption({ index: 1 });
     await expect(page.getByText("One commit's changes. Switch to all changes to comment.")).toBeVisible();
     await expect(page.locator('[data-path="api.py"] td.num.selectable')).toHaveCount(0);
-    await page.getByLabel("Commit").selectOption("");
+    await page.getByLabel("Commit", { exact: true }).selectOption("");
     await expect(page.locator('[data-path="api.py"]').getByLabel("Viewed")).toBeChecked();
     // Leave the files unviewed for the later tests, which read the diff.
     for (const path of ["api.py", "config.py", "package-lock.json"]) {
@@ -218,7 +222,7 @@ test.describe.serial("review a pull request end to end", () => {
     await page.getByLabel("Question").fill("Where does sort reach the database?");
     await page.getByRole("button", { name: "Ask", exact: true }).click();
 
-    await expect(page.getByText("↳ read api.py:1-11")).toBeVisible();
+    await expect(page.locator(".tool-step").getByText("read api.py:1-11")).toBeVisible();
     const citation = page.getByRole("button", { name: "api.py:6" });
     await expect(citation).toBeVisible();
     await expect(page.locator(".chat-question").first()).toContainText("Where does sort reach the database?");
@@ -256,7 +260,7 @@ test.describe.serial("review a pull request end to end", () => {
     await page.goto("/");
     await page.getByLabel("Pull request URLs").fill("https://github.com/acme/ledger/pull/9");
     await page.getByRole("button", { name: "Analyse" }).click();
-    await expect(page.getByRole("row", { name: /acme\/ledger#9/ }).locator(".state.done")).toHaveText("analysed");
+    await expect(page.getByRole("row", { name: /acme\/ledger#9/ }).locator(".run-state")).toHaveText("Analysed");
 
     await page.getByRole("row", { name: /acme\/shop#1/ }).getByRole("link").click();
     const related = page.getByRole("region", { name: "Related changes" });
@@ -294,10 +298,11 @@ test.describe.serial("review a pull request end to end", () => {
     await expect(preview.getByText(/resembles a comment by bob/)).toBeVisible();
     await expect(preview).toContainText("REQUEST_CHANGES");
     await expect(preview).toContainText("3 inline comments");
-    const post = page.getByRole("button", { name: "Post review to GitHub" });
+    // The preview is the only place with a working post button; a possible duplicate holds it.
+    const post = preview.getByRole("button", { name: "Post review" });
     await expect(post).toBeDisabled();
 
-    await preview.getByLabel("Post them anyway").check();
+    await preview.getByRole("button", { name: "Keep both" }).click();
     await post.click();
     await expect(page.getByRole("status")).toContainText("Posted.");
 
@@ -386,7 +391,7 @@ test.describe.serial("review a pull request end to end", () => {
     await expect(prompt).toContainText("This analysis may cost about $");
     await prompt.getByRole("button", { name: "Security and correctness only" }).click();
     await expect(prompt).toBeHidden();
-    await expect(page.getByText("analysed", { exact: true })).toBeVisible({ timeout: 20_000 });
+    await expect(page.locator(".run-state").getByText("Analysed", { exact: true })).toBeVisible({ timeout: 20_000 });
     await page.getByRole("tab", { name: /Assessment/ }).click();
     await page.getByText(/Checks: \d+ ran, \d+ skipped/).click();
     await expect(page.getByTestId("agent-database")).toContainText("you chose to run only security and correctness");
@@ -432,7 +437,7 @@ test.describe.serial("review a pull request end to end", () => {
 
     // Only what changed since the last analysis, read-only.
     await page.getByRole("tab", { name: "Changes" }).click();
-    const show = page.getByLabel("Commit");
+    const show = page.getByLabel("Commit", { exact: true });
     await show.selectOption({ label: await show.locator("option", { hasText: "Since the last analysis" }).innerText() });
     await expect(page.getByTestId("since-note")).toBeVisible();
     await expect(page.locator("[data-path]")).toHaveCount(1);
@@ -448,7 +453,7 @@ test.describe.serial("review a pull request end to end", () => {
     await card.getByRole("button", { name: "Don't raise this here again…" }).click();
     await card.getByLabel("Text in the finding").fill("KeyError");
     await card.getByRole("button", { name: "Save rule and dismiss" }).click();
-    await expect(page.locator(".dismissed-list").getByText("Missing sort parameter raises KeyError").first()).toBeAttached();
+    await expect(page.locator("details.set-aside").getByText("Missing sort parameter raises KeyError").first()).toBeAttached();
 
     await page.getByRole("link", { name: "Rules" }).click();
     const row = page.getByTestId(/^rule-\d+$/);
@@ -458,7 +463,7 @@ test.describe.serial("review a pull request end to end", () => {
     await expect(page.getByText("No rules yet.")).toBeVisible();
   });
 
-  test("draws the flow and opens a part's code from it", async ({ page }) => {
+  test("draws the flow, selects a part and opens its code", async ({ page }) => {
     await page.goto("/");
     await page.getByLabel("Show").selectOption("all");
     await page.getByRole("row", { name: /acme\/shop#1/ }).getByRole("link").click();
@@ -471,7 +476,11 @@ test.describe.serial("review a pull request end to end", () => {
     await expect(canvas.locator(".react-flow__edge")).toHaveCount(2);
     await expect(canvas.locator(".flow-inferred")).toHaveCount(1);
 
+    // A click selects the part; the side panel opens its code.
     await canvas.getByTestId("flow-node-list_orders").click();
+    const selected = page.getByTestId("diagram-selected");
+    await expect(selected).toContainText("list_orders");
+    await selected.getByRole("button", { name: "Open code" }).click();
     await expect(page.getByRole("tab", { name: "Changes" })).toHaveAttribute("aria-selected", "true");
     await expect(page.locator('[data-path="api.py"]')).toBeVisible();
   });

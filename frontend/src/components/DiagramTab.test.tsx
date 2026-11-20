@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 
@@ -106,12 +106,20 @@ describe("DiagramTab", () => {
     expect(screen.getByText("query reads table (inferred)")).toBeInTheDocument();
   });
 
-  it("opens a part's code from the canvas", async () => {
+  it("selects a part on the canvas, then opens its code or asks about it", async () => {
     const open = vi.fn();
-    render(<DiagramTab diagram={DIAGRAM} onOpen={open} />);
+    const ask = vi.fn();
+    render(<DiagramTab diagram={DIAGRAM} onOpen={open} onAsk={ask} />);
+    const panel = screen.getByTestId("diagram-selected");
+    expect(panel).toHaveTextContent("Click a part of the diagram.");
     // A click alone: jsdom cannot run the pan-and-zoom handler a full mouse press reaches.
     fireEvent.click(await screen.findByTestId("flow-node-route"));
+    expect(open).not.toHaveBeenCalled();
+    expect(panel).toHaveTextContent("route");
+    fireEvent.click(within(panel).getByRole("button", { name: "Open code" }));
     expect(open).toHaveBeenCalledWith({ path: "api.py", start_line: 4, end_line: 7 }, "RIGHT");
+    fireEvent.click(within(panel).getByRole("button", { name: "Ask about it" }));
+    expect(ask).toHaveBeenCalledWith({ path: "api.py", start_line: 4, end_line: 7 });
   });
 
   it("says why there is no drawing", () => {

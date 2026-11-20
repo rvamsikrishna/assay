@@ -12,7 +12,7 @@ describe("Overview", () => {
     render(<Overview detail={makeDetail()} onOpenFile={open} />);
     expect(screen.getByText("Lets clients sort orders.")).toBeInTheDocument();
     expect(screen.getByText("Reads a sort parameter.")).toBeInTheDocument();
-    expect(screen.getByRole("listitem")).toHaveTextContent("api.py — Adds sorting.");
+    expect(screen.getByRole("listitem")).toHaveTextContent("1api.pyAdds sorting.");
     expect(screen.getByText("Not reviewed: package-lock.json (lock file)")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "api.py" }));
     expect(open).toHaveBeenCalledWith("api.py");

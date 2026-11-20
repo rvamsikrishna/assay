@@ -42,7 +42,7 @@ describe("ChatPanel", () => {
     const props = renderPanel();
     expect(await screen.findByText("Is this safe?")).toBeInTheDocument();
     expect(screen.getByText("api.py:5-6")).toBeInTheDocument();
-    expect(screen.getByText("↳ read api.py:1-11")).toBeInTheDocument();
+    expect(screen.getByText("read api.py:1-11")).toHaveClass("tool-step");
     expect(screen.getByText("conversation cost $0.012")).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "api.py:6" }));

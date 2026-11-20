@@ -165,7 +165,7 @@ describe("Assessment", () => {
     expect(go).toHaveBeenCalledWith("/prs/3");
   });
 
-  it("marks a finding raised by two different checks as corroborated", () => {
+  it("says when two different checks raised the same finding", () => {
     const detail = makeDetail({
       headings: [{ slug: "security", label: "Security risks", state: "findings", reason: "", finding_count: 2, files_examined: [] }],
       findings: [
@@ -174,7 +174,7 @@ describe("Assessment", () => {
       ],
     });
     render(<Assessment detail={detail} onChanged={vi.fn()} onShowInDiff={vi.fn()} />);
-    expect(within(screen.getByTestId("finding-1")).getByText("corroborated")).toBeInTheDocument();
-    expect(within(screen.getByTestId("finding-2")).queryByText("corroborated")).toBeNull();
+    expect(within(screen.getByTestId("finding-1")).getByText("2 checks agree")).toBeInTheDocument();
+    expect(within(screen.getByTestId("finding-2")).queryByText(/checks agree/)).toBeNull();
   });
 });

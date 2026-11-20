@@ -2,16 +2,12 @@ import { useState } from "react";
 
 import { agentsApi, api } from "../api";
 import { navigate } from "../lib/hooks";
+import { useKeys } from "../lib/keys";
 import type { AgentView, Finding, PrDetail } from "../types";
 import { errorMessage, isSetAside, SEVERITY_ORDER } from "../lib/format";
+import { SeverityBadge } from "./Badges";
 import { FindingCard } from "./FindingCard";
-
-const STATE_LABEL = {
-  findings: "Findings",
-  clean: "Checked, nothing found",
-  not_checked: "Not checked",
-  partial: "Partly checked",
-} as const;
+import { Icon } from "./Icon";
 
 function AdjustButton({
   agent,
@@ -25,24 +21,24 @@ function AdjustButton({
   const without = (list: string[]): string[] => list.filter((s) => s !== agent.slug);
   if (overrides.add.includes(agent.slug)) {
     return (
-      <button type="button" className="small" onClick={() => { onChange({ ...overrides, add: without(overrides.add) }); }}>
+      <button type="button" className="btn btn-sm" onClick={() => { onChange({ ...overrides, add: without(overrides.add) }); }}>
         Undo add
       </button>
     );
   }
   if (overrides.remove.includes(agent.slug)) {
     return (
-      <button type="button" className="small" onClick={() => { onChange({ ...overrides, remove: without(overrides.remove) }); }}>
+      <button type="button" className="btn btn-sm" onClick={() => { onChange({ ...overrides, remove: without(overrides.remove) }); }}>
         Undo remove
       </button>
     );
   }
   return agent.status === "skipped" ? (
-    <button type="button" className="small" onClick={() => { onChange({ ...overrides, add: [...overrides.add, agent.slug] }); }}>
+    <button type="button" className="btn btn-sm" onClick={() => { onChange({ ...overrides, add: [...overrides.add, agent.slug] }); }}>
       Add to this PR
     </button>
   ) : (
-    <button type="button" className="small" onClick={() => { onChange({ ...overrides, remove: [...overrides.remove, agent.slug] }); }}>
+    <button type="button" className="btn btn-sm btn-quiet" onClick={() => { onChange({ ...overrides, remove: [...overrides.remove, agent.slug] }); }}>
       Remove from this PR
     </button>
   );
@@ -59,6 +55,23 @@ function bySeverity(a: Finding, b: Finding): number {
   return SEVERITY_ORDER.indexOf(a.severity) - SEVERITY_ORDER.indexOf(b.severity);
 }
 
+function SetAside({ testId, label, findings, onChanged }: { testId?: string; label: string; findings: Finding[]; onChanged: () => void }) {
+  if (findings.length === 0) return null;
+  return (
+    <details className="card set-aside" data-testid={testId}>
+      <summary>
+        <Icon name="chevron-right" size="sm" className="disclosure-icon" />
+        {label} ({findings.length})
+      </summary>
+      <div className="stack set-aside-body">
+        {findings.map((f) => (
+          <FindingCard key={f.id} finding={f} onChanged={onChanged} compact />
+        ))}
+      </div>
+    </details>
+  );
+}
+
 interface Props {
   detail: PrDetail;
   onChanged: () => void;
@@ -69,6 +82,8 @@ export function Assessment({ detail, onChanged, onShowInDiff }: Props) {
   const [showSpeculative, setShowSpeculative] = useState(false);
   const findings = detail.findings;
   const [showBelow, setShowBelow] = useState(false);
+  const [cursor, setCursor] = useState(-1);
+  const [keyError, setKeyError] = useState<string | null>(null);
   const allowed = findings.filter((f) => !isSetAside(f) && (showBelow || !f.below_strictness));
   const visible = allowed.filter((f) => showSpeculative || f.confidence !== "speculative");
   const hiddenSpeculative = allowed.filter((f) => f.confidence === "speculative").length;
@@ -82,6 +97,32 @@ export function Assessment({ detail, onChanged, onShowInDiff }: Props) {
   const ranThisWay = (a: AgentView): boolean =>
     a.status === "skipped" ? overrides.add.includes(a.slug) : overrides.remove.includes(a.slug);
   const pending = detail.agents.some(ranThisWay) && detail.pr.run?.status !== "queued" && detail.pr.run?.status !== "running";
+
+  const withFindings = detail.headings
+    .map((heading) => ({ heading, items: visible.filter((f) => f.category === heading.slug).sort(bySeverity) }))
+    .filter(({ items }) => items.length > 0);
+  // The keyboard walks the findings in the order they are shown.
+  const ordered = withFindings.flatMap(({ items }) => items);
+  const currentFinding = ordered[cursor];
+
+  useKeys({
+    n: () => {
+      setCursor((c) => Math.min(ordered.length - 1, c + 1));
+    },
+    p: () => {
+      setCursor((c) => Math.max(0, c - 1));
+    },
+    o: () => {
+      if (currentFinding?.in_diff) onShowInDiff(currentFinding);
+    },
+    d: () => {
+      if (!currentFinding) return;
+      setKeyError(null);
+      api.setFindingState(currentFinding.id, "dismissed").then(onChanged, (err: unknown) => {
+        setKeyError(errorMessage(err));
+      });
+    },
+  });
 
   const setOverrides = (next: { add: string[]; remove: string[] }): void => {
     setAdjustError(null);
@@ -109,193 +150,285 @@ export function Assessment({ detail, onChanged, onShowInDiff }: Props) {
     return <p className="muted">No finished assessment yet.</p>;
   }
 
+  // Every heading without a finding on show is accounted for in the coverage card.
+  const shown = new Set(withFindings.map(({ heading }) => heading.slug));
+  const rest = detail.headings.filter((h) => !shown.has(h.slug));
+  const clean = rest.filter((h) => h.state === "clean" || h.state === "findings");
+  const notChecked = rest.filter((h) => h.state === "not_checked" || h.state === "partial");
+  const confirmed = visible.filter((f) => f.verification.status === "confirmed").length;
+  const cost = ran.reduce((sum, a) => sum + a.cost_usd, 0);
+
   return (
-    <div className="assessment">
-      {detail.done_run.summary && (
-        <section className="summary">
-          <h3>Summary</h3>
-          <p>{detail.done_run.summary}</p>
-        </section>
-      )}
-      {detail.done_run.tracking && (
-        <p className="small" data-testid="tracking">
-          Since the last analysis: {detail.done_run.tracking.new} new, {detail.done_run.tracking.still_open} still open,{" "}
-          {detail.done_run.tracking.fixed} fixed.
-        </p>
-      )}
-      <div className="toolbar">
-        <label>
-          <input
-            type="checkbox"
-            checked={showSpeculative}
-            onChange={(e) => {
-              setShowSpeculative(e.target.checked);
-            }}
-          />{" "}
-          Show speculative findings ({hiddenSpeculative})
-        </label>
-        {belowCount > 0 && (
-          <label title={detail.strictness.description}>
-            <input
-              type="checkbox"
-              checked={showBelow}
-              onChange={(e) => {
-                setShowBelow(e.target.checked);
-              }}
-            />{" "}
-            Show {belowCount} hidden by this repository&apos;s strictness ({detail.strictness.label})
-          </label>
+    <div className="with-rail assessment">
+      <nav className="rail" aria-label="Headings">
+        <div className="stack rail-group">
+          {withFindings.map(({ heading, items }) => {
+            const worst = items[0]?.severity;
+            return (
+              <a key={heading.slug} href={`#heading-${heading.slug}`} className="rail-link">
+                <span>{heading.label}</span>
+                {worst && <SeverityBadge severity={worst} count={items.length} />}
+              </a>
+            );
+          })}
+        </div>
+        {clean.length > 0 && (
+          <div className="stack rail-group">
+            <span className="label">Nothing found</span>
+            {clean.map((h) => (
+              <a key={h.slug} href="#coverage" className="rail-link is-quiet">
+                <span className="row">
+                  <Icon name="check" size="sm" className="state-ok" />
+                  {h.label}
+                </span>
+              </a>
+            ))}
+          </div>
         )}
-      </div>
-      {detail.headings.map((heading) => {
-        const items = visible.filter((f) => f.category === heading.slug).sort(bySeverity);
-        return (
-          <section key={heading.slug} className={`heading state-${heading.state}`} data-testid={`heading-${heading.slug}`}>
-            <h3>
-              {heading.label}
-              <span className={`heading-state state-${heading.state}`}>
-                {STATE_LABEL[heading.state]}
-                {heading.finding_count > 0 && ` (${heading.finding_count})`}
+        {notChecked.length > 0 && (
+          <div className="stack rail-group">
+            <span className="label">Not checked</span>
+            {notChecked.map((h) => (
+              <a key={h.slug} href="#coverage" className="rail-link is-quiet muted">
+                <span className="row">
+                  <Icon name="minus" size="sm" />
+                  {h.label}
+                </span>
+              </a>
+            ))}
+          </div>
+        )}
+        <div className="stack xs muted rail-keys">
+          <span>
+            <kbd>n</kbd> <kbd>p</kbd> next / previous finding
+          </span>
+          <span>
+            <kbd>d</kbd> dismiss · <kbd>o</kbd> open in diff
+          </span>
+        </div>
+      </nav>
+
+      <div className="stack rail-main">
+        <div className="row wrap assessment-head">
+          <p className="assessment-summary">
+            {detail.done_run.summary}{" "}
+            <span className="sub">
+              {visible.length} finding{visible.length === 1 ? "" : "s"}
+              {confirmed > 0 && `, ${confirmed} confirmed by the verifier`}.
+            </span>
+          </p>
+          <div className="row wrap">
+            <label className="check">
+              <input
+                type="checkbox"
+                checked={showSpeculative}
+                onChange={(e) => {
+                  setShowSpeculative(e.target.checked);
+                }}
+              />
+              Show speculative findings ({hiddenSpeculative})
+            </label>
+            {belowCount > 0 && (
+              <label className="check" title={detail.strictness.description}>
+                <input
+                  type="checkbox"
+                  checked={showBelow}
+                  onChange={(e) => {
+                    setShowBelow(e.target.checked);
+                  }}
+                />
+                Show {belowCount} hidden by this repository&apos;s strictness ({detail.strictness.label})
+              </label>
+            )}
+            <span className="xs muted">Hidden by your rules: {hidden.length}</span>
+          </div>
+        </div>
+        {detail.done_run.tracking && (
+          <p className="notice notice-info" data-testid="tracking">
+            Since the last analysis: {detail.done_run.tracking.new} new, {detail.done_run.tracking.still_open} still open,{" "}
+            {detail.done_run.tracking.fixed} fixed.
+          </p>
+        )}
+        {keyError && <p className="error small">{keyError}</p>}
+
+        {withFindings.map(({ heading, items }) => (
+          <section
+            key={heading.slug}
+            id={`heading-${heading.slug}`}
+            className="stack heading-group"
+            data-testid={`heading-${heading.slug}`}
+            aria-labelledby={`heading-${heading.slug}-title`}
+          >
+            <div className="row heading-group-head">
+              <h2 id={`heading-${heading.slug}-title`}>{heading.label}</h2>
+              <span className="small sub">
+                {items.length} finding{items.length === 1 ? "" : "s"}
+                {heading.state === "partial" && " · partly checked"}
               </span>
-            </h3>
-            {heading.reason && (heading.state === "not_checked" || heading.state === "partial") && (
-              <p className="muted small">{heading.reason}</p>
-            )}
-            {heading.state === "clean" && heading.files_examined.length > 0 && (
-              <p className="muted small">Files covered: {heading.files_examined.join(", ")}</p>
-            )}
+            </div>
+            {heading.reason && heading.state === "partial" && <p className="xs muted">{heading.reason}</p>}
             {items.map((f) => (
-              <FindingCard key={f.id} finding={f} onChanged={onChanged} onShowInDiff={onShowInDiff} />
+              <FindingCard key={f.id} finding={f} onChanged={onChanged} onShowInDiff={onShowInDiff} current={f === currentFinding} />
             ))}
           </section>
-        );
-      })}
-      {detail.linked_findings.length > 0 && (
-        <section className="linked-findings" data-testid="linked-findings">
-          <h3>From linked PRs ({detail.linked_findings.length})</h3>
-          <p className="muted small">
-            Contract findings raised on another PR in this change set whose other side is in this PR.
-          </p>
-          {detail.linked_findings.map((f) => (
-            <div key={`${f.from_pr.id}:${f.id}`}>
-              <p className="small">
-                From{" "}
-                <a
-                  href={`/prs/${f.from_pr.id}`}
-                  onClick={(e) => {
-                    e.preventDefault();
-                    navigate(`/prs/${f.from_pr.id}`);
-                  }}
-                >
-                  {f.from_pr.label}
-                </a>{" "}
-                <span className="muted">{f.from_pr.title}</span>
-              </p>
-              <FindingCard finding={f} onChanged={onChanged} compact />
+        ))}
+
+        {(clean.length > 0 || notChecked.length > 0) && (
+          <section id="coverage" className="card coverage" aria-labelledby="coverage-title">
+            <h2 id="coverage-title" className="sr-only">
+              Coverage
+            </h2>
+            <div className="coverage-col">
+              <div className="row coverage-head">
+                <Icon name="check" className="state-ok" />
+                <b>Checked, nothing found</b>
+              </div>
+              <ul className="stack small">
+                {clean.map((h) => (
+                  <li key={h.slug} className="row coverage-row" data-testid={`heading-${h.slug}`}>
+                    <span>{h.label}</span>
+                    {h.state === "findings" ? (
+                      <span className="xs muted">only hidden or speculative findings</span>
+                    ) : (
+                      <span className="mono xs muted">{h.files_examined.join(", ")}</span>
+                    )}
+                  </li>
+                ))}
+              </ul>
             </div>
-          ))}
-        </section>
-      )}
-      {hidden.length > 0 && (
-        <details className="dismissed-list" data-testid="hidden-list">
-          <summary>Hidden by your rules ({hidden.length})</summary>
-          {hidden.map((f) => (
-            <FindingCard key={f.id} finding={f} onChanged={onChanged} compact />
-          ))}
-        </details>
-      )}
-      {fixed.length > 0 && (
-        <details className="dismissed-list" data-testid="fixed-list">
-          <summary>Fixed since the last analysis ({fixed.length})</summary>
-          {fixed.map((f) => (
-            <FindingCard key={f.id} finding={f} onChanged={onChanged} compact />
-          ))}
-        </details>
-      )}
-      {rejected.length > 0 && (
-        <details className="dismissed-list" data-testid="rejected-list">
-          <summary>Rejected by verification ({rejected.length})</summary>
-          {rejected.map((f) => (
-            <FindingCard key={f.id} finding={f} onChanged={onChanged} compact />
-          ))}
-        </details>
-      )}
-      {dismissed.length > 0 && (
-        <details className="dismissed-list">
-          <summary>Dismissed ({dismissed.length})</summary>
-          {dismissed.map((f) => (
-            <FindingCard key={f.id} finding={f} onChanged={onChanged} compact />
-          ))}
-        </details>
-      )}
-      <details className="agents">
-        <summary>
-          Checks: {ran.length} ran, {skipped.length} skipped
-        </summary>
-        {detail.merge?.error && <p className="warn small">{detail.merge.error}</p>}
-        {detail.done_run.incremental && (
-          <p className="small" data-testid="incremental">
-            Re-analysis after new commits: re-checked {detail.done_run.incremental.changed.length} changed file(s) and
-            kept the results for {detail.done_run.incremental.unchanged_count} unchanged file(s).
-          </p>
+            <div className="coverage-col">
+              <div className="row coverage-head">
+                <Icon name="minus" className="muted" />
+                <b>Not checked</b>
+              </div>
+              <ul className="stack small">
+                {notChecked.map((h) => (
+                  <li key={h.slug} className="stack coverage-row-stack" data-testid={`heading-${h.slug}`}>
+                    <span>
+                      {h.label}
+                      {h.state === "partial" && <span className="xs muted"> (partly)</span>}
+                    </span>
+                    {h.reason && <span className="xs muted">{h.reason}</span>}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          </section>
         )}
-        {pending && (
-          <p className="small" data-testid="overrides-pending">
-            Your changes to the checks apply from the next analysis.{" "}
-            <button type="button" onClick={() => void reanalyse()}>
-              Re-analyse now
-            </button>
-            {adjustError && <span className="error"> {adjustError}</span>}
-          </p>
-        )}
-        <table>
-          <thead>
-            <tr>
-              <th>Check</th>
-              <th>Status</th>
-              <th>Why</th>
-              <th>Files</th>
-              <th>Not reviewed</th>
-              <th>Cost</th>
-              <th>This PR</th>
-            </tr>
-          </thead>
-          <tbody>
-            {[...ran, ...skipped].map((a) => (
-              <tr key={a.slug} data-testid={`agent-${a.slug}`}>
-                <td>
-                  {a.name}
-                  {a.required && <span className="muted"> (required)</span>}
-                </td>
-                <td>
-                  {a.status}
-                  {a.error && <div className="muted small">{a.error}</div>}
-                </td>
-                <td className="small">
-                  <span className="muted">{SELECTED_BY[a.selected_by] ?? a.selected_by}:</span> {a.selection_reason}
-                </td>
-                <td>
-                  {a.files_examined.length}
-                  {a.files_carried.length > 0 && (
-                    <div className="muted small" title={a.files_carried.join(", ")}>
-                      {a.files_carried.length} kept from the last analysis
-                    </div>
-                  )}
-                </td>
-                <td className="small">
-                  {a.files_skipped.map((s) => (
-                    <div key={s.path}>
-                      <span className="mono">{s.path}</span>: {s.reason}
-                    </div>
-                  ))}
-                </td>
-                <td>${a.cost_usd.toFixed(3)}</td>
-                <td>{a.adjustable && <AdjustButton agent={a} overrides={overrides} onChange={setOverrides} />}</td>
-              </tr>
+
+        {detail.linked_findings.length > 0 && (
+          <section className="stack heading-group" data-testid="linked-findings">
+            <div className="row heading-group-head">
+              <h2>From linked PRs ({detail.linked_findings.length})</h2>
+            </div>
+            <p className="xs muted">Contract findings raised on another PR in this change set whose other side is in this PR.</p>
+            {detail.linked_findings.map((f) => (
+              <div key={`${f.from_pr.id}:${f.id}`} className="stack">
+                <p className="small">
+                  From{" "}
+                  <a
+                    href={`/prs/${f.from_pr.id}`}
+                    onClick={(e) => {
+                      e.preventDefault();
+                      navigate(`/prs/${f.from_pr.id}`);
+                    }}
+                  >
+                    {f.from_pr.label}
+                  </a>{" "}
+                  <span className="muted">{f.from_pr.title}</span>
+                </p>
+                <FindingCard finding={f} onChanged={onChanged} compact />
+              </div>
             ))}
-          </tbody>
-        </table>
-      </details>
+          </section>
+        )}
+
+        <SetAside testId="hidden-list" label="Hidden by your rules" findings={hidden} onChanged={onChanged} />
+        <SetAside testId="fixed-list" label="Fixed since the last analysis" findings={fixed} onChanged={onChanged} />
+        <SetAside testId="rejected-list" label="Rejected by verification" findings={rejected} onChanged={onChanged} />
+        <SetAside label="Dismissed" findings={dismissed} onChanged={onChanged} />
+
+        <details className="card checks" open={pending || undefined}>
+          <summary>
+            <Icon name="chevron-right" size="sm" className="disclosure-icon" />
+            <b>
+              Checks: {ran.length} ran, {skipped.length} skipped
+            </b>
+            <span className="small sub">${cost.toFixed(3)}</span>
+          </summary>
+          <div className="stack checks-body">
+            {detail.merge?.error && <p className="notice notice-warn">{detail.merge.error}</p>}
+            {detail.done_run.incremental && (
+              <p className="small" data-testid="incremental">
+                Re-analysis after new commits: re-checked {detail.done_run.incremental.changed.length} changed file(s) and
+                kept the results for {detail.done_run.incremental.unchanged_count} unchanged file(s).
+              </p>
+            )}
+            {pending && (
+              <p className="notice notice-info" data-testid="overrides-pending">
+                <span>Your changes to the checks apply from the next analysis.</span>
+                <button type="button" className="btn btn-sm btn-primary" onClick={() => void reanalyse()}>
+                  Re-analyse now
+                </button>
+                {adjustError && <span className="error"> {adjustError}</span>}
+              </p>
+            )}
+            {!pending && adjustError && <p className="error small">{adjustError}</p>}
+            <div className="table-scroll">
+              <table className="table table-compact">
+                <thead>
+                  <tr>
+                    <th>Check</th>
+                    <th>Status</th>
+                    <th>Why</th>
+                    <th className="num">Files</th>
+                    <th>Not reviewed</th>
+                    <th className="num">Cost</th>
+                    <th>This PR</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {[...ran, ...skipped].map((a) => (
+                    <tr key={a.slug} data-testid={`agent-${a.slug}`}>
+                      <td>
+                        <span className="agent-name">{a.name}</span>
+                        {a.required && <span className="xs muted"> (required)</span>}
+                      </td>
+                      <td>
+                        <span className={`row ${a.status === "skipped" ? "muted" : a.status === "failed" ? "state-error" : "state-ok"}`}>
+                          <Icon name={a.status === "skipped" ? "minus" : a.status === "failed" ? "x-circle" : "check"} size="sm" />
+                          {a.status}
+                        </span>
+                        {a.error && <div className="xs state-warn">{a.error}</div>}
+                      </td>
+                      <td className="xs sub">
+                        <span className="muted">{SELECTED_BY[a.selected_by] ?? a.selected_by}:</span> {a.selection_reason}
+                      </td>
+                      <td className="num">
+                        {a.files_examined.length}
+                        {a.files_carried.length > 0 && (
+                          <div className="xs muted" title={a.files_carried.join(", ")}>
+                            {a.files_carried.length} kept from the last analysis
+                          </div>
+                        )}
+                      </td>
+                      <td className="xs muted">
+                        {a.files_skipped.map((s) => (
+                          <div key={s.path}>
+                            <span className="mono">{s.path}</span>: {s.reason}
+                          </div>
+                        ))}
+                      </td>
+                      <td className="num">${a.cost_usd.toFixed(3)}</td>
+                      <td>{a.adjustable && <AdjustButton agent={a} overrides={overrides} onChange={setOverrides} />}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </details>
+      </div>
     </div>
   );
 }

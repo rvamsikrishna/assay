@@ -3,6 +3,7 @@ import { useState } from "react";
 import { spendingApi } from "../api";
 import { errorMessage } from "../lib/format";
 import type { RunView } from "../types";
+import { Icon } from "./Icon";
 
 interface Props {
   prId: number;
@@ -32,24 +33,28 @@ export function EstimatePrompt({ prId, run, onDecided }: Props) {
   };
 
   return (
-    <div className="estimate-prompt" role="alert" data-testid="estimate-prompt">
+    <div className="card card-pad stack estimate-prompt" role="alert" data-testid="estimate-prompt">
+      <div className="label">Waiting for cost approval</div>
+      <p className="row">
+        <Icon name="triangle" className="state-warn" />
+        <strong>This analysis may cost about ${estimate ? estimate.usd.toFixed(2) : "?"}.</strong>
+      </p>
       <p>
-        <strong>This analysis may cost about ${estimate ? estimate.usd.toFixed(2) : "?"}.</strong>{" "}
         {estimate && (
-          <span className="small">
+          <span className="small sub">
             About {Math.round(estimate.pack_tokens / 1000)}k tokens of context for up to {estimate.agents} agents, and up to{" "}
             {estimate.verifications} verifications. It stops at its cap of ${(run.cost_cap ?? 0).toFixed(2)} either way.
           </span>
         )}
       </p>
-      <div className="actions">
-        <button type="button" className="primary" disabled={busy} onClick={() => { decide("all"); }}>
+      <div className="row wrap">
+        <button type="button" className="btn btn-primary" disabled={busy} onClick={() => { decide("all"); }}>
           Run everything
         </button>
-        <button type="button" disabled={busy} onClick={() => { decide("required"); }}>
+        <button type="button" className="btn" disabled={busy} onClick={() => { decide("required"); }}>
           Security and correctness only
         </button>
-        <button type="button" disabled={busy} onClick={() => { decide("skip"); }}>
+        <button type="button" className="btn btn-quiet" disabled={busy} onClick={() => { decide("skip"); }}>
           Skip
         </button>
         {error && <span className="error small">{error}</span>}

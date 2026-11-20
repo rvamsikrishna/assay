@@ -1,4 +1,4 @@
-import type { Severity } from "../types";
+import type { Severity, Verdict } from "../types";
 
 export const SEVERITY_ORDER: readonly Severity[] = ["critical", "high", "medium", "low", "nit"];
 
@@ -37,4 +37,18 @@ export function inView(finding: { state: string; below_strictness: boolean }): b
 
 export function errorMessage(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
+}
+
+export function capitalise(word: string): string {
+  return word.charAt(0).toUpperCase() + word.slice(1);
+}
+
+/** The verdict's colour family in the stylesheet (.verdict-*, .tone-*). */
+export function verdictTone(verdict: Verdict | null): "changes" | "careful" | "good" | "none" {
+  if (verdict === null) return "none";
+  return verdict === "needs_changes" ? "changes" : verdict === "careful_look" ? "careful" : "good";
+}
+
+export function riskLevel(score: number): "high" | "mid" | "low" {
+  return score >= 60 ? "high" : score >= 30 ? "mid" : "low";
 }

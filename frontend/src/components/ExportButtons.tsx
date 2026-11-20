@@ -2,6 +2,7 @@ import { useState } from "react";
 
 import { api, type MarkdownExport } from "../api";
 import { errorMessage } from "../lib/format";
+import { Icon } from "./Icon";
 
 function download({ filename, text }: MarkdownExport): void {
   const url = URL.createObjectURL(new Blob([text], { type: "text/markdown;charset=utf-8" }));
@@ -39,11 +40,13 @@ export function ExportButtons({ prId }: { prId: number }) {
   };
 
   return (
-    <span className="export-buttons">
-      <button type="button" disabled={busy} onClick={() => void run("copy")}>
+    <span className="row wrap export-buttons">
+      <button type="button" className="btn btn-quiet" disabled={busy} onClick={() => void run("copy")}>
+        <Icon name="copy" />
         Copy as Markdown
       </button>
-      <button type="button" disabled={busy} onClick={() => void run("download")}>
+      <button type="button" className="btn btn-quiet" disabled={busy} onClick={() => void run("download")}>
+        <Icon name="download" />
         Download .md
       </button>
       {status && (

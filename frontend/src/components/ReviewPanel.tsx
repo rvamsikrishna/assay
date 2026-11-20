@@ -3,14 +3,17 @@ import { useState } from "react";
 import { ApiError, api } from "../api";
 import { errorMessage, locationLabel } from "../lib/format";
 import type { Draft, PostedCommentView, PrDetail, ReviewEvent, ReviewPlanResponse } from "../types";
-import { SeverityBadge } from "./Badges";
+import { SeverityBadge, VerdictBadge } from "./Badges";
+import { Icon } from "./Icon";
 import { Markdown } from "./Markdown";
 
-const EVENTS: { value: ReviewEvent; label: string }[] = [
-  { value: "COMMENT", label: "Comment" },
-  { value: "APPROVE", label: "Approve" },
-  { value: "REQUEST_CHANGES", label: "Request changes" },
+const EVENTS: { value: ReviewEvent; label: string; hint: string }[] = [
+  { value: "COMMENT", label: "Comment", hint: "Feedback without a decision" },
+  { value: "APPROVE", label: "Approve", hint: "Ready to merge" },
+  { value: "REQUEST_CHANGES", label: "Request changes", hint: "Blocks merging until resolved" },
 ];
+
+const EVENT_VERDICT = { COMMENT: null, APPROVE: "safe", REQUEST_CHANGES: "needs_changes" } as const;
 
 /** A selection shown at once, before the server has it; dropped when the draft's state moves on. */
 interface PendingSelection {
@@ -58,16 +61,20 @@ function OutdatedDraft({ draft, onChanged }: { draft: Draft; onChanged: () => vo
     });
   };
   return (
-    <li className="draft state-outdated" data-testid={`draft-${draft.id}`}>
-      <div className="draft-head">
-        <span className="mono">{locationLabel(draft.path, draft.start_line, draft.end_line)}</span>
-        <span className="warn small">{draft.outdated_reason}</span>
+    <li className="card draft state-outdated" data-testid={`draft-${draft.id}`}>
+      <div className="stack draft-main">
+        <div className="row wrap draft-head">
+          <span className="mono small draft-loc">{locationLabel(draft.path, draft.start_line, draft.end_line)}</span>
+          <span className="small state-warn">{draft.outdated_reason}</span>
+        </div>
+        <p>{draft.body}</p>
+        <div className="row">
+          <button type="button" className="btn btn-sm btn-quiet" onClick={discard}>
+            Discard
+          </button>
+          {error && <span className="error small">{error}</span>}
+        </div>
       </div>
-      <p>{draft.body}</p>
-      <button type="button" onClick={discard}>
-        Discard
-      </button>
-      {error && <span className="error">{error}</span>}
     </li>
   );
 }
@@ -104,92 +111,100 @@ function DraftEditor({ draft, onChanged, pending, setPending }: DraftEditorProps
   };
 
   return (
-    <li className={`draft state-${draft.state}`} data-testid={`draft-${draft.id}`}>
-      <div className="draft-head">
-        <label>
-          <input
-            type="checkbox"
-            aria-label="Include in review"
-            checked={selected || posted}
-            disabled={posted}
-            onChange={(e) => void toggle(e.target.checked)}
-          />{" "}
-          <span className="mono">
-            {draft.start_line === null ? `${draft.path ?? "review"} (goes in the review body)` : locationLabel(draft.path, draft.start_line, draft.end_line)}
+    <li className={`card draft state-${draft.state}${selected ? " is-selected" : ""}`} data-testid={`draft-${draft.id}`}>
+      <input
+        type="checkbox"
+        className="draft-check"
+        aria-label="Include in review"
+        checked={selected || posted}
+        disabled={posted}
+        onChange={(e) => void toggle(e.target.checked)}
+      />
+      <div className="stack draft-main">
+        <div className="row wrap draft-head">
+          <span className="mono small draft-loc">
+            {draft.start_line === null ? draft.path ?? "review" : locationLabel(draft.path, draft.start_line, draft.end_line)}
           </span>
-        </label>
-        <span>
+          {draft.start_line === null && <span className="tag">goes in the review body</span>}
           {draft.severity && <SeverityBadge severity={draft.severity} />}
-          {draft.origin === "manual" && <span className="badge">yours</span>}
-          {draft.edited && draft.origin !== "manual" && <span className="badge">edited</span>}
-          {posted && <span className="badge">posted</span>}
-        </span>
-      </div>
-      {editing ? (
-        <div className="draft-edit">
-          <textarea
-            aria-label="Comment text"
-            value={text}
-            rows={5}
-            onChange={(e) => {
-              setText(e.target.value);
-            }}
-          />
-          <div className="actions">
-            <button
-              type="button"
-              className="primary"
-              disabled={!text.trim()}
-              onClick={() => {
-                void patch({ body: text }).then(() => {
-                  setEditing(false);
-                });
+          <span className="xs muted">
+            {draft.origin === "manual" ? "written by you" : draft.edited ? "from a finding, edited" : "from a finding"}
+          </span>
+          {posted && <span className="tag tag-ok">posted</span>}
+        </div>
+        {draft.start_line === null && <span className="sr-only">{`${draft.path ?? "review"} (goes in the review body)`}</span>}
+        {editing ? (
+          <div className="stack draft-edit">
+            <textarea
+              className="textarea"
+              aria-label="Comment text"
+              value={text}
+              rows={5}
+              onChange={(e) => {
+                setText(e.target.value);
               }}
-            >
-              Save
-            </button>
+            />
+            <div className="row">
+              <button
+                type="button"
+                className="btn btn-sm btn-primary"
+                disabled={!text.trim()}
+                onClick={() => {
+                  void patch({ body: text }).then(() => {
+                    setEditing(false);
+                  });
+                }}
+              >
+                Save
+              </button>
+              <button
+                type="button"
+                className="btn btn-sm btn-quiet"
+                onClick={() => {
+                  setText(draft.body);
+                  setEditing(false);
+                }}
+              >
+                Cancel
+              </button>
+            </div>
+          </div>
+        ) : (
+          <Markdown text={draft.body} />
+        )}
+        {draft.suggestion_code !== null && (
+          <div className="evidence suggestion">
+            <div className="evidence-head">
+              <b>Suggested change</b>
+              <span className="xs muted">applies to the commented lines</span>
+              {!posted && (
+                <button type="button" className="linkbtn xs push-end" onClick={() => void patch({ clear_suggestion: true })}>
+                  Remove suggestion
+                </button>
+              )}
+            </div>
+            <pre>{draft.suggestion_code}</pre>
+          </div>
+        )}
+        {!posted && !editing && (
+          <div className="row">
             <button
               type="button"
+              className="btn btn-sm"
               onClick={() => {
                 setText(draft.body);
-                setEditing(false);
+                setEditing(true);
               }}
             >
-              Cancel
+              Edit
+            </button>
+            <button type="button" className="btn btn-sm btn-quiet" onClick={() => void patch({ state: "discarded" })}>
+              Discard
             </button>
           </div>
-        </div>
-      ) : (
-        <Markdown text={draft.body} />
-      )}
-      {draft.suggestion_code !== null && (
-        <div className="suggestion">
-          <div className="muted small">Suggested change (applies to the commented lines)</div>
-          <pre className="code">{draft.suggestion_code}</pre>
-          {!posted && (
-            <button type="button" className="link-button small" onClick={() => void patch({ clear_suggestion: true })}>
-              Remove suggestion
-            </button>
-          )}
-        </div>
-      )}
-      {!posted && !editing && (
-        <div className="actions">
-          <button
-            type="button"
-            onClick={() => {
-              setText(draft.body);
-              setEditing(true);
-            }}
-          >
-            Edit
-          </button>
-          <button type="button" onClick={() => void patch({ state: "discarded" })}>
-            Discard
-          </button>
-        </div>
-      )}
-      {error && <p className="error">{error}</p>}
+        )}
+        {error && <p className="error small">{error}</p>}
+      </div>
     </li>
   );
 }
@@ -207,7 +222,8 @@ export function ReviewPanel({ detail, onChanged }: Props) {
   const [unsaved, setUnsaved] = useState(false);
   const [preview, setPreview] = useState<{ key: string; plan: ReviewPlanResponse } | null>(null);
   const [pending, setPending] = useState<Record<number, PendingSelection | null>>({});
-  const [allowDuplicates, setAllowDuplicates] = useState(false);
+  // Duplicates the reviewer chose to post anyway ("Keep both").
+  const [keptDuplicates, setKeptDuplicates] = useState<Set<number>>(new Set());
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [posted, setPosted] = useState<string | null>(null);
@@ -268,7 +284,7 @@ export function ReviewPanel({ detail, onChanged }: Props) {
     run(async () => {
       if (plan === null) return;
       // The server refuses unless what it would send still matches this preview.
-      const result = await api.postReview(prId, event, body, plan.fingerprint, allowDuplicates);
+      const result = await api.postReview(prId, event, body, plan.fingerprint, plan.duplicates.length > 0);
       setPosted(result.html_url);
       setPreview(null);
       setEditedBody(null);
@@ -276,41 +292,280 @@ export function ReviewPanel({ detail, onChanged }: Props) {
       onChanged();
     });
 
-  const blocked = plan !== null && (plan.problems.length > 0 || (plan.duplicates.length > 0 && !allowDuplicates));
+  const blocked = plan !== null && plan.problems.length > 0;
+  const inlineCount = drafts.filter((d) => d.state === "selected" && d.start_line !== null).length;
+
+  const removeMine = (draftId: number): Promise<void> =>
+    run(async () => {
+      await api.patchDraft(draftId, { state: "discarded" });
+      onChanged();
+    });
+
+  const selectAll = (value: boolean): Promise<void> =>
+    run(async () => {
+      const target = value ? "selected" : "draft";
+      await Promise.all(drafts.filter((d) => d.state !== target).map((d) => api.patchDraft(d.id, { state: target })));
+      onChanged();
+    });
+
+  if (plan) {
+    const keptAll = plan.duplicates.every((d) => keptDuplicates.has(d.draft_id));
+    return (
+      <div className="preview-page">
+        <button type="button" className="linkbtn row small" onClick={() => { setPreview(null); }}>
+          <Icon name="arrow-left" size="sm" />
+          Back to drafts
+        </button>
+        <section className="card preview-sheet" data-testid="preview" aria-labelledby="preview-title">
+          <div className="row preview-banner">
+            <Icon name="send" size="lg" />
+            <div className="stack">
+              <h2 id="preview-title">This is exactly what will be sent</h2>
+              <span className="small">One review, posted in a single request. Nothing has been sent yet.</span>
+            </div>
+          </div>
+          <dl className="preview-facts">
+            <div>
+              <dt className="label">Pull request</dt>
+              <dd className="mono small">
+                {detail.pr.repo}#{detail.pr.number}
+              </dd>
+            </div>
+            <div>
+              <dt className="label">Commit</dt>
+              <dd className="mono small">{plan.payload.commit_id.slice(0, 12)}</dd>
+            </div>
+            <div>
+              <dt className="label">Verdict</dt>
+              <dd>
+                {EVENT_VERDICT[plan.payload.event] === null ? (
+                  <span className="tag">Comment</span>
+                ) : (
+                  <VerdictBadge verdict={EVENT_VERDICT[plan.payload.event]} />
+                )}
+                <span className="sr-only">{plan.payload.event}</span>
+              </dd>
+            </div>
+            <div>
+              <dt className="label">Inline comments</dt>
+              <dd className="small preview-count">
+                {plan.payload.comments.length} inline comment{plan.payload.comments.length === 1 ? "" : "s"}
+              </dd>
+            </div>
+          </dl>
+          <div className="stack preview-body">
+            {plan.problems.length > 0 && (
+              <div className="notice notice-error problems" role="alert">
+                <Icon name="x-circle" />
+                <div className="stack">
+                  <b>Cannot post yet:</b>
+                  <ul>
+                    {plan.problems.map((p) => (
+                      <li key={p}>{p}</li>
+                    ))}
+                  </ul>
+                </div>
+              </div>
+            )}
+            {plan.moved_to_body.length > 0 && (
+              <p className="notice notice-info">
+                {plan.moved_to_body.length} comment{plan.moved_to_body.length === 1 ? " was" : "s were"} moved into the
+                summary because {plan.moved_to_body.length === 1 ? "it is" : "they are"} outside the diff.
+              </p>
+            )}
+            {plan.payload.body && (
+              <div className="stack">
+                <div className="label">Summary as sent</div>
+                <div className="preview-summary">
+                  <Markdown text={plan.payload.body} />
+                </div>
+              </div>
+            )}
+            {plan.payload.comments.map((c, i) => (
+              <div key={i} className="stack">
+                <div className="label">
+                  Comment {i + 1} of {plan.payload.comments.length}
+                </div>
+                <div className="preview-comment">
+                  <div className="row preview-comment-head">
+                    <b className="mono small">{c.path}</b>
+                    <span className="mono xs muted">
+                      line {c.start_line !== undefined ? `${c.start_line}-` : ""}
+                      {c.line} · {c.side === "RIGHT" ? "RIGHT (new code)" : "LEFT (old code)"}
+                    </span>
+                  </div>
+                  <div className="preview-comment-body">
+                    <Markdown text={c.body} />
+                  </div>
+                </div>
+              </div>
+            ))}
+            {plan.duplicates.map((d) => (
+              <div key={d.draft_id} className="notice notice-warn duplicates">
+                <Icon name="triangle" />
+                <div className="stack">
+                  <b>Possible duplicate</b>
+                  <span>
+                    Draft {d.draft_id} resembles a comment by {d.thread_author} ({Math.round(d.similarity * 100)}%).{" "}
+                    {d.thread_url && (
+                      <a href={d.thread_url} target="_blank" rel="noopener noreferrer">
+                        view
+                      </a>
+                    )}
+                  </span>
+                  <span className="row">
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      aria-pressed={keptDuplicates.has(d.draft_id)}
+                      onClick={() => {
+                        setKeptDuplicates(new Set([...keptDuplicates, d.draft_id]));
+                      }}
+                    >
+                      Keep both
+                    </button>
+                    <button type="button" className="btn btn-sm btn-quiet" disabled={busy} onClick={() => void removeMine(d.draft_id)}>
+                      Remove mine
+                    </button>
+                  </span>
+                </div>
+              </div>
+            ))}
+            <details>
+              <summary className="small">
+                <Icon name="chevron-right" size="sm" className="disclosure-icon" />
+                <b>Exact request body</b>
+              </summary>
+              <pre className="code-block">{JSON.stringify(plan.payload, null, 2)}</pre>
+            </details>
+            {error && <p className="error" role="alert">{error}</p>}
+          </div>
+          <div className="row wrap preview-foot">
+            <div className="stack grow">
+              <span className="small preview-dest">Post to {detail.pr.url.replace(/^https?:\/\//, "")}</span>
+              <span className="xs muted">
+                Uses your posting token, the only one with write access. You can't unsend a review from here.
+              </span>
+            </div>
+            <button type="button" className="btn" onClick={() => { setPreview(null); }}>
+              Edit drafts
+            </button>
+            <button
+              type="button"
+              className="btn btn-final"
+              onClick={() => void post()}
+              disabled={busy || blocked || !keptAll}
+            >
+              <Icon name="send" />
+              Post review
+            </button>
+          </div>
+        </section>
+        <p className="xs muted preview-after">
+          After posting, each comment shows on this tab whether its thread was resolved and whether its lines changed.
+        </p>
+      </div>
+    );
+  }
 
   return (
-    <div className="review-panel">
-      <section>
-        <div className="toolbar">
+    <div className="two-col review-panel">
+      <div className="stack col-main">
+        <div className="row wrap drafts-head">
+          {drafts.length > 0 && (
+            <label className="check">
+              <input
+                type="checkbox"
+                aria-label="Select all drafts"
+                checked={drafts.length > 0 && selectedCount === drafts.length}
+                disabled={busy}
+                onChange={(e) => void selectAll(e.target.checked)}
+              />
+              Select all
+            </label>
+          )}
+          <span className="small sub">
+            {drafts.length} draft{drafts.length === 1 ? "" : "s"}, <b>{selectedCount} selected</b>
+          </span>
           <button
             type="button"
+            className="btn btn-sm push-end"
             disabled={busy || generating || detail.done_run === null}
             onClick={() => void run(async () => { await api.generateReview(prId); onChanged(); })}
           >
+            <Icon name="sparkles" />
             {generating ? "Writing comments…" : drafts.length > 0 ? "Regenerate unedited drafts" : "Generate review"}
           </button>
-          <span className="muted small">
-            {drafts.length} draft{drafts.length === 1 ? "" : "s"}, {selectedCount} selected
-          </span>
         </div>
         {drafts.length === 0 && !generating && (
-          <p className="muted">
+          <p className="card card-pad muted">
             No drafts yet. Generate a review from the findings, or select lines in the Changes tab to write your own.
           </p>
         )}
-        <ul className="drafts">
+        <ul className="stack drafts">
           {drafts.map((d) => (
             <DraftEditor key={d.id} {...editorProps(d)} />
           ))}
         </ul>
-      </section>
 
-      <section className="submit">
-        <h3>Submit</h3>
-        <label className="block">
-          Review summary
+        {outdated.length > 0 && (
+          <details className="card set-aside" data-testid="outdated-drafts">
+            <summary>
+              <Icon name="chevron-right" size="sm" className="disclosure-icon" />
+              Outdated drafts ({outdated.length})
+            </summary>
+            <div className="stack set-aside-body">
+              <p className="xs muted">The code these were written for changed. They are not posted.</p>
+              <ul className="stack drafts">
+                {outdated.map((d) => (
+                  <OutdatedDraft key={d.id} draft={d} onChanged={onChanged} />
+                ))}
+              </ul>
+            </div>
+          </details>
+        )}
+        {detail.posted_reviews.length > 0 && (
+          <section className="card side-card posted-reviews">
+            <h3>Posted reviews</h3>
+            <ul className="stack">
+              {detail.posted_reviews.map((r) => (
+                <li key={r.id} data-testid={`posted-review-${r.id}`}>
+                  <a href={r.html_url} target="_blank" rel="noopener noreferrer">
+                    {r.event.replace("_", " ").toLowerCase()}
+                  </a>{" "}
+                  on <span className="mono">{r.head_sha.slice(0, 7)}</span>, {r.comment_count} comment(s)
+                  {r.outdated_count > 0 && <span className="state-warn"> ({r.outdated_count} outdated by later commits)</span>}
+                  {(r.comments ?? []).length > 0 && <PostedOutcomes comments={r.comments ?? []} />}
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
+        {postedDrafts.length > 0 && (
+          <details className="card set-aside">
+            <summary>
+              <Icon name="chevron-right" size="sm" className="disclosure-icon" />
+              Posted comments ({postedDrafts.length})
+            </summary>
+            <ul className="stack drafts set-aside-body">
+              {postedDrafts.map((d) => (
+                <DraftEditor key={d.id} {...editorProps(d)} />
+              ))}
+            </ul>
+          </details>
+        )}
+      </div>
+
+      <aside className="card submit col-side" aria-labelledby="submit-title">
+        <div className="stack">
+          <h2 id="submit-title">Submit to GitHub</h2>
+          <p className="xs muted">Nothing leaves this computer until you preview it and click Post.</p>
+        </div>
+        <div className="field">
+          <label htmlFor="review-summary">Review summary</label>
           <textarea
-            aria-label="Review summary"
+            id="review-summary"
+            className="textarea"
             value={body}
             rows={4}
             onChange={(e) => {
@@ -325,35 +580,51 @@ export function ReviewPanel({ detail, onChanged }: Props) {
               });
             }}
           />
-        </label>
-        <fieldset className="events">
-          <legend>Verdict on GitHub</legend>
+        </div>
+        <fieldset className="stack events">
+          <legend className="field-label">Verdict on GitHub</legend>
           {EVENTS.map((e) => (
-            <label key={e.value}>
+            <label key={e.value} className="radio-card">
               <input
                 type="radio"
                 name="event"
+                aria-label={e.label}
                 value={e.value}
                 checked={event === e.value}
                 onChange={() => {
                   setEvent(e.value);
                 }}
-              />{" "}
-              {e.label}
+              />
+              <span className="stack">
+                <b className="small">{e.label}</b>
+                <span className="xs sub">{e.hint}</span>
+              </span>
             </label>
           ))}
         </fieldset>
-        <div className="actions">
-          <button type="button" onClick={() => void makePreview()} disabled={busy || settling}>
+        <div className="row small submit-what">
+          <Icon name="message" />
+          {inlineCount} inline comment{inlineCount === 1 ? "" : "s"} · summary
+          {detail.snapshot && (
+            <>
+              {" "}
+              · on commit <span className="mono">{detail.snapshot.head_sha.slice(0, 7)}</span>
+            </>
+          )}
+        </div>
+        <div className="stack">
+          <button type="button" className="btn btn-primary btn-lg" onClick={() => void makePreview()} disabled={busy || settling}>
+            <Icon name="eye" />
             Preview what will be sent
           </button>
-          <button type="button" className="primary" onClick={() => void post()} disabled={busy || plan === null || blocked}>
+          <button type="button" className="btn btn-lg" disabled>
             Post review to GitHub
           </button>
+          <p className="xs muted submit-note">Posting unlocks after the preview.</p>
         </div>
         {error && <p className="error" role="alert">{error}</p>}
         {posted !== null && (
-          <p className="success" role="status">
+          <p className="notice notice-ok" role="status">
             Posted.{" "}
             {posted && (
               <a href={posted} target="_blank" rel="noopener noreferrer">
@@ -362,113 +633,7 @@ export function ReviewPanel({ detail, onChanged }: Props) {
             )}
           </p>
         )}
-        {plan && (
-          <div className="preview" data-testid="preview">
-            {plan.problems.length > 0 && (
-              <div className="problems" role="alert">
-                <strong>Cannot post yet:</strong>
-                <ul>
-                  {plan.problems.map((p) => (
-                    <li key={p}>{p}</li>
-                  ))}
-                </ul>
-              </div>
-            )}
-            {plan.duplicates.length > 0 && (
-              <div className="duplicates">
-                <strong>Possible repeats of comments already on the PR:</strong>
-                <ul>
-                  {plan.duplicates.map((d) => (
-                    <li key={d.draft_id}>
-                      draft {d.draft_id} resembles a comment by {d.thread_author} ({Math.round(d.similarity * 100)}%){" "}
-                      {d.thread_url && (
-                        <a href={d.thread_url} target="_blank" rel="noopener noreferrer">
-                          view
-                        </a>
-                      )}
-                    </li>
-                  ))}
-                </ul>
-                <label>
-                  <input
-                    type="checkbox"
-                    checked={allowDuplicates}
-                    onChange={(e) => {
-                      setAllowDuplicates(e.target.checked);
-                    }}
-                  />{" "}
-                  Post them anyway
-                </label>
-              </div>
-            )}
-            <p>
-              <strong>{plan.payload.event}</strong> on commit <span className="mono">{plan.payload.commit_id.slice(0, 12)}</span> with{" "}
-              {plan.payload.comments.length} inline comment{plan.payload.comments.length === 1 ? "" : "s"}
-              {plan.moved_to_body.length > 0 && `; ${plan.moved_to_body.length} moved into the summary because they are outside the diff`}.
-            </p>
-            {plan.payload.body && (
-              <div className="preview-body">
-                <div className="muted small">Summary as sent</div>
-                <Markdown text={plan.payload.body} />
-              </div>
-            )}
-            <ol className="preview-comments">
-              {plan.payload.comments.map((c, i) => (
-                <li key={i}>
-                  <div className="mono small">
-                    {c.path}:{c.start_line !== undefined ? `${c.start_line}-` : ""}
-                    {c.line} ({c.side})
-                  </div>
-                  <Markdown text={c.body} />
-                </li>
-              ))}
-            </ol>
-            <details>
-              <summary>Exact request body</summary>
-              <pre className="code">{JSON.stringify(plan.payload, null, 2)}</pre>
-            </details>
-          </div>
-        )}
-      </section>
-
-      {outdated.length > 0 && (
-        <details data-testid="outdated-drafts">
-          <summary>Outdated drafts ({outdated.length})</summary>
-          <p className="muted small">The code these were written for changed. They are not posted.</p>
-          <ul className="drafts">
-            {outdated.map((d) => (
-              <OutdatedDraft key={d.id} draft={d} onChanged={onChanged} />
-            ))}
-          </ul>
-        </details>
-      )}
-      {detail.posted_reviews.length > 0 && (
-        <section className="posted-reviews">
-          <h3>Posted reviews</h3>
-          <ul>
-            {detail.posted_reviews.map((r) => (
-              <li key={r.id} data-testid={`posted-review-${r.id}`}>
-                <a href={r.html_url} target="_blank" rel="noopener noreferrer">
-                  {r.event.replace("_", " ").toLowerCase()}
-                </a>{" "}
-                on <span className="mono">{r.head_sha.slice(0, 7)}</span>, {r.comment_count} comment(s)
-                {r.outdated_count > 0 && <span className="warn"> ({r.outdated_count} outdated by later commits)</span>}
-                {(r.comments ?? []).length > 0 && <PostedOutcomes comments={r.comments ?? []} />}
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
-      {postedDrafts.length > 0 && (
-        <details>
-          <summary>Posted comments ({postedDrafts.length})</summary>
-          <ul className="drafts">
-            {postedDrafts.map((d) => (
-              <DraftEditor key={d.id} {...editorProps(d)} />
-            ))}
-          </ul>
-        </details>
-      )}
+      </aside>
     </div>
   );
 }

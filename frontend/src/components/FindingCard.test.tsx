@@ -54,7 +54,7 @@ describe("FindingCard", () => {
       />,
     );
     expect(screen.queryByText("Callers can inject SQL.")).toBeNull();
-    expect(screen.getByText(/unanchored: quoted code not found/)).toBeInTheDocument();
+    expect(screen.getByText(/Unanchored: quoted code not found/)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "SQL injection through sort" })).toHaveAttribute("aria-expanded", "false");
   });
 
@@ -91,9 +91,9 @@ describe("FindingCard", () => {
       },
     });
     const { container } = render(<FindingCard finding={finding} onChanged={vi.fn()} />);
-    expect(screen.getByText("Verifier (confirmed):")).toBeInTheDocument();
+    expect(screen.getByText("Verifier confirmed")).toBeInTheDocument();
     expect(screen.getByText("Nothing validates sort.")).toBeInTheDocument();
-    expect(container.querySelector(".verification .evidence")).toHaveTextContent("api.py:6");
+    expect(container.querySelector(".verification .evidence-quote")).toHaveTextContent("api.py:6");
     expect(screen.getByText("was high")).toBeInTheDocument();
   });
 

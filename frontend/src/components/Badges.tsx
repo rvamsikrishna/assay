@@ -1,34 +1,74 @@
-import { SEVERITY_ORDER } from "../lib/format";
-import type { Confidence, Severity, Verdict } from "../types";
+import type { CSSProperties } from "react";
 
-const VERDICT_LABEL: Record<Verdict, string> = {
-  needs_changes: "Needs changes",
-  careful_look: "Needs a careful look",
-  safe: "Safe to approve",
+import { capitalise, riskLevel, SEVERITY_ORDER, verdictTone } from "../lib/format";
+import type { Confidence, Severity, Verdict } from "../types";
+import { Icon, type IconName } from "./Icon";
+
+// Severity, confidence and verdict each carry a glyph and a word; colour is the third signal.
+const SEVERITY_ICON: Record<Severity, IconName> = {
+  critical: "octagon",
+  high: "triangle",
+  medium: "diamond",
+  low: "circle",
+  nit: "dot",
 };
 
-export function SeverityBadge({ severity }: { severity: Severity }) {
-  return <span className={`badge sev-${severity}`}>{severity}</span>;
+const CONFIDENCE_ICON: Record<Confidence, IconName> = {
+  confirmed: "shield-check",
+  likely: "half-circle",
+  speculative: "dashed-circle",
+};
+
+const VERDICT: Record<Verdict, { label: string; icon: IconName }> = {
+  needs_changes: { label: "Needs changes", icon: "x-circle" },
+  careful_look: { label: "Needs a careful look", icon: "eye" },
+  safe: { label: "Safe to approve", icon: "check-circle" },
+};
+
+export function SeverityBadge({ severity, count }: { severity: Severity; count?: number }) {
+  return (
+    <span className={`badge sev-${severity}`} aria-label={count === undefined ? undefined : `${count} ${severity}`}>
+      <Icon name={SEVERITY_ICON[severity]} />
+      {count ?? capitalise(severity)}
+    </span>
+  );
 }
 
 export function ConfidenceBadge({ confidence }: { confidence: Confidence }) {
   return (
-    <span className={`badge conf-${confidence}`} title="How sure the app is">
-      {confidence}
+    <span className={`conf conf-${confidence}`} title="How sure the app is">
+      <Icon name={CONFIDENCE_ICON[confidence]} />
+      {capitalise(confidence)}
     </span>
   );
 }
 
 export function VerdictBadge({ verdict }: { verdict: Verdict | null }) {
-  if (verdict === null) return <span className="badge verdict-none">Not assessed</span>;
-  return <span className={`badge verdict-${verdict}`}>{VERDICT_LABEL[verdict]}</span>;
+  if (verdict === null) return <span className="verdict verdict-none">Not assessed</span>;
+  const { label, icon } = VERDICT[verdict];
+  return (
+    <span className={`verdict verdict-${verdictTone(verdict)}`}>
+      <Icon name={icon} />
+      {label}
+    </span>
+  );
 }
 
-export function RiskBadge({ score, title }: { score: number | null; title?: string }) {
-  if (score === null) return <span className="muted">—</span>;
-  const level = score >= 60 ? "high" : score >= 30 ? "medium" : "low";
+/** The rule-based 0-100 ranking: the number, with a meter under it. */
+export function RiskBadge({ score, title, large = false }: { score: number | null; title?: string; large?: boolean }) {
+  if (score === null) {
+    return (
+      <span className="risk risk-none" title="Not ranked yet" style={{ "--risk": "0%" } as CSSProperties}>
+        —
+      </span>
+    );
+  }
   return (
-    <span className={`risk risk-${level}`} title={title ?? "Risk ranking: rule-based, 0-100"}>
+    <span
+      className={`risk risk-${riskLevel(score)}${large ? " risk-xl" : ""}`}
+      title={title ?? "Risk ranking: rule-based, 0-100"}
+      style={{ "--risk": `${Math.min(100, Math.max(0, score))}%` } as CSSProperties}
+    >
       {score}
     </span>
   );
@@ -36,13 +76,11 @@ export function RiskBadge({ score, title }: { score: number | null; title?: stri
 
 export function SeverityCounts({ counts }: { counts: Partial<Record<Severity, number>> }) {
   const present = SEVERITY_ORDER.filter((s) => (counts[s] ?? 0) > 0);
-  if (present.length === 0) return <span className="muted">none</span>;
+  if (present.length === 0) return <span className="muted small">none</span>;
   return (
-    <span className="counts">
+    <span className="row wrap counts">
       {present.map((s) => (
-        <span key={s} className={`count sev-${s}`} title={s}>
-          {counts[s]} {s}
-        </span>
+        <SeverityBadge key={s} severity={s} count={counts[s] ?? 0} />
       ))}
     </span>
   );
@@ -50,10 +88,10 @@ export function SeverityCounts({ counts }: { counts: Partial<Record<Severity, nu
 
 // The stage a run records is the last one it finished; show what it is doing now.
 const NEXT_STEP: Record<string, string> = {
-  "": "fetching the PR",
-  ingest: "reviewing",
-  review: "checking findings",
-  anchor: "deciding the verdict",
+  "": "Fetching the PR",
+  ingest: "Reviewing",
+  review: "Checking findings",
+  anchor: "Deciding the verdict",
 };
 
 interface RunStateProps {
@@ -64,16 +102,30 @@ interface RunStateProps {
 }
 
 export function RunState({ status, stage, job, queuePosition = null }: RunStateProps) {
-  if (job === "generate_review") return <span className="state running">writing review…</span>;
+  if (job === "generate_review") return <span className="run-state state-info">Writing review…</span>;
   if (status === "queued") {
-    return <span className="state queued">{queuePosition ? `queued (#${queuePosition})` : "queued"}</span>;
+    return <span className="run-state muted">{queuePosition ? `Queued (#${queuePosition})` : "Queued"}</span>;
   }
   if (status === "running") {
-    return <span className="state running">{NEXT_STEP[stage ?? ""] ?? "running"}…</span>;
+    return <span className="run-state state-info">{NEXT_STEP[stage ?? ""] ?? "Running"}…</span>;
   }
-  if (status === "waiting") return <span className="state waiting">waiting for your go-ahead</span>;
-  if (status === "cancelled") return <span className="state">skipped</span>;
-  if (status === "failed") return <span className="state failed">failed</span>;
-  if (status === "done") return <span className="state done">analysed</span>;
-  return <span className="state">—</span>;
+  if (status === "waiting") return <span className="run-state state-warn">Waiting for your go-ahead</span>;
+  if (status === "cancelled") return <span className="run-state muted">Skipped</span>;
+  if (status === "failed") {
+    return (
+      <span className="run-state state-error">
+        <Icon name="x-circle" size="sm" />
+        Failed
+      </span>
+    );
+  }
+  if (status === "done") {
+    return (
+      <span className="run-state state-ok">
+        <Icon name="check" size="sm" />
+        Analysed
+      </span>
+    );
+  }
+  return <span className="run-state muted">—</span>;
 }
