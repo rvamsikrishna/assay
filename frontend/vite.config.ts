@@ -44,6 +44,8 @@ export default defineConfig({
     outDir: "dist",
     emptyOutDir: true,
     sourcemap: false,
+    // Nothing inlined as data: URLs; the CSP's font-src 'self' would block small fonts.
+    assetsInlineLimit: 0,
     // Served from localhost only; most of the size is syntax-highlighting grammars.
     chunkSizeWarningLimit: 1024,
   },
