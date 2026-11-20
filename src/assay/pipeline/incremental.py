@@ -1,0 +1,175 @@
+"""Re-analysis of only what changed since the last finished analysis (Phase 4, step 2).
+
+At ingest, a run queued as incremental compares its snapshot with the snapshot of the PR's
+latest finished run (the baseline). Files whose change in the PR is the same as before keep
+that run's results; only the others are reviewed again:
+
+- an agent that finished cleanly at the same prompt version reviews just the changed files,
+  and its earlier raw findings in the other files are carried into this run;
+- if no reviewable file changed, it is not called at all and everything is carried;
+- any other agent (new, edited, failed last time, or the contract agent, whose input is the
+  other PRs in the change set) runs on the whole PR as usual.
+
+Carried raw findings go through anchoring, merging and verification like new ones, so their
+line numbers follow the new head.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Any
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from assay.db.models import AgentRun, AgentRunStatus, AnalysisRun, PrSnapshot, RawFinding, RunStatus
+from assay.updates import changed_paths
+
+
+@dataclass(frozen=True)
+class IncrementalPlan:
+    baseline_run_id: int
+    # Files (by path in the new diff, or the old diff for dropped ones) to review again.
+    changed: list[str]
+    # Files in the new diff whose change is the same as at the baseline.
+    unchanged: list[str]
+
+    def to_json(self) -> dict[str, Any]:
+        return {
+            "baseline_run_id": self.baseline_run_id,
+            "changed": self.changed,
+            "unchanged": self.unchanged,
+        }
+
+    @classmethod
+    def from_json(cls, data: dict[str, Any] | None) -> IncrementalPlan | None:
+        if not data:
+            return None
+        return cls(
+            baseline_run_id=int(data["baseline_run_id"]),
+            changed=[str(p) for p in data.get("changed", [])],
+            unchanged=[str(p) for p in data.get("unchanged", [])],
+        )
+
+    @property
+    def review_only(self) -> frozenset[str]:
+        return frozenset(self.changed)
+
+
+def plan_for(session: Session, run: AnalysisRun, snapshot: PrSnapshot) -> IncrementalPlan | None:
+    """What to review again, or None for a full analysis.
+
+    Full when there is no finished run to build on, or when it analysed this very diff (asking
+    again for the same commits means "look again", after editing instructions, say).
+    """
+    baseline = session.scalar(
+        select(AnalysisRun)
+        .where(
+            AnalysisRun.pr_id == run.pr_id,
+            AnalysisRun.id != run.id,
+            AnalysisRun.status == RunStatus.DONE,
+            AnalysisRun.snapshot_id.is_not(None),
+        )
+        .order_by(AnalysisRun.id.desc())
+        .limit(1)
+    )
+    if baseline is None or baseline.snapshot_id == snapshot.id:
+        return None
+    before = session.get(PrSnapshot, baseline.snapshot_id)
+    if before is None:  # pragma: no cover - foreign key
+        return None
+    changed = changed_paths(list(before.files), list(snapshot.files))
+    paths = [str(f.get("new_path") or f.get("old_path")) for f in snapshot.files]
+    return IncrementalPlan(
+        baseline_run_id=baseline.id,
+        changed=changed,
+        unchanged=[p for p in paths if p not in set(changed)],
+    )
+
+
+def record_changes(session: Session, run: AnalysisRun, snapshot: PrSnapshot) -> None:
+    """What changed since the last finished run, in the run's config.
+
+    Findings are tracked against it in every run ("changes"); a run queued as incremental
+    also reviews only those files again ("incremental").
+    """
+    changes = plan_for(session, run, snapshot)
+    incremental = changes if run.config.get("mode") == "incremental" else None
+    run.kind = "re-analysis" if incremental is not None else "assessment"
+    run.config = {
+        **run.config,
+        "changes": changes.to_json() if changes else None,
+        "incremental": incremental.to_json() if incremental else None,
+    }
+
+
+@dataclass(frozen=True)
+class EarlierResult:
+    """An agent's clean result in the baseline run, to build on."""
+
+    agent_run_id: int
+    run_id: int
+    version: int
+    files_examined: list[str]
+    categories_checked: list[str] | None
+    payloads: list[dict[str, Any]]
+
+
+@dataclass(frozen=True)
+class Carry:
+    """What an agent keeps from the baseline: raw findings and files outside the changes."""
+
+    run_id: int
+    payloads: list[dict[str, Any]]
+    files: list[str]
+    categories_checked: list[str] | None = None
+
+
+def earlier_results(session: Session, baseline_run_id: int) -> dict[str, EarlierResult]:
+    """Agents that finished cleanly in the baseline run, by slug, with their raw findings.
+
+    Partial, failed, refused and skipped runs are left out: their agents review the whole PR.
+    """
+    results: dict[str, EarlierResult] = {}
+    for agent_run in session.scalars(
+        select(AgentRun).where(
+            AgentRun.run_id == baseline_run_id, AgentRun.status == AgentRunStatus.DONE
+        )
+    ):
+        payloads = list(
+            session.scalars(
+                select(RawFinding.payload)
+                .where(RawFinding.agent_run_id == agent_run.id)
+                .order_by(RawFinding.id)
+            )
+        )
+        results[agent_run.agent_slug] = EarlierResult(
+            agent_run_id=agent_run.id,
+            run_id=baseline_run_id,
+            version=agent_run.agent_version,
+            files_examined=[str(p) for p in agent_run.files_examined],
+            categories_checked=(
+                [str(c) for c in agent_run.categories_checked]
+                if agent_run.categories_checked is not None
+                else None
+            ),
+            payloads=payloads,
+        )
+    return results
+
+
+def carried_payloads(
+    payloads: list[dict[str, Any]], changed: frozenset[str]
+) -> list[dict[str, Any]]:
+    """Earlier raw findings outside the changed files: still valid, so kept."""
+    return [p for p in payloads if str(p.get("path", "")) not in changed]
+
+
+def carry_for(earlier: EarlierResult, plan: IncrementalPlan) -> Carry:
+    changed = plan.review_only
+    return Carry(
+        run_id=earlier.run_id,
+        payloads=carried_payloads(earlier.payloads, changed),
+        files=[f for f in earlier.files_examined if f not in changed],
+        categories_checked=earlier.categories_checked,
+    )

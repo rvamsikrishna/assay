@@ -9,22 +9,22 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 
-from prwb.db.engine import session_scope
-from prwb.db.models import DraftComment, DraftState, Job, JobStatus, PostedComment, ReviewEvent
-from prwb.github.posting import plan_review, post_review
-from prwb.github.rest import GitHubRest
-from prwb.github.urls import PrRef, parse_pr_ref
-from prwb.outcomes import read_threads, refresh
-from prwb.pipeline.analysis import (
+from assay.db.engine import session_scope
+from assay.db.models import DraftComment, DraftState, Job, JobStatus, PostedComment, ReviewEvent
+from assay.github.posting import plan_review, post_review
+from assay.github.rest import GitHubRest
+from assay.github.urls import PrRef, parse_pr_ref
+from assay.outcomes import read_threads, refresh
+from assay.pipeline.analysis import (
     ANALYSE_JOB,
     get_or_create_pr,
     queue_analysis,
     run_analysis,
 )
-from prwb.pipeline.drafts import generate_drafts
-from prwb.updates import check_updates
-from prwb.web.app import create_app
-from prwb.web.security import SecurityConfig
+from assay.pipeline.drafts import generate_drafts
+from assay.updates import check_updates
+from assay.web.app import create_app
+from assay.web.security import SecurityConfig
 from tests.harness import HEAD_API, NUMBER, READ_TOKEN, Harness
 
 TOKEN = "t" * 43
@@ -178,7 +178,7 @@ class TestView:
         config = SecurityConfig(TOKEN, frozenset({"testserver"}), frozenset({ORIGIN}))
         client = TestClient(
             create_app(h.services, config, static_dir=None),
-            headers={"x-prwb-token": TOKEN, "origin": ORIGIN},
+            headers={"x-assay-token": TOKEN, "origin": ORIGIN},
         )
         review = client.get(f"/api/prs/{pr_id}").json()["posted_reviews"][0]
         by_line = {c["line"]: c for c in review["comments"]}

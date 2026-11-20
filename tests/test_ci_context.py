@@ -6,10 +6,10 @@ from typing import Any
 import httpx2
 import pytest
 
-from prwb.analysis.ci_context import MAX_CI_CHARS, MAX_ISSUES_CHARS, render_ci, render_issues
-from prwb.db.engine import session_scope
-from prwb.db.models import PrSnapshot
-from prwb.github.ci import (
+from assay.analysis.ci_context import MAX_CI_CHARS, MAX_ISSUES_CHARS, render_ci, render_issues
+from assay.db.engine import session_scope
+from assay.db.models import PrSnapshot
+from assay.github.ci import (
     MAX_ANNOTATIONS_PER_CHECK,
     MAX_LOG_LINES,
     ci_report,
@@ -17,9 +17,9 @@ from prwb.github.ci import (
     linked_issues,
     log_tail,
 )
-from prwb.github.rest import GitHubError, GitHubRest
-from prwb.github.urls import PrRef, parse_pr_ref
-from prwb.pipeline.analysis import get_or_create_pr, queue_analysis, run_analysis
+from assay.github.rest import GitHubError, GitHubRest
+from assay.github.urls import PrRef, parse_pr_ref
+from assay.pipeline.analysis import get_or_create_pr, queue_analysis, run_analysis
 from tests.fakes import FakeGitHub, FakePull
 from tests.harness import READ_TOKEN, Harness
 

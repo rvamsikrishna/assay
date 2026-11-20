@@ -7,10 +7,10 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
-from prwb.export import export_filename, fence, location, one_line, pr_markdown
-from prwb.jobs import DEFAULT_HANDLERS, claim_next, run_job
-from prwb.web.app import create_app
-from prwb.web.security import SecurityConfig
+from assay.export import export_filename, fence, location, one_line, pr_markdown
+from assay.jobs import DEFAULT_HANDLERS, claim_next, run_job
+from assay.web.app import create_app
+from assay.web.security import SecurityConfig
 from tests.harness import Harness
 
 TOKEN = "test-session-token"
@@ -176,7 +176,7 @@ def client(tmp_path: Path, h: Harness) -> TestClient:
     config = SecurityConfig(TOKEN, frozenset({"testserver"}), frozenset({ORIGIN}))
     return TestClient(
         create_app(h.services, config, static_dir=tmp_path / "none"),
-        headers={"x-prwb-token": TOKEN, "origin": ORIGIN},
+        headers={"x-assay-token": TOKEN, "origin": ORIGIN},
     )
 
 

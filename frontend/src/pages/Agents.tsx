@@ -119,7 +119,7 @@ function PrAgentStatus({ status }: { status: AgentList["pr_agent"] }) {
     return (
       <p className="warn small" data-testid="pr-agent-status">
         PR-Agent is not installed, so this agent fails when it runs. Install it with{" "}
-        <code>uv run prwb pr-agent install</code>, then enable the agent below.
+        <code>uv run assay pr-agent install</code>, then enable the agent below.
       </p>
     );
   }

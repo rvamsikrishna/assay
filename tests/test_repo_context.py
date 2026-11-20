@@ -6,14 +6,14 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 
-from prwb.analysis.context_pack import PackExtras, PrDescription, build_context_pack
-from prwb.analysis.conventions import MAX_FILE_CHARS, MAX_TOTAL_CHARS, read_conventions
-from prwb.db.engine import session_scope
-from prwb.db.models import AnalysisRun, KnowledgeNote, Repo
-from prwb.github.urls import parse_pr_ref
-from prwb.pipeline.analysis import get_or_create_pr, queue_analysis, run_analysis
-from prwb.web.app import create_app
-from prwb.web.security import SecurityConfig
+from assay.analysis.context_pack import PackExtras, PrDescription, build_context_pack
+from assay.analysis.conventions import MAX_FILE_CHARS, MAX_TOTAL_CHARS, read_conventions
+from assay.db.engine import session_scope
+from assay.db.models import AnalysisRun, KnowledgeNote, Repo
+from assay.github.urls import parse_pr_ref
+from assay.pipeline.analysis import get_or_create_pr, queue_analysis, run_analysis
+from assay.web.app import create_app
+from assay.web.security import SecurityConfig
 from tests.harness import Harness, Scenario
 
 
@@ -85,7 +85,8 @@ def h(tmp_path: Path) -> Harness:
 def _client(h: Harness) -> TestClient:
     config = SecurityConfig("t", frozenset({"testserver"}), frozenset({"http://testserver"}))
     return TestClient(
-        create_app(h.services, config), headers={"x-prwb-token": "t", "origin": "http://testserver"}
+        create_app(h.services, config),
+        headers={"x-assay-token": "t", "origin": "http://testserver"},
     )
 
 

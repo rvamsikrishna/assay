@@ -44,7 +44,7 @@ export class ApiError extends Error {
 }
 
 export function readToken(doc: Document = document): string {
-  const meta = doc.querySelector<HTMLMetaElement>('meta[name="prwb-token"]');
+  const meta = doc.querySelector<HTMLMetaElement>('meta[name="assay-token"]');
   return meta?.content ?? "";
 }
 
@@ -84,7 +84,7 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
   const init: RequestInit = {
     method,
     headers: {
-      "x-prwb-token": token,
+      "x-assay-token": token,
       ...(body === undefined ? {} : { "content-type": "application/json" }),
     },
   };
@@ -101,7 +101,7 @@ export interface MarkdownExport {
 }
 
 async function requestMarkdown(path: string): Promise<MarkdownExport> {
-  const response = await fetch(path, { headers: { "x-prwb-token": token } });
+  const response = await fetch(path, { headers: { "x-assay-token": token } });
   if (!response.ok) throw await failure(response);
   const disposition = response.headers.get("content-disposition") ?? "";
   const filename = /filename="([^"]+)"/.exec(disposition)?.[1] ?? "review.md";

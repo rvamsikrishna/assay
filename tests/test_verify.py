@@ -9,8 +9,8 @@ from typing import Any
 import pytest
 from sqlalchemy import select
 
-from prwb.db.engine import session_scope
-from prwb.db.models import (
+from assay.db.engine import session_scope
+from assay.db.models import (
     AgentRun,
     AgentRunStatus,
     AnalysisRun,
@@ -23,10 +23,10 @@ from prwb.db.models import (
     Severity,
     Verdict,
 )
-from prwb.github.urls import parse_pr_ref
-from prwb.pipeline.analysis import get_or_create_pr, queue_analysis, run_analysis
-from prwb.pipeline.verify import choose, needs_verification, parse_outcome, stage_verify
-from prwb.review.prompts import VERIFIER
+from assay.github.urls import parse_pr_ref
+from assay.pipeline.analysis import get_or_create_pr, queue_analysis, run_analysis
+from assay.pipeline.verify import choose, needs_verification, parse_outcome, stage_verify
+from assay.review.prompts import VERIFIER
 from tests.harness import MERGED_SQL_TITLE, SORT_QUOTE, SQL_QUOTE, Harness, Scenario
 from tests.llm_fake import Reply
 

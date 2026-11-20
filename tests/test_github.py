@@ -3,15 +3,15 @@ from __future__ import annotations
 import httpx2
 import pytest
 
-from prwb.github.reader import GitHubReader, parse_pull, parse_review_comment
-from prwb.github.rest import (
+from assay.github.reader import GitHubReader, parse_pull, parse_review_comment
+from assay.github.rest import (
     GitHubAuthError,
     GitHubError,
     GitHubNotFoundError,
     GitHubRateLimitError,
     GitHubRest,
 )
-from prwb.github.urls import PrRef, PrUrlError, parse_pr_ref
+from assay.github.urls import PrRef, PrUrlError, parse_pr_ref
 from tests.fakes import FakeGitHub, FakePull
 
 HEAD = "a" * 40

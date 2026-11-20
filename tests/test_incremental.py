@@ -8,15 +8,15 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 
-from prwb.analysis.context_pack import CARRIED, PrDescription, build_context_pack
-from prwb.db.engine import session_scope
-from prwb.db.models import AgentRun, AgentRunStatus, AnalysisRun, Finding, FindingState
-from prwb.git.diff_parse import parse_diff
-from prwb.github.urls import parse_pr_ref
-from prwb.pipeline.analysis import get_or_create_pr, queue_analysis, run_analysis
-from prwb.pipeline.incremental import IncrementalPlan, carried_payloads
-from prwb.web.app import create_app
-from prwb.web.security import SecurityConfig
+from assay.analysis.context_pack import CARRIED, PrDescription, build_context_pack
+from assay.db.engine import session_scope
+from assay.db.models import AgentRun, AgentRunStatus, AnalysisRun, Finding, FindingState
+from assay.git.diff_parse import parse_diff
+from assay.github.urls import parse_pr_ref
+from assay.pipeline.analysis import get_or_create_pr, queue_analysis, run_analysis
+from assay.pipeline.incremental import IncrementalPlan, carried_payloads
+from assay.web.app import create_app
+from assay.web.security import SecurityConfig
 from tests.harness import HEAD_API, NUMBER, Harness
 from tests.llm_fake import Reply
 
@@ -253,7 +253,7 @@ class TestApi:
         config = SecurityConfig(TOKEN, frozenset({"testserver"}), frozenset({ORIGIN}))
         client = TestClient(
             create_app(h.services, config, static_dir=None),
-            headers={"x-prwb-token": TOKEN, "origin": ORIGIN},
+            headers={"x-assay-token": TOKEN, "origin": ORIGIN},
         )
         with session_scope(h.sessions) as session:
             pr_id = get_or_create_pr(session, h.services, parse_pr_ref(h.url)).id

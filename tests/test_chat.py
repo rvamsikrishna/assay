@@ -7,18 +7,18 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 
-from prwb.chat.conversation import MAX_TOOL_ROUNDS, ChatError, answer, ask
-from prwb.chat.tools import MAX_READ_LINES, ChatTools
-from prwb.db.engine import session_scope
-from prwb.db.models import ChatMessage, Conversation, LlmCall, PullRequest
-from prwb.git.mirror import Mirror, MirrorError
-from prwb.github.urls import parse_pr_ref
-from prwb.jobs import DEFAULT_HANDLERS, claim_next, run_job
-from prwb.llm.gateway import SystemBlock, ToolTurnRequest, build_tool_params
-from prwb.pipeline.analysis import get_or_create_pr, queue_analysis, run_analysis
-from prwb.web.app import create_app
-from prwb.web.security import SecurityConfig
-from prwb.web.views import chat_view
+from assay.chat.conversation import MAX_TOOL_ROUNDS, ChatError, answer, ask
+from assay.chat.tools import MAX_READ_LINES, ChatTools
+from assay.db.engine import session_scope
+from assay.db.models import ChatMessage, Conversation, LlmCall, PullRequest
+from assay.git.mirror import Mirror, MirrorError
+from assay.github.urls import parse_pr_ref
+from assay.jobs import DEFAULT_HANDLERS, claim_next, run_job
+from assay.llm.gateway import SystemBlock, ToolTurnRequest, build_tool_params
+from assay.pipeline.analysis import get_or_create_pr, queue_analysis, run_analysis
+from assay.web.app import create_app
+from assay.web.security import SecurityConfig
+from assay.web.views import chat_view
 from tests.gitutil import WorkRepo
 from tests.harness import Harness, Scenario
 from tests.llm_fake import Reply
@@ -42,7 +42,7 @@ def repo_mirror(tmp_path: Path) -> tuple[Mirror, str, str]:
     head = work.commit()
     mirror = Mirror(tmp_path / "m.git", str(work.path))
     mirror.ensure()
-    from prwb.git.runner import run_git  # noqa: PLC0415
+    from assay.git.runner import run_git  # noqa: PLC0415
 
     run_git(["fetch", "--quiet", str(work.path), "+refs/heads/*:refs/heads/*"], git_dir=mirror.path)
     return mirror, head, base
@@ -413,7 +413,7 @@ class TestChatApi:
         config = SecurityConfig("t", frozenset({"testserver"}), frozenset({"http://testserver"}))
         client = TestClient(
             create_app(h.services, config),
-            headers={"x-prwb-token": "t", "origin": "http://testserver"},
+            headers={"x-assay-token": "t", "origin": "http://testserver"},
         )
         pr_id = _analysed(h)
         assert client.get(f"/api/prs/{pr_id}/chat").json()["conversation_id"] is None

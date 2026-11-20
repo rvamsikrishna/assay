@@ -261,7 +261,7 @@ describe("AgentPage", () => {
     vi.spyOn(agentsApi, "get").mockResolvedValue(detail({ slug: "pr-agent", name: "PR-Agent baseline" }));
     const { unmount } = render(<AgentPage slug="pr-agent" version={0} />);
     expect(await screen.findByText("Extra instructions for PR-Agent")).toBeInTheDocument();
-    expect(screen.getByTestId("pr-agent-status")).toHaveTextContent("uv run prwb pr-agent install");
+    expect(screen.getByTestId("pr-agent-status")).toHaveTextContent("uv run assay pr-agent install");
     unmount();
     vi.spyOn(agentsApi, "list").mockResolvedValue({ ...LIST, pr_agent: { installed: "0.49.0", expected: "0.50.0" } });
     render(<AgentPage slug="pr-agent" version={1} />);

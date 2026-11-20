@@ -6,11 +6,11 @@ import httpx2
 import pytest
 from fastapi.testclient import TestClient
 
-from prwb.db.models import DraftState
-from prwb.jobs import DEFAULT_HANDLERS, claim_next, run_job
-from prwb.pipeline.analysis import stage_ingest
-from prwb.web.app import create_app
-from prwb.web.security import CONTENT_SECURITY_POLICY, SecurityConfig
+from assay.db.models import DraftState
+from assay.jobs import DEFAULT_HANDLERS, claim_next, run_job
+from assay.pipeline.analysis import stage_ingest
+from assay.web.app import create_app
+from assay.web.security import CONTENT_SECURITY_POLICY, SecurityConfig
 from tests.fakes import FakePull
 from tests.harness import Harness
 
@@ -28,7 +28,7 @@ def static_dir(tmp_path: Path) -> Path:
     root = tmp_path / "dist"
     (root / "assets").mkdir(parents=True)
     (root / "index.html").write_text(
-        '<!doctype html><meta name="prwb-token" content="__PRWB_TOKEN__"><div id="root"></div>',
+        '<!doctype html><meta name="assay-token" content="__ASSAY_TOKEN__"><div id="root"></div>',
         encoding="utf-8",
     )
     (root / "assets" / "app.js").write_text("console.log(1)", encoding="utf-8")
@@ -40,7 +40,7 @@ def static_dir(tmp_path: Path) -> Path:
 def client(h: Harness, static_dir: Path) -> TestClient:
     config = SecurityConfig(TOKEN, frozenset({"testserver"}), frozenset({ORIGIN}))
     app = create_app(h.services, config, static_dir=static_dir)
-    return TestClient(app, headers={"x-prwb-token": TOKEN, "origin": ORIGIN})
+    return TestClient(app, headers={"x-assay-token": TOKEN, "origin": ORIGIN})
 
 
 def _drain_jobs(h: Harness) -> None:
@@ -65,7 +65,7 @@ class TestSecurity:
     @pytest.mark.parametrize("token", [None, "wrong", ""])
     def test_token_required(self, h: Harness, static_dir: Path, token: str | None) -> None:
         config = SecurityConfig(TOKEN, frozenset({"testserver"}), frozenset({ORIGIN}))
-        headers = {"x-prwb-token": token} if token is not None else {}
+        headers = {"x-assay-token": token} if token is not None else {}
         bare = TestClient(create_app(h.services, config, static_dir=static_dir), headers=headers)
         assert bare.get("/api/prs").status_code == 401
 
@@ -75,7 +75,7 @@ class TestSecurity:
     def test_state_change_needs_allowed_origin(
         self, h: Harness, client: TestClient, origin: str | None
     ) -> None:
-        headers = {"x-prwb-token": TOKEN}
+        headers = {"x-assay-token": TOKEN}
         if origin is not None:
             headers["origin"] = origin
         client.headers.pop("origin")
@@ -84,7 +84,7 @@ class TestSecurity:
         assert client.get("/api/prs", headers=headers).json() == []
 
     def test_token_in_query_only_for_events(self, client: TestClient) -> None:
-        client.headers.pop("x-prwb-token")
+        client.headers.pop("x-assay-token")
         assert client.get(f"/api/prs?token={TOKEN}").status_code == 401
 
     def test_security_headers(self, client: TestClient) -> None:
@@ -104,7 +104,7 @@ class TestSecurity:
 
 class TestFrontend:
     def test_index_has_token_and_needs_no_token(self, client: TestClient) -> None:
-        client.headers.pop("x-prwb-token")
+        client.headers.pop("x-assay-token")
         page = client.get("/")
         assert page.status_code == 200
         assert f'content="{TOKEN}"' in page.text
@@ -114,7 +114,7 @@ class TestFrontend:
         assert client.get("/assets/app.js").text == "console.log(1)"
         assert "outside" not in client.get("/../secret.txt").text
         assert "outside" not in client.get("/%2e%2e/secret.txt").text
-        assert "__PRWB_TOKEN__" not in client.get("/index.html").text
+        assert "__ASSAY_TOKEN__" not in client.get("/index.html").text
 
     def test_unknown_api_path_is_404(self, client: TestClient) -> None:
         assert client.get("/api/nope").status_code == 404
@@ -343,7 +343,7 @@ class TestApi:
     def test_session_and_events(self, client: TestClient, h: Harness) -> None:
         version = client.get("/api/session").json()["version"]
         h.services.events.bump()
-        client.headers.pop("x-prwb-token")
+        client.headers.pop("x-assay-token")
         with client.stream("GET", f"/api/events?token={TOKEN}&since={version}") as response:
             assert response.status_code == 200
             assert response.headers["content-type"].startswith("text/event-stream")

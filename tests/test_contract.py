@@ -9,14 +9,14 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 
-from prwb.db.engine import session_scope
-from prwb.db.models import AgentRun, AgentRunStatus, AnalysisRun, Finding
-from prwb.github.urls import parse_pr_ref
-from prwb.groups import link
-from prwb.pipeline.analysis import get_or_create_pr, queue_analysis, run_analysis
-from prwb.review.schema import CONTRACT_REVIEW_SCHEMA, RawFindingModel
-from prwb.web.app import create_app
-from prwb.web.security import SecurityConfig
+from assay.db.engine import session_scope
+from assay.db.models import AgentRun, AgentRunStatus, AnalysisRun, Finding
+from assay.github.urls import parse_pr_ref
+from assay.groups import link
+from assay.pipeline.analysis import get_or_create_pr, queue_analysis, run_analysis
+from assay.review.schema import CONTRACT_REVIEW_SCHEMA, RawFindingModel
+from assay.web.app import create_app
+from assay.web.security import SecurityConfig
 from tests.fakes import FakePull
 from tests.gitutil import WorkRepo
 from tests.harness import LEDGER_QUOTE, Harness, Scenario
@@ -160,7 +160,7 @@ class TestFindings:
         config = SecurityConfig(TOKEN, frozenset({"testserver"}), frozenset({ORIGIN}))
         client = TestClient(
             create_app(h.services, config, static_dir=static),
-            headers={"x-prwb-token": TOKEN, "origin": ORIGIN},
+            headers={"x-assay-token": TOKEN, "origin": ORIGIN},
         )
         on_ledger = client.get(f"/api/prs/{ledger}").json()["linked_findings"]
         (item,) = on_ledger

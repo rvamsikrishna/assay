@@ -12,10 +12,10 @@ from typing import Any
 import pytest
 from sqlalchemy import select
 
-from prwb import cli, pragent, secrets
-from prwb.agent_registry import sync_builtin_agents
-from prwb.db.engine import session_scope
-from prwb.db.models import (
+from assay import cli, pragent, secrets
+from assay.agent_registry import sync_builtin_agents
+from assay.db.engine import session_scope
+from assay.db.models import (
     Agent,
     AgentRun,
     AgentRunStatus,
@@ -25,10 +25,10 @@ from prwb.db.models import (
     LlmCall,
     PullRequest,
 )
-from prwb.github.urls import parse_pr_ref
-from prwb.pipeline.analysis import get_or_create_pr, queue_analysis, run_analysis
-from prwb.pipeline.trial import run_trial, start_trial
-from prwb.secrets import SecretKind, SecretRef
+from assay.github.urls import parse_pr_ref
+from assay.pipeline.analysis import get_or_create_pr, queue_analysis, run_analysis
+from assay.pipeline.trial import run_trial, start_trial
+from assay.secrets import SecretKind, SecretRef
 from tests.conftest import ANTHROPIC_KEY
 from tests.harness import LEAKED_TOKEN, MERGED_SQL_TITLE, Harness
 
@@ -142,16 +142,16 @@ def test_install_uses_the_pinned_version(tmp_path: Path, monkeypatch: pytest.Mon
             info.mkdir(parents=True)
         return subprocess.CompletedProcess(args, 0, b"", b"")
 
-    monkeypatch.setattr("prwb.pragent.shutil.which", lambda _name: "uv")
-    monkeypatch.setattr("prwb.pragent.subprocess.run", fake_run)
+    monkeypatch.setattr("assay.pragent.shutil.which", lambda _name: "uv")
+    monkeypatch.setattr("assay.pragent.subprocess.run", fake_run)
     assert pragent.install(tmp_path) == "0.50.0"
     assert calls[1][-1] == "pr-agent==0.50.0"
 
 
 def test_install_reports_failure(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr("prwb.pragent.shutil.which", lambda _name: None)
+    monkeypatch.setattr("assay.pragent.shutil.which", lambda _name: None)
     monkeypatch.setattr(
-        "prwb.pragent.subprocess.run",
+        "assay.pragent.subprocess.run",
         lambda args, **_k: subprocess.CompletedProcess(args, 1, b"", b"no network"),
     )
     with pytest.raises(pragent.PrAgentError, match="no network"):
@@ -161,7 +161,7 @@ def test_install_reports_failure(tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 def test_status_command(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    monkeypatch.setenv("PRWB_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("ASSAY_DATA_DIR", str(tmp_path))
     assert cli.main(["pr-agent", "status"]) == 1
     assert "not installed" in capsys.readouterr().out
     python = pragent.venv_python(tmp_path)
@@ -177,7 +177,7 @@ def test_status_command(
 def test_install_command(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    monkeypatch.setenv("PRWB_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("ASSAY_DATA_DIR", str(tmp_path))
     monkeypatch.setattr(pragent, "install", lambda _d: "0.50.0")
     assert cli.main(["pr-agent", "install"]) == 0
     assert "PR-Agent 0.50.0 is installed." in capsys.readouterr().out
@@ -315,7 +315,7 @@ class TestInThePipeline:
         run = _agent_run(h, _analyse(h))
         assert (run.status, run.error) == (
             AgentRunStatus.FAILED,
-            "PR-Agent is not installed: run `uv run prwb pr-agent install`",
+            "PR-Agent is not installed: run `uv run assay pr-agent install`",
         )
 
     def test_no_api_key(self, h: Harness, tmp_path: Path) -> None:

@@ -22,7 +22,7 @@ What was checked, how, and what it changed. Dated 2026-11-17.
 
 | Check | Result |
 |---|---|
-| Both fine-grained tokens and the Anthropic key work | `prwb secrets check`: all ok; all three models available. |
+| Both fine-grained tokens and the Anthropic key work | `assay secrets check`: all ok; all three models available. |
 | Read token fetches over git | Mirror fetched PR #1 with it. |
 | Read token **cannot** post | GitHub refused a review with 403. |
 | Write token can post | Created a pending review, then deleted it. |

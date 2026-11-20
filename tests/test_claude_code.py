@@ -11,11 +11,11 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 
-from prwb.app_settings import model_source, save_model_source
-from prwb.chat.conversation import answer, ask, transcript_prompt
-from prwb.chat.tools import TOOL_DEFINITIONS, ToolOutcome
-from prwb.db.engine import session_scope
-from prwb.db.models import (
+from assay.app_settings import model_source, save_model_source
+from assay.chat.conversation import answer, ask, transcript_prompt
+from assay.chat.tools import TOOL_DEFINITIONS, ToolOutcome
+from assay.db.engine import session_scope
+from assay.db.models import (
     AnalysisRun,
     AppSetting,
     ChatMessage,
@@ -24,16 +24,16 @@ from prwb.db.models import (
     LlmCall,
     RunStatus,
 )
-from prwb.github.urls import parse_pr_ref
-from prwb.llm.claude_code import (
+from assay.github.urls import parse_pr_ref
+from assay.llm.claude_code import (
     ClaudeCode,
     ClaudeCodeCall,
     ClaudeCodeError,
     ClaudeCodeResult,
     parse_output,
 )
-from prwb.llm.claude_code import Runner as ClaudeCodeRunner
-from prwb.llm.gateway import (
+from assay.llm.claude_code import Runner as ClaudeCodeRunner
+from assay.llm.gateway import (
     CLAUDE_CODE_SOURCE,
     LlmError,
     LlmGateway,
@@ -41,10 +41,10 @@ from prwb.llm.gateway import (
     SystemBlock,
     ToolTask,
 )
-from prwb.llm.tool_server import ToolServer, mcp_tools
-from prwb.pipeline.analysis import get_or_create_pr, queue_analysis, run_analysis
-from prwb.web.app import create_app
-from prwb.web.security import SecurityConfig
+from assay.llm.tool_server import ToolServer, mcp_tools
+from assay.pipeline.analysis import get_or_create_pr, queue_analysis, run_analysis
+from assay.web.app import create_app
+from assay.web.security import SecurityConfig
 from tests.harness import LEAKED_TOKEN, SQL_QUOTE, Harness
 from tests.llm_fake import Reply
 
@@ -207,7 +207,7 @@ class TestRunning:
             _fake(tmp_path, timeout=1.0)(ClaudeCodeCall(model="m", system="s", prompt="p"))
 
     def test_not_installed(self, tmp_path: Path) -> None:
-        runner = ClaudeCode(tmp_path, ("prwb-no-such-claude-binary",))
+        runner = ClaudeCode(tmp_path, ("assay-no-such-claude-binary",))
         with pytest.raises(ClaudeCodeError, match="not installed or not on PATH"):
             runner(ClaudeCodeCall(model="m", system="s", prompt="p"))
 
@@ -585,7 +585,7 @@ def client(tmp_path: Path) -> tuple[TestClient, Harness]:
     h = Harness(tmp_path)
     config = SecurityConfig(TOKEN, frozenset({"testserver"}), frozenset({ORIGIN}))
     app = create_app(h.services, config, static_dir=None)
-    return TestClient(app, headers={"x-prwb-token": TOKEN, "origin": ORIGIN}), h
+    return TestClient(app, headers={"x-assay-token": TOKEN, "origin": ORIGIN}), h
 
 
 class TestSettings:

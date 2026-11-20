@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from prwb.git.diff_parse import (
+from assay.git.diff_parse import (
     DiffFile,
     DiffParseError,
     DiffSide,

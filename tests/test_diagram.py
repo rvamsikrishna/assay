@@ -7,15 +7,21 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 
-from prwb.db.engine import session_scope
-from prwb.db.models import AnalysisRun, Diagram, RunStatus
-from prwb.git.diff_parse import parse_diff
-from prwb.github.urls import parse_pr_ref
-from prwb.pipeline.analysis import get_or_create_pr, queue_analysis, run_analysis
-from prwb.pipeline.budget import OVER_CAP
-from prwb.pipeline.diagram import MAX_LOCATIONS, MAX_NODES, MAX_SPAN, touches_change, validate_graph
-from prwb.web.app import create_app
-from prwb.web.security import SecurityConfig
+from assay.db.engine import session_scope
+from assay.db.models import AnalysisRun, Diagram, RunStatus
+from assay.git.diff_parse import parse_diff
+from assay.github.urls import parse_pr_ref
+from assay.pipeline.analysis import get_or_create_pr, queue_analysis, run_analysis
+from assay.pipeline.budget import OVER_CAP
+from assay.pipeline.diagram import (
+    MAX_LOCATIONS,
+    MAX_NODES,
+    MAX_SPAN,
+    touches_change,
+    validate_graph,
+)
+from assay.web.app import create_app
+from assay.web.security import SecurityConfig
 from tests.harness import Harness
 from tests.llm_fake import Reply
 
@@ -195,7 +201,7 @@ class TestInTheAnalysis:
         config = SecurityConfig(TOKEN, frozenset({"testserver"}), frozenset({ORIGIN}))
         client = TestClient(
             create_app(h.services, config, static_dir=None),
-            headers={"x-prwb-token": TOKEN, "origin": ORIGIN},
+            headers={"x-assay-token": TOKEN, "origin": ORIGIN},
         )
         with h.sessions() as session:
             run = session.get(AnalysisRun, run_id)
@@ -251,7 +257,7 @@ class TestInTheAnalysis:
             assert run.status is RunStatus.DONE
 
     def test_over_the_spending_cap(self, h: Harness, monkeypatch: pytest.MonkeyPatch) -> None:
-        from prwb.pipeline import diagram as diagram_module  # noqa: PLC0415 - patched here
+        from assay.pipeline import diagram as diagram_module  # noqa: PLC0415 - patched here
 
         monkeypatch.setattr(diagram_module, "over_cap", lambda _services, _run_id: True)
         diagram = _diagram(h, _analyse(h))

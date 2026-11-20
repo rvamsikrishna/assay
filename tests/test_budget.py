@@ -9,9 +9,9 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 
-from prwb.app_settings import save_spending
-from prwb.db.engine import session_scope
-from prwb.db.models import (
+from assay.app_settings import save_spending
+from assay.db.engine import session_scope
+from assay.db.models import (
     AgentRun,
     AnalysisRun,
     Explanation,
@@ -20,12 +20,12 @@ from prwb.db.models import (
     RunStatus,
     Severity,
 )
-from prwb.jobs import DEFAULT_HANDLERS, claim_next, run_job
-from prwb.pipeline.budget import OVER_CAP, estimate
-from prwb.pipeline.merge import FindingData, plan_clusters
-from prwb.pipeline.verify import stage_verify
-from prwb.web.app import create_app
-from prwb.web.security import SecurityConfig
+from assay.jobs import DEFAULT_HANDLERS, claim_next, run_job
+from assay.pipeline.budget import OVER_CAP, estimate
+from assay.pipeline.merge import FindingData, plan_clusters
+from assay.pipeline.verify import stage_verify
+from assay.web.app import create_app
+from assay.web.security import SecurityConfig
 from tests.harness import Harness
 
 TOKEN = "test-session-token"
@@ -44,7 +44,7 @@ def client(h: Harness, tmp_path: Path) -> TestClient:
     (static / "index.html").write_text("<!doctype html>", encoding="utf-8")
     config = SecurityConfig(TOKEN, frozenset({"testserver"}), frozenset({ORIGIN}))
     app = create_app(h.services, config, static_dir=static)
-    return TestClient(app, headers={"x-prwb-token": TOKEN, "origin": ORIGIN})
+    return TestClient(app, headers={"x-assay-token": TOKEN, "origin": ORIGIN})
 
 
 def _drain(h: Harness) -> None:

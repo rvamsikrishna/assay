@@ -7,8 +7,8 @@ from pathlib import Path
 import pytest
 from sqlalchemy import select
 
-from prwb.db.engine import session_scope
-from prwb.db.models import (
+from assay.db.engine import session_scope
+from assay.db.models import (
     AgentRun,
     AgentRunStatus,
     AnalysisRun,
@@ -34,8 +34,8 @@ from prwb.db.models import (
     Side,
     Verdict,
 )
-from prwb.github import posting as posting_module
-from prwb.github.posting import (
+from assay.github import posting as posting_module
+from assay.github.posting import (
     PostingBlockedError,
     find_duplicates,
     plan_review,
@@ -43,17 +43,17 @@ from prwb.github.posting import (
     similar,
     with_suggestion,
 )
-from prwb.github.urls import parse_pr_ref
-from prwb.jobs import Worker, claim_next, requeue_interrupted, run_job
-from prwb.pipeline.analysis import (
+from assay.github.urls import parse_pr_ref
+from assay.jobs import Worker, claim_next, requeue_interrupted, run_job
+from assay.pipeline.analysis import (
     get_or_create_pr,
     order_walkthrough,
     queue_analysis,
     run_analysis,
     stage_ingest,
 )
-from prwb.pipeline.drafts import generate_drafts, suggestion_allowed
-from prwb.review.schema import ExplanationOutput
+from assay.pipeline.drafts import generate_drafts, suggestion_allowed
+from assay.review.schema import ExplanationOutput
 from tests.harness import (
     LEAKED_TOKEN,
     MERGED_SQL_TITLE,

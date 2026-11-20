@@ -2,7 +2,7 @@
 # Runs every quality gate. Exits non-zero on the first failure.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-NODE_DIR="${PRWB_NODE_DIR:-/c/ProgramData/nvm/v22.23.5}"
+NODE_DIR="${ASSAY_NODE_DIR:-/c/ProgramData/nvm/v22.23.5}"
 [ -d "$NODE_DIR" ] && export PATH="$NODE_DIR:$PATH"
 
 echo "== backend: ruff, mypy, pytest"

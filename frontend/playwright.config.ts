@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { defineConfig } from "@playwright/test";
 
 const port = 8790;
-const dataDir = mkdtempSync(join(tmpdir(), "prwb-e2e-"));
+const dataDir = mkdtempSync(join(tmpdir(), "assay-e2e-"));
 
 export default defineConfig({
   testDir: "./e2e",

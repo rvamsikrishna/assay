@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from prwb.git.runner import git_text, run_git
+from assay.git.runner import git_text, run_git
 
 _IDENTITY = [
     "-c",

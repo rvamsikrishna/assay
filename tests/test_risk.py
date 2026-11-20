@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from prwb.analysis.risk import risk_parts, risk_score
+from assay.analysis.risk import risk_parts, risk_score
 
 
 def test_quiet_pr_scores_low() -> None:

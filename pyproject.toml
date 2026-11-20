@@ -1,7 +1,7 @@
 [project]
-name = "prwb"
+name = "assay"
 version = "0.1.0"
-description = "PR Review Workbench: a local, single-user pull request review assistant."
+description = "Assay: a local, single-user pull request review assistant."
 readme = "README.md"
 requires-python = ">=3.12,<3.13"
 dependencies = [
@@ -16,7 +16,7 @@ dependencies = [
 ]
 
 [project.scripts]
-prwb = "prwb.cli:main"
+assay = "assay.cli:main"
 
 [dependency-groups]
 dev = [
@@ -32,7 +32,7 @@ requires = ["hatchling>=1.27"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/prwb"]
+packages = ["src/assay"]
 
 [tool.ruff]
 line-length = 100
@@ -57,7 +57,7 @@ max-args = 7
 
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = ["S101", "S105", "S106", "ANN", "PLR0911", "PLR0913"]
-"src/prwb/cli.py" = ["T201"]
+"src/assay/cli.py" = ["T201"]
 "scripts/**" = ["T201"]
 
 [tool.mypy]
@@ -74,7 +74,7 @@ xfail_strict = true
 filterwarnings = ["error"]
 
 [tool.coverage.run]
-source = ["prwb"]
+source = ["assay"]
 branch = true
 
 [tool.coverage.report]

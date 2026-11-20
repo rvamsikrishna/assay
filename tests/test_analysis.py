@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from prwb.analysis.context_pack import (
+from assay.analysis.context_pack import (
     OVER_BUDGET,
     PackExtras,
     PrDescription,
@@ -11,16 +11,16 @@ from prwb.analysis.context_pack import (
     render_surrounding,
     skip_reason,
 )
-from prwb.analysis.paths import (
+from assay.analysis.paths import (
     generated_reason,
     is_secret_path,
     is_test_path,
     language,
     sensitive_areas,
 )
-from prwb.analysis.secret_scan import mask_secrets, scan_text
-from prwb.analysis.signals import compute_signals, find_committed_secrets, size_bucket
-from prwb.git.diff_parse import DiffFile, parse_diff
+from assay.analysis.secret_scan import mask_secrets, scan_text
+from assay.analysis.signals import compute_signals, find_committed_secrets, size_bucket
+from assay.git.diff_parse import DiffFile, parse_diff
 
 # Built at runtime so this file never contains a literal token.
 GH_TOKEN = "ghp_" + "A1b2C3d4E5" * 4

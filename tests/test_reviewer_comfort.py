@@ -5,17 +5,17 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from prwb.analysis.mechanical import classify
-from prwb.db.engine import session_scope
-from prwb.db.models import PullRequest
-from prwb.git.diff_parse import DiffFile, FileStatus, parse_diff
-from prwb.git.mirror import Mirror
-from prwb.git.runner import run_git
-from prwb.github.urls import parse_pr_ref
-from prwb.jobs import DEFAULT_HANDLERS, claim_next, run_job
-from prwb.pipeline.analysis import get_or_create_pr, queue_analysis, run_analysis
-from prwb.web.app import create_app
-from prwb.web.security import SecurityConfig
+from assay.analysis.mechanical import classify
+from assay.db.engine import session_scope
+from assay.db.models import PullRequest
+from assay.git.diff_parse import DiffFile, FileStatus, parse_diff
+from assay.git.mirror import Mirror
+from assay.git.runner import run_git
+from assay.github.urls import parse_pr_ref
+from assay.jobs import DEFAULT_HANDLERS, claim_next, run_job
+from assay.pipeline.analysis import get_or_create_pr, queue_analysis, run_analysis
+from assay.web.app import create_app
+from assay.web.security import SecurityConfig
 from tests.gitutil import WorkRepo
 from tests.harness import Harness
 
@@ -130,7 +130,8 @@ def h(tmp_path: Path) -> Harness:
 def _client(h: Harness) -> TestClient:
     config = SecurityConfig("t", frozenset({"testserver"}), frozenset({"http://testserver"}))
     return TestClient(
-        create_app(h.services, config), headers={"x-prwb-token": "t", "origin": "http://testserver"}
+        create_app(h.services, config),
+        headers={"x-assay-token": "t", "origin": "http://testserver"},
     )
 
 

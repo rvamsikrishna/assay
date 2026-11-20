@@ -9,9 +9,9 @@ import anthropic
 import pytest
 from sqlalchemy.orm import Session, sessionmaker
 
-from prwb.db.engine import make_engine, make_session_factory, migrate
-from prwb.db.models import LlmCall
-from prwb.llm.gateway import (
+from assay.db.engine import make_engine, make_session_factory, migrate
+from assay.db.models import LlmCall
+from assay.llm.gateway import (
     FALLBACK_BETA,
     LlmError,
     LlmGateway,
@@ -23,8 +23,8 @@ from prwb.llm.gateway import (
     make_anthropic_client,
     supports_server_fallback,
 )
-from prwb.llm.pricing import UNKNOWN_PRICE, cost_usd, price_for
-from prwb.secrets import SecretMissingError
+from assay.llm.pricing import UNKNOWN_PRICE, cost_usd, price_for
+from assay.secrets import SecretMissingError
 from tests.llm_fake import FakeAnthropic, Reply
 
 SCHEMA = {

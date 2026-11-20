@@ -1,4 +1,4 @@
-# PR Review Workbench: Plan
+# Assay: Plan
 
 Plan only; nothing is built yet. It assumes the answers you gave: GitHub.com, Anthropic API with tiered models, no stack preference, about 95% private repos that are often already cloned locally, past review comments stay on your machine, and 15–50 PRs a week of mixed size.
 

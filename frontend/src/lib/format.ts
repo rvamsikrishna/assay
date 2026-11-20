@@ -2,7 +2,7 @@ import type { Severity } from "../types";
 
 export const SEVERITY_ORDER: readonly Severity[] = ["critical", "high", "medium", "low", "nit"];
 
-/** The nine review headings (src/prwb/review/categories.py). */
+/** The nine review headings (src/assay/review/categories.py). */
 export const HEADINGS: readonly (readonly [string, string])[] = [
   ["security", "Security risks"],
   ["correctness", "Correctness"],

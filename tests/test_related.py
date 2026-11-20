@@ -5,19 +5,19 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from prwb.analysis.related import PrFacts, find_references, suggest_links, ticket_ids
-from prwb.chat.conversation import answer, ask
-from prwb.chat.tools import ChatTools, RepoTarget
-from prwb.db.engine import session_scope
-from prwb.db.models import PrGroup, PullRequest, ServiceLink
-from prwb.git.diff_parse import parse_diff
-from prwb.git.mirror import Mirror
-from prwb.git.runner import run_git
-from prwb.github.urls import parse_pr_ref
-from prwb.groups import GroupError, chat_scope, ensure_repo, link, unlink
-from prwb.pipeline.analysis import get_or_create_pr, queue_analysis, run_analysis
-from prwb.web.app import create_app
-from prwb.web.security import SecurityConfig
+from assay.analysis.related import PrFacts, find_references, suggest_links, ticket_ids
+from assay.chat.conversation import answer, ask
+from assay.chat.tools import ChatTools, RepoTarget
+from assay.db.engine import session_scope
+from assay.db.models import PrGroup, PullRequest, ServiceLink
+from assay.git.diff_parse import parse_diff
+from assay.git.mirror import Mirror
+from assay.git.runner import run_git
+from assay.github.urls import parse_pr_ref
+from assay.groups import GroupError, chat_scope, ensure_repo, link, unlink
+from assay.pipeline.analysis import get_or_create_pr, queue_analysis, run_analysis
+from assay.web.app import create_app
+from assay.web.security import SecurityConfig
 from tests.fakes import FakePull
 from tests.gitutil import WorkRepo
 from tests.harness import Harness
@@ -326,7 +326,8 @@ class TestTools:
 def _client(h: Harness) -> TestClient:
     config = SecurityConfig("t", frozenset({"testserver"}), frozenset({"http://testserver"}))
     return TestClient(
-        create_app(h.services, config), headers={"x-prwb-token": "t", "origin": "http://testserver"}
+        create_app(h.services, config),
+        headers={"x-assay-token": "t", "origin": "http://testserver"},
     )
 
 

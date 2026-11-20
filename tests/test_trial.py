@@ -9,12 +9,12 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 
-from prwb.db.engine import session_scope
-from prwb.db.models import Agent, AgentTrial, AgentVersion, LlmCall
-from prwb.jobs import DEFAULT_HANDLERS, claim_next, run_job
-from prwb.pipeline.trial import compare, run_trial
-from prwb.web.app import create_app
-from prwb.web.security import SecurityConfig
+from assay.db.engine import session_scope
+from assay.db.models import Agent, AgentTrial, AgentVersion, LlmCall
+from assay.jobs import DEFAULT_HANDLERS, claim_next, run_job
+from assay.pipeline.trial import compare, run_trial
+from assay.web.app import create_app
+from assay.web.security import SecurityConfig
 from tests.harness import Harness, security_findings
 from tests.llm_fake import Reply
 
@@ -83,7 +83,7 @@ def client(h: Harness, tmp_path: Path) -> TestClient:
     (static / "index.html").write_text("<!doctype html>", encoding="utf-8")
     config = SecurityConfig(TOKEN, frozenset({"testserver"}), frozenset({ORIGIN}))
     app = create_app(h.services, config, static_dir=static)
-    return TestClient(app, headers={"x-prwb-token": TOKEN, "origin": ORIGIN})
+    return TestClient(app, headers={"x-assay-token": TOKEN, "origin": ORIGIN})
 
 
 def _drain(h: Harness) -> None:

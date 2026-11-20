@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-from prwb.db.models import (
+from assay.db.models import (
     AgentRunStatus,
     AnchorStatus,
     ConfidenceTier,
@@ -12,10 +12,10 @@ from prwb.db.models import (
     Severity,
     Verdict,
 )
-from prwb.git.diff_parse import DiffSide, parse_diff
-from prwb.review.anchor import Anchor, check_anchor, fingerprint, locate, split_lines
-from prwb.review.categories import CATEGORIES, CATEGORY_SLUGS
-from prwb.review.schema import (
+from assay.git.diff_parse import DiffSide, parse_diff
+from assay.review.anchor import Anchor, check_anchor, fingerprint, locate, split_lines
+from assay.review.categories import CATEGORIES, CATEGORY_SLUGS
+from assay.review.schema import (
     AGENT_REVIEW_SCHEMA,
     MERGE_SCHEMA,
     TRIAGE_SCHEMA,
@@ -24,7 +24,7 @@ from prwb.review.schema import (
     RawFindingModel,
     parse_items,
 )
-from prwb.review.verdict import AgentFacts, FindingFacts, compute_verdict, heading_states
+from assay.review.verdict import AgentFacts, FindingFacts, compute_verdict, heading_states
 
 FILE = [
     "import os",

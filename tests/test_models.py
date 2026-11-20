@@ -5,13 +5,13 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from prwb.app_settings import model_choices
-from prwb.db.engine import session_scope
-from prwb.db.models import AnalysisRun, AppSetting
-from prwb.github.urls import parse_pr_ref
-from prwb.pipeline.analysis import get_or_create_pr, queue_analysis, run_analysis
-from prwb.web.app import create_app
-from prwb.web.security import SecurityConfig
+from assay.app_settings import model_choices
+from assay.db.engine import session_scope
+from assay.db.models import AnalysisRun, AppSetting
+from assay.github.urls import parse_pr_ref
+from assay.pipeline.analysis import get_or_create_pr, queue_analysis, run_analysis
+from assay.web.app import create_app
+from assay.web.security import SecurityConfig
 from tests.harness import Harness
 
 TOKEN = "t" * 43
@@ -27,7 +27,7 @@ def h(tmp_path: Path) -> Harness:
 def client(h: Harness) -> TestClient:
     config = SecurityConfig(TOKEN, frozenset({"testserver"}), frozenset({ORIGIN}))
     app = create_app(h.services, config, static_dir=None)
-    return TestClient(app, headers={"x-prwb-token": TOKEN, "origin": ORIGIN})
+    return TestClient(app, headers={"x-assay-token": TOKEN, "origin": ORIGIN})
 
 
 class TestModels:

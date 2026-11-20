@@ -5,11 +5,11 @@ from pathlib import Path
 
 import pytest
 
-from prwb import secrets
-from prwb.secrets import SecretFormatError, SecretKind, SecretMissingError, SecretRef
+from assay import secrets
+from assay.secrets import SecretFormatError, SecretKind, SecretMissingError, SecretRef
 from tests.conftest import ANTHROPIC_KEY, CLASSIC_TOKEN, READ_TOKEN, WRITE_TOKEN, MemoryKeyring
 
-SRC = Path(__file__).resolve().parents[1] / "src" / "prwb"
+SRC = Path(__file__).resolve().parents[1] / "src" / "assay"
 
 # Modules allowed to read the GitHub write token. Keep this list short; see secrets.py.
 # posting.py is the post-review handler; secrets_check.py only calls GET /user with it.
@@ -99,7 +99,7 @@ class TestStore:
         assert secrets.get_github_read_token("owner") == READ_TOKEN
         assert secrets.get_github_write_token("OWNER") == WRITE_TOKEN
         assert secrets.get_anthropic_api_key() == ANTHROPIC_KEY
-        assert memory_keyring.store[("prwb", "github-read:owner")] == READ_TOKEN
+        assert memory_keyring.store[("assay", "github-read:owner")] == READ_TOKEN
 
     def test_invalid_value_is_not_stored(self, memory_keyring: MemoryKeyring) -> None:
         with pytest.raises(SecretFormatError):
@@ -181,9 +181,34 @@ class TestDeleteAndOwnerIndex:
         self, memory_keyring: MemoryKeyring
     ) -> None:
         secrets.set_secret(SecretRef(SecretKind.GITHUB_READ, "o"), READ_TOKEN)
-        del memory_keyring.store[("prwb", "_index:github-owners")]
+        del memory_keyring.store[("assay", "_index:github-owners")]
         assert secrets.delete_secret(SecretRef(SecretKind.GITHUB_READ, "o"))
         assert secrets.github_owners() == []
+
+
+class TestLegacyService:
+    """Secrets stored under the app's old name (prwb) are found and copied to the new one."""
+
+    def test_old_values_are_read_and_copied_forward(self, memory_keyring: MemoryKeyring) -> None:
+        memory_keyring.store[("prwb", "github-read:o")] = READ_TOKEN
+        memory_keyring.store[("prwb", "_index:github-owners")] = "o"
+
+        assert secrets.github_owners() == ["o"]
+        assert secrets.get_github_read_token("o") == READ_TOKEN
+        assert memory_keyring.store[("assay", "github-read:o")] == READ_TOKEN
+        assert memory_keyring.store[("assay", "_index:github-owners")] == "o"
+
+    def test_new_value_wins(self, memory_keyring: MemoryKeyring) -> None:
+        memory_keyring.store[("prwb", "anthropic")] = "sk-ant-old-old-old-old-old"
+        secrets.set_secret(SecretRef(SecretKind.ANTHROPIC), ANTHROPIC_KEY)
+        assert secrets.get_anthropic_api_key() == ANTHROPIC_KEY
+
+    def test_delete_removes_both_copies(self, memory_keyring: MemoryKeyring) -> None:
+        memory_keyring.store[("prwb", "github-read:o")] = READ_TOKEN
+        memory_keyring.store[("prwb", "_index:github-owners")] = "o"
+        assert secrets.delete_secret(SecretRef(SecretKind.GITHUB_READ, "o"))
+        assert secrets.github_owners() == []
+        assert memory_keyring.store == {}
 
 
 def test_write_token_is_read_only_by_allowed_modules() -> None:

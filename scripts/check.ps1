@@ -1,7 +1,7 @@
 # Runs every quality gate. Stops on the first failure.
 $ErrorActionPreference = "Stop"
 Set-Location (Join-Path $PSScriptRoot "..")
-$nodeDir = if ($env:PRWB_NODE_DIR) { $env:PRWB_NODE_DIR } else { "C:\ProgramData\nvm\v22.23.5" }
+$nodeDir = if ($env:ASSAY_NODE_DIR) { $env:ASSAY_NODE_DIR } else { "C:\ProgramData\nvm\v22.23.5" }
 if (Test-Path $nodeDir) { $env:PATH = "$nodeDir;$env:PATH" }
 
 function Step([string]$label, [scriptblock]$block) {

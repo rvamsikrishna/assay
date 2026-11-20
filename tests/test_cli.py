@@ -7,9 +7,9 @@ import keyring
 import keyring.errors
 import pytest
 
-from prwb import cli, secrets, secrets_check
-from prwb.secrets import SecretKind, SecretRef
-from prwb.secrets_check import CheckResult
+from assay import cli, secrets, secrets_check
+from assay.secrets import SecretKind, SecretRef
+from assay.secrets_check import CheckResult
 from tests.conftest import ANTHROPIC_KEY, CLASSIC_TOKEN, READ_TOKEN, WRITE_TOKEN
 
 READ = SecretRef(SecretKind.GITHUB_READ, "owner")
@@ -42,7 +42,7 @@ class TestSetup:
         out = capsys.readouterr().out
         assert "stored (github_pat_****1234)" in out
         assert "still missing" not in out
-        assert "Next: uv run prwb secrets check" in out
+        assert "Next: uv run assay secrets check" in out
         for secret in (READ_TOKEN, WRITE_TOKEN, ANTHROPIC_KEY):
             assert secret not in out
 
@@ -151,7 +151,7 @@ class TestStatus:
     def test_empty(self, capsys: pytest.CaptureFixture[str]) -> None:
         assert cli.main(["secrets", "status"]) == 0
         assert capsys.readouterr().out.splitlines() == [
-            "No GitHub tokens stored. Run: uv run prwb secrets setup --owner <owner>",
+            "No GitHub tokens stored. Run: uv run assay secrets setup --owner <owner>",
             "Anthropic API key: not set",
         ]
 

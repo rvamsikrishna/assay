@@ -16,10 +16,10 @@ import tempfile
 from collections.abc import Callable
 from pathlib import Path
 
-from prwb.git.runner import git_text, run_git, token_auth_env
+from assay.git.runner import git_text, run_git, token_auth_env
 
 BASE_FILES = {
-    "README.md": "# prwb sandbox\n\nFixture repository for PR Review Workbench live checks.\n",
+    "README.md": "# assay sandbox\n\nFixture repository for Assay live checks.\n",
     "app/__init__.py": "",
     "app/db.py": (
         "import sqlite3\n\n\n"
@@ -181,9 +181,9 @@ FIXTURES: list[tuple[str, str, str, Callable[[Path], None]]] = [
 
 IDENTITY = [
     "-c",
-    "user.name=prwb fixtures",
+    "user.name=assay fixtures",
     "-c",
-    "user.email=prwb-fixtures@users.noreply.github.com",
+    "user.email=assay-fixtures@users.noreply.github.com",
 ]
 
 
@@ -235,7 +235,7 @@ def main() -> None:
     listed = _gh(["pr", "list", "-R", args.repo, "--state", "all", "--json", "headRefName"], token)
     existing = {pr["headRefName"] for pr in json.loads(listed)}
 
-    with tempfile.TemporaryDirectory(prefix="prwb-seed-") as tmp:
+    with tempfile.TemporaryDirectory(prefix="assay-seed-") as tmp:
         root = Path(tmp) / "repo"
         run_git(["clone", "--quiet", f"https://github.com/{args.repo}.git", str(root)], env=env)
         repo = Checkout(root, env)

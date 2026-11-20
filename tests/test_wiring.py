@@ -6,21 +6,27 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from prwb import secrets
-from prwb.config import Settings, default_data_dir, default_static_dir
-from prwb.github.posting import default_writer
-from prwb.llm.gateway import LlmError, LlmRequest, SystemBlock
-from prwb.logging_setup import RedactingFilter, configure_logging
-from prwb.secrets import SecretKind, SecretMissingError, SecretRef
-from prwb.services import (
+from assay import secrets
+from assay.config import (
+    LegacyDataError,
+    Settings,
+    adopt_legacy_data_dir,
+    default_data_dir,
+    default_static_dir,
+)
+from assay.github.posting import default_writer
+from assay.llm.gateway import LlmError, LlmRequest, SystemBlock
+from assay.logging_setup import RedactingFilter, configure_logging
+from assay.secrets import SecretKind, SecretMissingError, SecretRef
+from assay.services import (
     ChangeFeed,
     build_services,
     default_git_env,
     default_github,
     default_remote_url,
 )
-from prwb.web.app import create_app
-from prwb.web.security import SecurityConfig
+from assay.web.app import create_app
+from assay.web.security import SecurityConfig
 from tests.conftest import ANTHROPIC_KEY, READ_TOKEN, WRITE_TOKEN
 
 GH_TOKEN = "ghp_" + "A1b2C3d4E5" * 4
@@ -28,25 +34,92 @@ GH_TOKEN = "ghp_" + "A1b2C3d4E5" * 4
 
 class TestConfig:
     def test_data_dir_override(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-        monkeypatch.setenv("PRWB_DATA_DIR", str(tmp_path))
+        monkeypatch.setenv("ASSAY_DATA_DIR", str(tmp_path))
         assert default_data_dir() == tmp_path
 
     def test_data_dir_defaults(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-        monkeypatch.delenv("PRWB_DATA_DIR", raising=False)
+        monkeypatch.delenv("ASSAY_DATA_DIR", raising=False)
         monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
-        assert default_data_dir() == tmp_path / "prwb"
+        assert default_data_dir() == tmp_path / "assay"
         monkeypatch.delenv("LOCALAPPDATA")
-        assert default_data_dir() == Path.home() / ".local" / "share" / "prwb"
+        assert default_data_dir() == Path.home() / ".local" / "share" / "assay"
 
     def test_static_dir_is_repo_frontend(self) -> None:
         assert default_static_dir().parts[-2:] == ("frontend", "dist")
         assert (default_static_dir().parent.parent / "pyproject.toml").is_file()
 
 
+class TestLegacyDataFolder:
+    """The app was called prwb; its data folder moves to the new name on the first start."""
+
+    @pytest.fixture
+    def base(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
+        monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+        return tmp_path
+
+    def test_moves_the_folder_and_database_files(self, base: Path) -> None:
+        old = base / "prwb"
+        (old / "mirrors").mkdir(parents=True)
+        for name in ("prwb.sqlite3", "prwb.sqlite3-wal", "prwb.before-migration.sqlite3"):
+            (old / name).write_text(name)
+
+        assert adopt_legacy_data_dir() == base / "assay"
+
+        new = base / "assay"
+        assert not old.exists()
+        assert (new / "mirrors").is_dir()
+        assert (new / "assay.sqlite3").read_text() == "prwb.sqlite3"
+        assert (new / "assay.sqlite3-wal").read_text() == "prwb.sqlite3-wal"
+        assert (new / "assay.before-migration.sqlite3").is_file()
+        assert Settings().db_path == new / "assay.sqlite3"
+        assert adopt_legacy_data_dir() is None
+
+    def test_finishes_a_half_done_move(self, base: Path) -> None:
+        new = base / "assay"
+        new.mkdir()
+        (new / "prwb.sqlite3").write_text("db")
+        assert adopt_legacy_data_dir() == new
+        assert (new / "assay.sqlite3").read_text() == "db"
+
+    def test_leaves_an_existing_database_alone(self, base: Path) -> None:
+        (base / "prwb").mkdir()
+        new = base / "assay"
+        new.mkdir()
+        (new / "assay.sqlite3").write_text("current")
+        (new / "prwb.sqlite3").write_text("stale")
+        assert adopt_legacy_data_dir() is None
+        assert (base / "prwb").is_dir()
+        assert (new / "assay.sqlite3").read_text() == "current"
+
+    def test_nothing_to_move(self, base: Path) -> None:
+        assert adopt_legacy_data_dir() is None
+        assert not (base / "assay").exists()
+
+    def test_explicit_data_folder_is_never_touched(
+        self, base: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        (base / "prwb").mkdir()
+        monkeypatch.setenv("ASSAY_DATA_DIR", str(base / "elsewhere"))
+        assert adopt_legacy_data_dir() is None
+        assert (base / "prwb").is_dir()
+
+    def test_a_failed_move_says_what_to_do(
+        self, base: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        (base / "prwb").mkdir()
+
+        def locked(*_args: object) -> Path:
+            raise PermissionError("in use")
+
+        monkeypatch.setattr(Path, "rename", locked)
+        with pytest.raises(LegacyDataError, match="Stop any running `prwb serve`"):
+            adopt_legacy_data_dir()
+
+
 class TestServices:
     def test_build_services_starts_without_keys(self, tmp_path: Path) -> None:
         services = build_services(Settings(data_dir=tmp_path / "data"))
-        assert (tmp_path / "data" / "prwb.sqlite3").is_file()
+        assert (tmp_path / "data" / "assay.sqlite3").is_file()
         assert (
             services.mirror_path("Acme", "Shop")
             == tmp_path / "data" / "mirrors" / "acme" / "shop.git"
@@ -118,10 +191,10 @@ class TestLogging:
         saved = list(root.handlers), root.level
         try:
             configure_logging(tmp_path / "logs")
-            logging.getLogger("prwb.test").warning("leak %s", GH_TOKEN)
+            logging.getLogger("assay.test").warning("leak %s", GH_TOKEN)
             for handler in root.handlers:
                 handler.flush()
-            text = (tmp_path / "logs" / "prwb.log").read_text(encoding="utf-8")
+            text = (tmp_path / "logs" / "assay.log").read_text(encoding="utf-8")
             assert "leak [REDACTED GitHub token]" in text
             assert GH_TOKEN not in text
         finally:
@@ -142,6 +215,6 @@ def test_lifespan_hooks_run(tmp_path: Path) -> None:
         lifespan_hooks=(lambda: calls.append("start"), lambda: calls.append("stop")),
     )
     with TestClient(app) as client:
-        assert client.get("/api/session", headers={"x-prwb-token": "t"}).status_code == 200
+        assert client.get("/api/session", headers={"x-assay-token": "t"}).status_code == 200
         assert calls == ["start"]
     assert calls == ["start", "stop"]

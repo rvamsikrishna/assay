@@ -35,7 +35,7 @@ export function App() {
             navigate("/");
           }}
         >
-          PR Review Workbench
+          Assay
         </a>
         <nav className="app-nav">
           <a

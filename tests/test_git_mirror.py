@@ -4,9 +4,9 @@ from pathlib import Path
 
 import pytest
 
-from prwb.git.diff_parse import FileStatus
-from prwb.git.mirror import Mirror, MirrorError, check_branch, check_sha
-from prwb.git.runner import GitError, git_text, redact, run_git, token_auth_env
+from assay.git.diff_parse import FileStatus
+from assay.git.mirror import Mirror, MirrorError, check_branch, check_sha
+from assay.git.runner import GitError, git_text, redact, run_git, token_auth_env
 from tests.gitutil import WorkRepo
 
 
@@ -75,8 +75,8 @@ class TestMirror:
         remote.repo.git("update-ref", "refs/pull/7/head", remote.main_sha)
         mirror.fetch_pull(7, "main")
         refs = git_text(["for-each-ref", "--format=%(refname) %(objectname)"], git_dir=mirror.path)
-        assert f"refs/prwb/snapshots/{remote.head_sha} {remote.head_sha}" in refs
-        assert f"refs/prwb/pull/7/head {remote.main_sha}" in refs
+        assert f"refs/assay/snapshots/{remote.head_sha} {remote.head_sha}" in refs
+        assert f"refs/assay/pull/7/head {remote.main_sha}" in refs
         run_git(["gc", "--prune=now", "--quiet"], git_dir=mirror.path)
         assert mirror.has_commit(remote.head_sha)
 
@@ -181,11 +181,11 @@ class TestRunner:
     def test_env_reaches_git(self, tmp_path: Path) -> None:
         WorkRepo(tmp_path / "r")
         out = git_text(
-            ["config", "--get", "prwb.test"],
+            ["config", "--get", "assay.test"],
             cwd=tmp_path / "r",
             env={
                 "GIT_CONFIG_COUNT": "1",
-                "GIT_CONFIG_KEY_0": "prwb.test",
+                "GIT_CONFIG_KEY_0": "assay.test",
                 "GIT_CONFIG_VALUE_0": "yes",
             },
         )

@@ -18,10 +18,10 @@ from typing import Any
 import uvicorn
 from fastapi.routing import APIRoute
 
-from prwb.config import default_static_dir
-from prwb.jobs import Worker
-from prwb.web.app import create_app
-from prwb.web.security import SecurityConfig
+from assay.config import default_static_dir
+from assay.jobs import Worker
+from assay.web.app import create_app
+from assay.web.security import SecurityConfig
 from tests.fakes import FakePull
 from tests.gitutil import WorkRepo
 from tests.harness import Harness, Scenario

@@ -81,7 +81,7 @@ export function IntakeForm({ version }: { version: number }) {
       <p className="muted small">
         {data.owners.length > 0
           ? `Searched with your read token for ${data.owners.join(", ")}; PRs under other owners are skipped.`
-          : "No GitHub read token is set up yet: run uv run prwb secrets setup."}
+          : "No GitHub read token is set up yet: run uv run assay secrets setup."}
       </p>
       {data.status && <p className="small">{intakeSummary(data.status)}</p>}
       {data.status?.errors.map((error) => (

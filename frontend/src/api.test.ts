@@ -23,7 +23,7 @@ describe("token handling", () => {
   it("reads the token from the meta tag", () => {
     const doc = document.implementation.createHTMLDocument("t");
     const meta = doc.createElement("meta");
-    meta.name = "prwb-token";
+    meta.name = "assay-token";
     meta.content = "abc";
     doc.head.append(meta);
     expect(readToken(doc)).toBe("abc");
@@ -37,7 +37,7 @@ describe("token handling", () => {
     const [url, init = {}] = fetchMock.mock.calls[0] ?? [""];
     expect(url).toBe("/api/prs");
     expect(init.method).toBe("POST");
-    expect(init.headers).toEqual({ "x-prwb-token": "secret-token", "content-type": "application/json" });
+    expect(init.headers).toEqual({ "x-assay-token": "secret-token", "content-type": "application/json" });
     expect(init.body).toBe(JSON.stringify({ urls: ["https://github.com/o/r/pull/1"] }));
   });
 
@@ -92,7 +92,7 @@ describe("Markdown export", () => {
     vi.stubGlobal("fetch", fn);
     expect(await api.exportMarkdown(1)).toEqual({ filename: "acme-shop-1-review.md", text: "# Title\n" });
     expect(fn.mock.calls[0]?.[0]).toBe("/api/prs/1/export.md");
-    expect(fn.mock.calls[0]?.[1]).toEqual({ headers: { "x-prwb-token": "t" } });
+    expect(fn.mock.calls[0]?.[1]).toEqual({ headers: { "x-assay-token": "t" } });
   });
 
   it("falls back to a plain name and raises API errors", async () => {

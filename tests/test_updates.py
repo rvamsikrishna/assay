@@ -9,17 +9,17 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import select, update
 
-from prwb.app_settings import save_updates_settings, updates_settings
-from prwb.db.engine import session_scope
-from prwb.db.models import Job, JobStatus, MyStatus, PullRequest
-from prwb.git.mirror import parse_range_diff
-from prwb.github.rest import CACHE_HIT_HEADER, EtagCache, GitHubRest
-from prwb.github.urls import parse_pr_ref
-from prwb.jobs import DEFAULT_HANDLERS, claim_next, run_job
-from prwb.pipeline import analysis as analysis_module
-from prwb.pipeline.analysis import ANALYSE_JOB, get_or_create_pr, queue_analysis, run_analysis
-from prwb.services import Services
-from prwb.updates import (
+from assay.app_settings import save_updates_settings, updates_settings
+from assay.db.engine import session_scope
+from assay.db.models import Job, JobStatus, MyStatus, PullRequest
+from assay.git.mirror import parse_range_diff
+from assay.github.rest import CACHE_HIT_HEADER, EtagCache, GitHubRest
+from assay.github.urls import parse_pr_ref
+from assay.jobs import DEFAULT_HANDLERS, claim_next, run_job
+from assay.pipeline import analysis as analysis_module
+from assay.pipeline.analysis import ANALYSE_JOB, get_or_create_pr, queue_analysis, run_analysis
+from assay.services import Services
+from assay.updates import (
     CHECK_JOB,
     UpdatePoller,
     changed_paths,
@@ -28,8 +28,8 @@ from prwb.updates import (
     prs_to_check,
     queue_check,
 )
-from prwb.web.app import create_app
-from prwb.web.security import SecurityConfig
+from assay.web.app import create_app
+from assay.web.security import SecurityConfig
 from tests.fakes import API
 from tests.harness import HEAD_API, NUMBER, READ_TOKEN, Harness
 
@@ -496,7 +496,7 @@ class TestSettings:
 def client(h: Harness) -> TestClient:
     config = SecurityConfig(TOKEN, frozenset({"testserver"}), frozenset({ORIGIN}))
     app = create_app(h.services, config, static_dir=None)
-    return TestClient(app, headers={"x-prwb-token": TOKEN, "origin": ORIGIN})
+    return TestClient(app, headers={"x-assay-token": TOKEN, "origin": ORIGIN})
 
 
 class TestApi:

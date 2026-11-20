@@ -1,4 +1,4 @@
-// Shapes returned by the backend (src/prwb/web/views.py and api.py).
+// Shapes returned by the backend (src/assay/web/views.py and api.py).
 
 export type Severity = "critical" | "high" | "medium" | "low" | "nit";
 export type Confidence = "confirmed" | "likely" | "speculative";
@@ -32,7 +32,7 @@ export interface RunView {
 export type UpdateKind = "new_commits" | "force_push" | "retargeted";
 export type RangeDiffCounts = Record<"unchanged" | "changed" | "added" | "removed", number>;
 
-/** What changed on GitHub since the last finished analysis (src/prwb/updates.py). */
+/** What changed on GitHub since the last finished analysis (src/assay/updates.py). */
 export interface PrUpdate {
   kind: UpdateKind;
   from_head: string;
@@ -361,7 +361,7 @@ export interface DiagramEdge {
   inferred: boolean;
 }
 
-/** The flow diagram (src/prwb/pipeline/diagram.py). */
+/** The flow diagram (src/assay/pipeline/diagram.py). */
 export interface DiagramView {
   applicable: boolean;
   reason: string;
@@ -371,7 +371,7 @@ export interface DiagramView {
   dropped: { nodes?: number; edges?: number; locations?: number; statuses?: number };
 }
 
-/** "Don't raise this here again" (src/prwb/rules.py). */
+/** "Don't raise this here again" (src/assay/rules.py). */
 export interface DismissalRuleView {
   id: number;
   /** owner/name, or null for every repository. */
@@ -551,7 +551,7 @@ export interface PrDetail {
       generated?: Record<string, string>;
       size?: string;
       ci_status?: string | null;
-      /** What CI reported on the analysed commit (src/prwb/github/ci.py). */
+      /** What CI reported on the analysed commit (src/assay/github/ci.py). */
       ci?: CiReport | null;
       linked_issues?: LinkedIssue[];
       linked_issues_problem?: string | null;
@@ -578,7 +578,7 @@ export interface PrDetail {
     comment_count: number;
     /** Comments whose lines changed in later commits. */
     outdated_count: number;
-    /** What happened to each comment since it was posted (src/prwb/outcomes.py). */
+    /** What happened to each comment since it was posted (src/assay/outcomes.py). */
     comments?: PostedCommentView[];
   }[];
 }

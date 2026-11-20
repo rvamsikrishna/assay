@@ -8,12 +8,12 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from prwb.analysis.secret_scan import mask_secrets
-from prwb.config import Settings
-from prwb.db.engine import make_engine, make_session_factory, migrate
-from prwb.github.rest import GitHubRest
-from prwb.llm.gateway import LlmGateway
-from prwb.services import ChangeFeed, Services
+from assay.analysis.secret_scan import mask_secrets
+from assay.config import Settings
+from assay.db.engine import make_engine, make_session_factory, migrate
+from assay.github.rest import GitHubRest
+from assay.llm.gateway import LlmGateway
+from assay.services import ChangeFeed, Services
 from tests.fakes import FakeGitHub, FakePull
 from tests.gitutil import WorkRepo
 from tests.llm_fake import FakeAnthropic, Reply

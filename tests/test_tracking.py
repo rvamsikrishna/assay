@@ -6,13 +6,13 @@ from typing import Any
 import pytest
 from sqlalchemy import select
 
-from prwb.agent_stats import build_report
-from prwb.db.engine import session_scope
-from prwb.db.models import AnalysisRun, AnchorStatus, Finding, FindingState
-from prwb.github.urls import parse_pr_ref
-from prwb.pipeline import tracking
-from prwb.pipeline.analysis import get_or_create_pr, queue_analysis, run_analysis
-from prwb.pipeline.tracking import stage_track
+from assay.agent_stats import build_report
+from assay.db.engine import session_scope
+from assay.db.models import AnalysisRun, AnchorStatus, Finding, FindingState
+from assay.github.urls import parse_pr_ref
+from assay.pipeline import tracking
+from assay.pipeline.analysis import get_or_create_pr, queue_analysis, run_analysis
+from assay.pipeline.tracking import stage_track
 from tests.harness import (
     HEAD_API,
     LEAKED_TOKEN,

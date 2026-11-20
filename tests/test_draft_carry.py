@@ -6,8 +6,8 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 
-from prwb.db.engine import session_scope
-from prwb.db.models import (
+from assay.db.engine import session_scope
+from assay.db.models import (
     AnalysisRun,
     DraftComment,
     DraftOrigin,
@@ -19,14 +19,14 @@ from prwb.db.models import (
     ReviewEvent,
     Side,
 )
-from prwb.git.diff_parse import parse_diff
-from prwb.git.line_map import map_range
-from prwb.github.urls import parse_pr_ref
-from prwb.pipeline.analysis import get_or_create_pr, queue_analysis, run_analysis
-from prwb.pipeline.draft_carry import FILE_LEFT, FINDING_FIXED, LINES_CHANGED
-from prwb.pipeline.drafts import generate_drafts
-from prwb.web.app import create_app
-from prwb.web.security import SecurityConfig
+from assay.git.diff_parse import parse_diff
+from assay.git.line_map import map_range
+from assay.github.urls import parse_pr_ref
+from assay.pipeline.analysis import get_or_create_pr, queue_analysis, run_analysis
+from assay.pipeline.draft_carry import FILE_LEFT, FINDING_FIXED, LINES_CHANGED
+from assay.pipeline.drafts import generate_drafts
+from assay.web.app import create_app
+from assay.web.security import SecurityConfig
 from tests.harness import HEAD_API, MERGED_SQL_TITLE, NUMBER, Harness, security_findings
 from tests.llm_fake import Reply
 
@@ -252,7 +252,7 @@ class TestDraftsFollowTheCommits:
 def client(h: Harness) -> TestClient:
     config = SecurityConfig(TOKEN, frozenset({"testserver"}), frozenset({ORIGIN}))
     app = create_app(h.services, config, static_dir=None)
-    return TestClient(app, headers={"x-prwb-token": TOKEN, "origin": ORIGIN})
+    return TestClient(app, headers={"x-assay-token": TOKEN, "origin": ORIGIN})
 
 
 class TestApi:

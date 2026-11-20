@@ -11,9 +11,9 @@ from typing import Any
 import pytest
 from sqlalchemy import select
 
-from prwb.agent_registry import AgentConfig, agent_at_version, load_agents, sync_builtin_agents
-from prwb.db.engine import session_scope
-from prwb.db.models import (
+from assay.agent_registry import AgentConfig, agent_at_version, load_agents, sync_builtin_agents
+from assay.db.engine import session_scope
+from assay.db.models import (
     Agent,
     AgentRun,
     AgentRunStatus,
@@ -28,10 +28,10 @@ from prwb.db.models import (
     Severity,
     Side,
 )
-from prwb.git.diff_parse import DiffFile, DiffLine, FileStatus, Hunk, LineKind
-from prwb.github.urls import parse_pr_ref
-from prwb.pipeline.analysis import get_or_create_pr, queue_analysis, run_analysis, stage_ingest
-from prwb.pipeline.merge import (
+from assay.git.diff_parse import DiffFile, DiffLine, FileStatus, Hunk, LineKind
+from assay.github.urls import parse_pr_ref
+from assay.pipeline.analysis import get_or_create_pr, queue_analysis, run_analysis, stage_ingest
+from assay.pipeline.merge import (
     Cluster,
     FindingData,
     clusters_from_output,
@@ -39,15 +39,15 @@ from prwb.pipeline.merge import (
     overlap_groups,
     same_fingerprint,
 )
-from prwb.pipeline.specialists import (
+from assay.pipeline.specialists import (
     clear_agent_runs,
     plan_selection,
     run_in_parallel,
     stage_review,
     stage_triage,
 )
-from prwb.review.agents import DEFAULT_AGENTS, REQUIRED_SLUGS, rule_reason
-from prwb.review.schema import MergeOutput
+from assay.review.agents import DEFAULT_AGENTS, REQUIRED_SLUGS, rule_reason
+from assay.review.schema import MergeOutput
 from tests.harness import MERGED_SQL_TITLE, SQL_FIX, Harness, Scenario
 from tests.llm_fake import Reply
 

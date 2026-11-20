@@ -1,4 +1,4 @@
-# PR Review Workbench
+# Assay
 
 A local, single-user pull request review assistant. See [PLAN.md](PLAN.md) for the design and
 [docs/PHASE0.md](docs/PHASE0.md) for what was verified against real GitHub.
@@ -21,17 +21,22 @@ exactly what will be sent, and post one batched review.
 uv sync
 $env:PATH = "C:\ProgramData\nvm\v22.23.5;$env:PATH"
 cd frontend; npm ci; npm run build; cd ..
-uv run prwb secrets setup --owner rvamsikrishna
-uv run prwb secrets check
-uv run prwb serve
+uv run assay secrets setup --owner rvamsikrishna
+uv run assay secrets check
+uv run assay serve
 ```
 
 `serve` opens `http://127.0.0.1:8765/`. Data (database, git mirrors, logs) lives in
-`%LOCALAPPDATA%\prwb`; set `PRWB_DATA_DIR` to use another folder.
+`%LOCALAPPDATA%\assay`; set `ASSAY_DATA_DIR` to use another folder.
+
+The app used to be called `prwb`. The first `assay` command moves `%LOCALAPPDATA%\prwb` to the
+new folder (renaming `prwb.sqlite3` to `assay.sqlite3`), and secrets stored under the old
+service name are copied to the new one the first time they are read. Stop any running
+`prwb serve` first.
 
 ## Secrets
 
-Secrets live in Windows Credential Manager (service name `prwb`), never in a file. `setup`
+Secrets live in Windows Credential Manager (service name `assay`), never in a file. `setup`
 asks for each value with hidden input:
 
 | Secret | What to create |
@@ -44,9 +49,9 @@ A fine-grained token covers one owner. Repos under another user or organisation 
 own pair: run `setup` again with that `--owner`.
 
 ```powershell
-uv run prwb secrets status                              # what is stored, masked
-uv run prwb secrets set github-read --owner <owner>     # set or replace one value
-uv run prwb secrets delete github-write --owner <owner>
+uv run assay secrets status                              # what is stored, masked
+uv run assay secrets set github-read --owner <owner>     # set or replace one value
+uv run assay secrets delete github-write --owner <owner>
 ```
 
 ## Model: an API key or your own Claude Code
@@ -80,8 +85,8 @@ It is off by default, and it calls the Anthropic API itself, so it needs the API
 the app uses your Claude Code. To use it:
 
 ```powershell
-uv run prwb pr-agent install   # PR-Agent 0.50.0 in its own environment under the data folder
-uv run prwb pr-agent status
+uv run assay pr-agent install   # PR-Agent 0.50.0 in its own environment under the data folder
+uv run assay pr-agent status
 ```
 
 Then enable "PR-Agent baseline" on the Agents page. It reviews the same masked diff as the

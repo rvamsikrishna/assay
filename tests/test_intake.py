@@ -7,24 +7,24 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 
-from prwb.app_settings import (
+from assay.app_settings import (
     MAX_INTAKE_REPOS,
     SettingsError,
     intake_settings,
     intake_status,
     save_intake_settings,
 )
-from prwb.db.engine import session_scope
-from prwb.db.models import AnalysisRun, Job, JobStatus, MyStatus, PullRequest
-from prwb.github.rest import GitHubRest
-from prwb.github.urls import parse_pr_ref
-from prwb.intake import MAX_NEW_PER_CHECK, QUERY, take_in
-from prwb.jobs import DEFAULT_HANDLERS, claim_next, run_job
-from prwb.pipeline.analysis import ANALYSE_JOB, get_or_create_pr
-from prwb.secrets import SecretMissingError
-from prwb.updates import CHECK_JOB, queue_check
-from prwb.web.app import create_app
-from prwb.web.security import SecurityConfig
+from assay.db.engine import session_scope
+from assay.db.models import AnalysisRun, Job, JobStatus, MyStatus, PullRequest
+from assay.github.rest import GitHubRest
+from assay.github.urls import parse_pr_ref
+from assay.intake import MAX_NEW_PER_CHECK, QUERY, take_in
+from assay.jobs import DEFAULT_HANDLERS, claim_next, run_job
+from assay.pipeline.analysis import ANALYSE_JOB, get_or_create_pr
+from assay.secrets import SecretMissingError
+from assay.updates import CHECK_JOB, queue_check
+from assay.web.app import create_app
+from assay.web.security import SecurityConfig
 from tests.harness import NUMBER, OWNER, READ_TOKEN, REPO, Harness
 
 TOKEN = "t" * 43
@@ -176,7 +176,9 @@ class TestTakeIn:
         _turn_on(h)
         status = take_in(h.services)
         assert status is not None
-        assert status["errors"] == ["no GitHub read token is set up: run uv run prwb secrets setup"]
+        assert status["errors"] == [
+            "no GitHub read token is set up: run uv run assay secrets setup"
+        ]
 
     def test_unparseable_items_are_ignored(self, h: Harness) -> None:
         _turn_on(h)
@@ -246,7 +248,7 @@ class TestSettings:
 def client(h: Harness) -> TestClient:
     config = SecurityConfig(TOKEN, frozenset({"testserver"}), frozenset({ORIGIN}))
     app = create_app(h.services, config, static_dir=None)
-    return TestClient(app, headers={"x-prwb-token": TOKEN, "origin": ORIGIN})
+    return TestClient(app, headers={"x-assay-token": TOKEN, "origin": ORIGIN})
 
 
 class TestApi:

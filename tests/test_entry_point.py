@@ -7,10 +7,10 @@ import pytest
 
 
 def test_installed_command_runs() -> None:
-    """The `prwb` console script is installed and starts without touching secrets."""
-    exe = shutil.which("prwb")
+    """The `assay` console script is installed and starts without touching secrets."""
+    exe = shutil.which("assay")
     if exe is None:
-        pytest.fail("prwb console script is not installed; run `uv sync`")
+        pytest.fail("assay console script is not installed; run `uv sync`")
     result = subprocess.run(  # noqa: S603 - fixed arguments, resolved path
         [exe, "secrets", "--help"], capture_output=True, text=True, check=False, timeout=60
     )

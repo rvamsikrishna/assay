@@ -1,0 +1,191 @@
+"""Helpers shared by the pipeline stages."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from assay.analysis.context_pack import (
+    ContextPack,
+    PackExtras,
+    PrDescription,
+    build_context_pack,
+)
+from assay.analysis.conventions import read_conventions
+from assay.db.models import AnalysisRun, KnowledgeNote, PrSnapshot, PullRequest, Repo, RunStatus
+from assay.git.diff_parse import DiffFile, DiffSide
+from assay.git.mirror import Mirror
+from assay.github.urls import PrRef
+from assay.review.anchor import split_lines
+from assay.services import Services
+
+
+class PipelineError(Exception):
+    pass
+
+
+@dataclass(frozen=True)
+class SnapshotView:
+    """A detached copy of what a stage needs, so no session stays open during network calls."""
+
+    pr_id: int
+    repo_id: int
+    repo_owner: str
+    repo_name: str
+    remote_url: str
+    instructions: str
+    number: int
+    title: str
+    body: str
+    author: str
+    base_ref: str
+    head_ref: str
+    snapshot_id: int
+    head_sha: str
+    merge_base_sha: str
+    files: list[DiffFile]
+    # References outside the diff to changed symbols, found at ingest (analysis.call_sites).
+    call_sites: list[dict[str, Any]] = field(default_factory=list)
+    # CI results and linked issues read at ingest (github.ci), as stored in the signals.
+    ci: dict[str, Any] | None = None
+    linked_issues: list[dict[str, Any]] = field(default_factory=list)
+    linked_issues_problem: str | None = None
+
+    @property
+    def full_name(self) -> str:
+        return f"{self.repo_owner}/{self.repo_name}"
+
+    @property
+    def ref(self) -> PrRef:
+        return PrRef(self.repo_owner, self.repo_name, self.number)
+
+    @property
+    def files_by_path(self) -> dict[str, DiffFile]:
+        return {f.path: f for f in self.files}
+
+
+def load_snapshot_view(session: Session, snapshot_id: int) -> SnapshotView:
+    snapshot = session.get(PrSnapshot, snapshot_id)
+    if snapshot is None:
+        raise PipelineError(f"snapshot {snapshot_id} not found")
+    pr: PullRequest = snapshot.pull_request
+    repo: Repo = pr.repo
+    return SnapshotView(
+        pr_id=pr.id,
+        repo_id=repo.id,
+        repo_owner=repo.owner,
+        repo_name=repo.name,
+        remote_url=repo.remote_url,
+        instructions=repo.instructions,
+        number=pr.number,
+        title=pr.title,
+        body=pr.body,
+        author=pr.author,
+        base_ref=pr.base_ref,
+        head_ref=pr.head_ref,
+        snapshot_id=snapshot.id,
+        head_sha=snapshot.head_sha,
+        merge_base_sha=snapshot.merge_base_sha,
+        files=[DiffFile.from_json(f) for f in snapshot.files],
+        call_sites=list(snapshot.signals.get("call_sites", [])),
+        ci=snapshot.signals.get("ci"),
+        linked_issues=list(snapshot.signals.get("linked_issues", [])),
+        linked_issues_problem=snapshot.signals.get("linked_issues_problem"),
+    )
+
+
+def local_mirror(services: Services, view: SnapshotView) -> Mirror:
+    return services.mirror(view.repo_owner, view.repo_name, view.remote_url)
+
+
+class LineReader:
+    """Cached file lines at the head (RIGHT) or merge base (LEFT)."""
+
+    def __init__(self, mirror: Mirror, view: SnapshotView) -> None:
+        self._mirror = mirror
+        self._view = view
+        self._cache: dict[tuple[DiffSide, str], list[str] | None] = {}
+
+    def __call__(self, side: DiffSide, path: str) -> list[str] | None:
+        key = (side, path)
+        if key not in self._cache:
+            sha = self._view.head_sha if side is DiffSide.RIGHT else self._view.merge_base_sha
+            content = self._mirror.read_file(sha, path)
+            self._cache[key] = split_lines(content) if content is not None else None
+        return self._cache[key]
+
+
+def knowledge_for(session: Session, repo_id: int) -> list[str]:
+    """Workspace notes, then this repository's notes, oldest first: a stable order for caching."""
+    notes = session.scalars(
+        select(KnowledgeNote)
+        .where((KnowledgeNote.repo_id.is_(None)) | (KnowledgeNote.repo_id == repo_id))
+        .order_by(KnowledgeNote.repo_id.is_not(None), KnowledgeNote.id)
+    )
+    return [note.text for note in notes]
+
+
+def context_pack_for(
+    services: Services, view: SnapshotView, review_only: frozenset[str] | None = None
+) -> ContextPack:
+    mirror = local_mirror(services, view)
+    with services.sessions() as session:
+        notes = knowledge_for(session, view.repo_id)
+    conventions = read_conventions(lambda path: mirror.read_file(view.merge_base_sha, path))
+    return build_context_pack(
+        PrDescription(
+            title=view.title,
+            body=view.body,
+            author=view.author,
+            base_ref=view.base_ref,
+            head_ref=view.head_ref,
+            repo_full_name=view.full_name,
+        ),
+        view.files,
+        lambda path: mirror.read_file(view.head_sha, path),
+        PackExtras(
+            repo_instructions=view.instructions,
+            knowledge_notes=notes,
+            conventions=conventions,
+            call_sites=view.call_sites,
+            ci=view.ci,
+            linked_issues=view.linked_issues,
+            linked_issues_problem=view.linked_issues_problem,
+        ),
+        max_chars=services.settings.max_context_chars,
+        review_only=review_only,
+    )
+
+
+def mirror_seed(repo: Repo) -> Path | None:
+    return Path(repo.local_clone_path) if repo.local_clone_path else None
+
+
+def latest_run(session: Session, pr_id: int, *, done_only: bool = False) -> AnalysisRun | None:
+    query = select(AnalysisRun).where(AnalysisRun.pr_id == pr_id)
+    if done_only:
+        query = query.where(AnalysisRun.status == RunStatus.DONE)
+    return session.scalar(query.order_by(AnalysisRun.id.desc()).limit(1))
+
+
+def latest_snapshot(session: Session, pr_id: int) -> PrSnapshot | None:
+    return session.scalar(
+        select(PrSnapshot).where(PrSnapshot.pr_id == pr_id).order_by(PrSnapshot.id.desc()).limit(1)
+    )
+
+
+def review_snapshot(session: Session, pr_id: int) -> PrSnapshot | None:
+    """The snapshot everything the user sees and posts belongs to.
+
+    That is the snapshot of the latest finished analysis, so a re-analysis in progress does not
+    swap the diff and drafts under the user (posting uses the same rule). Before any analysis has
+    finished, the newest snapshot, so the diff can be read early.
+    """
+    done = latest_run(session, pr_id, done_only=True)
+    if done is not None and done.snapshot_id is not None:
+        return session.get(PrSnapshot, done.snapshot_id)
+    return latest_snapshot(session, pr_id)

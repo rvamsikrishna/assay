@@ -6,10 +6,10 @@ import anthropic
 import httpx2
 import pytest
 
-from prwb import secrets, secrets_check
-from prwb.config import DEFAULT_MODELS
-from prwb.secrets import SecretKind, SecretRef
-from prwb.secrets_check import CheckResult
+from assay import secrets, secrets_check
+from assay.config import DEFAULT_MODELS
+from assay.secrets import SecretKind, SecretRef
+from assay.secrets_check import CheckResult
 from tests.conftest import ANTHROPIC_KEY, READ_TOKEN, WRITE_TOKEN
 
 Handler = Callable[[httpx2.Request], httpx2.Response]

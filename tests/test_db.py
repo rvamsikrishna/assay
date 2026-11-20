@@ -12,15 +12,15 @@ from sqlalchemy import Connection, MetaData, Table, inspect, text
 from sqlalchemy.exc import IntegrityError, StatementError
 from sqlalchemy.orm import Session, sessionmaker
 
-from prwb.db.engine import (
+from assay.db.engine import (
     alembic_config,
     make_engine,
     make_session_factory,
     migrate,
     session_scope,
 )
-from prwb.db.models import Base, MyStatus, PullRequest, Repo
-from prwb.db.types import UTCDateTime
+from assay.db.models import Base, MyStatus, PullRequest, Repo
+from assay.db.types import UTCDateTime
 
 
 def test_migrations_match_models(tmp_path: Path) -> None:

@@ -480,23 +480,23 @@ test.describe.serial("review a pull request end to end", () => {
     await page.goto("/");
     const results = await page.evaluate(async () => {
       const noToken = await fetch("/api/prs");
-      const token = document.querySelector<HTMLMetaElement>('meta[name="prwb-token"]')?.content ?? "";
-      const withToken = await fetch("/api/prs", { headers: { "x-prwb-token": token } });
+      const token = document.querySelector<HTMLMetaElement>('meta[name="assay-token"]')?.content ?? "";
+      const withToken = await fetch("/api/prs", { headers: { "x-assay-token": token } });
       return { noToken: noToken.status, withToken: withToken.status };
     });
     expect(results).toEqual({ noToken: 401, withToken: 200 });
 
     // Even with the right token, a state change from another origin is refused.
     const token = await page.evaluate(
-      () => document.querySelector<HTMLMetaElement>('meta[name="prwb-token"]')?.content ?? "",
+      () => document.querySelector<HTMLMetaElement>('meta[name="assay-token"]')?.content ?? "",
     );
     const crossOrigin = await page.request.post("/api/prs", {
-      headers: { "x-prwb-token": token, origin: "https://evil.example.com" },
+      headers: { "x-assay-token": token, origin: "https://evil.example.com" },
       data: { urls: [PR_URL] },
     });
     expect(crossOrigin.status()).toBe(403);
     const sameOrigin = await page.request.post("/api/prs", {
-      headers: { "x-prwb-token": token, origin: "http://127.0.0.1:8790" },
+      headers: { "x-assay-token": token, origin: "http://127.0.0.1:8790" },
       data: { urls: ["not a url"] },
     });
     expect(sameOrigin.status()).toBe(200);

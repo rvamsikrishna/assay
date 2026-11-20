@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 from sqlalchemy import select
 
-from prwb.analysis.call_sites import (
+from assay.analysis.call_sites import (
     HITS_PER_SYMBOL,
     MAX_RENDERED_CHARS,
     TOO_COMMON,
@@ -16,13 +16,13 @@ from prwb.analysis.call_sites import (
     find_call_sites,
     render,
 )
-from prwb.analysis.context_pack import PrDescription, build_context_pack
-from prwb.db.engine import session_scope
-from prwb.db.models import PrSnapshot
-from prwb.git.diff_parse import parse_diff
-from prwb.git.mirror import GrepHit, Mirror, MirrorError
-from prwb.github.urls import parse_pr_ref
-from prwb.pipeline.analysis import get_or_create_pr, queue_analysis, run_analysis
+from assay.analysis.context_pack import PrDescription, build_context_pack
+from assay.db.engine import session_scope
+from assay.db.models import PrSnapshot
+from assay.git.diff_parse import parse_diff
+from assay.git.mirror import GrepHit, Mirror, MirrorError
+from assay.github.urls import parse_pr_ref
+from assay.pipeline.analysis import get_or_create_pr, queue_analysis, run_analysis
 from tests.gitutil import WorkRepo
 from tests.harness import Harness, Scenario
 
@@ -234,7 +234,7 @@ def test_grep_whole_words(tmp_path: Path) -> None:
     head = work.commit()
     mirror = Mirror(tmp_path / "m.git", str(work.path))
     mirror.ensure()
-    from prwb.git.runner import run_git  # noqa: PLC0415
+    from assay.git.runner import run_git  # noqa: PLC0415
 
     run_git(["fetch", "--quiet", str(work.path), "+refs/heads/*:refs/heads/*"], git_dir=mirror.path)
     hits, _ = mirror.grep(head, "list_orders", word=True)
