@@ -23,12 +23,31 @@ describe("ModelsForm", () => {
     render(<ModelsForm version={0} />);
     const verifier = await screen.findByLabelText("Verification model");
     expect(verifier).toHaveValue("claude-sonnet-5-5");
-    expect(screen.getByLabelText("Small tasks model")).toHaveAttribute("placeholder", "default: claude-haiku-5-5");
-    await user.clear(verifier);
-    await user.type(screen.getByLabelText("Reviewers model"), "claude-opus-5");
+    const small = screen.getByLabelText("Small tasks model");
+    expect(small).toHaveValue("");
+    expect(screen.getByRole("option", { name: "Default · claude-haiku-5-5" })).toBeInTheDocument();
+    // Back to the default, and a model that is not in the list, typed.
+    await user.selectOptions(verifier, "");
+    await user.selectOptions(screen.getByLabelText("Reviewers model"), "__other");
+    await user.type(screen.getByLabelText("Reviewers model ID"), "claude-opus-5");
     await user.click(screen.getByRole("button", { name: "Save models" }));
     expect(save).toHaveBeenCalledWith({ small: null, specialist: "claude-opus-5", verifier: null });
     expect(await screen.findByRole("status")).toHaveTextContent("Saved.");
+  });
+
+  it("shows a typed model as Other, and a model equal to its default as Default", async () => {
+    vi.spyOn(modelsApi, "get").mockResolvedValue({
+      ...VIEW,
+      roles: {
+        ...VIEW.roles,
+        small: { model: "claude-haiku-5-5", default: "claude-haiku-5-5", chosen: true },
+        specialist: { model: "claude-sonnet-4-9", default: "claude-sonnet-5-5", chosen: true },
+      },
+    });
+    render(<ModelsForm version={0} />);
+    expect(await screen.findByLabelText("Small tasks model")).toHaveValue("");
+    expect(screen.getByLabelText("Reviewers model")).toHaveValue("__other");
+    expect(screen.getByLabelText("Reviewers model ID")).toHaveValue("claude-sonnet-4-9");
   });
 
   it("shows a refusal and a failure to load", async () => {

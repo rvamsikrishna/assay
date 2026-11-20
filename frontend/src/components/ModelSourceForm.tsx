@@ -4,6 +4,36 @@ import { modelSourceApi } from "../api";
 import { errorMessage } from "../lib/format";
 import { useResource } from "../lib/hooks";
 import type { ModelSource } from "../types";
+import { Icon, type IconName } from "./Icon";
+
+interface Choice {
+  source: ModelSource["source"];
+  icon: IconName;
+  title: string;
+  what: string;
+  status: (data: ModelSource) => { ok: boolean; text: string };
+}
+
+const CHOICES: readonly Choice[] = [
+  {
+    source: "claude_code",
+    icon: "monitor",
+    title: "My Claude Code",
+    what: "Your installed Claude Code, signed in with your own Claude plan. Calls count against your plan's usage limits; costs shown are Claude Code's estimates.",
+    status: (data) =>
+      data.claude_code_found ? { ok: true, text: "Found" } : { ok: false, text: "Not found on PATH" },
+  },
+  {
+    source: "api",
+    icon: "lock",
+    title: "An Anthropic API key",
+    what: "Billed per call to that key, at API prices.",
+    status: (data) =>
+      data.api_key_set
+        ? { ok: true, text: "Key set" }
+        : { ok: false, text: "Not set: add it under Credentials below" },
+  },
+];
 
 /** Where model requests go: the user's Anthropic API key, or their own Claude Code. */
 export function ModelSourceForm({ version }: { version: number }) {
@@ -17,6 +47,7 @@ export function ModelSourceForm({ version }: { version: number }) {
 
   const choose = (source: ModelSource["source"]): void => {
     setStatus(null);
+    setResults([]);
     modelSourceApi.save(source).then(current.reload, (err: unknown) => {
       setStatus(errorMessage(err));
     });
@@ -42,36 +73,48 @@ export function ModelSourceForm({ version }: { version: number }) {
   };
 
   return (
-    <div className="model-source">
-      <fieldset>
-        <legend>Send model requests through</legend>
-        <label>
-          <input type="radio" name="model-source" checked={data.source === "api"} onChange={() => { choose("api"); }} /> An
-          Anthropic API key{" "}
-          <span className="muted small">
-            {data.api_key_set ? "(set)" : "(not set: add it under Credentials below)"} Billed per call to that key.
-          </span>
-        </label>
-        <label>
-          <input
-            type="radio"
-            name="model-source"
-            checked={data.source === "claude_code"}
-            onChange={() => {
-              choose("claude_code");
-            }}
-          />{" "}
-          My Claude Code{" "}
-          <span className="muted small">
-            {data.claude_code_found ? "(found)" : "(not found on PATH)"} Your installed Claude Code, signed in with your own
-            Claude plan. Calls count against your plan's usage limits; costs shown are Claude Code's estimates.
-          </span>
-        </label>
+    <div className="stack model-source">
+      <fieldset className="choice-group">
+        <legend className="small sub">Send model requests through</legend>
+        {CHOICES.map((choice) => {
+          const selected = data.source === choice.source;
+          const state = choice.status(data);
+          return (
+            <label key={choice.source} className={`choice-card${selected ? " is-selected" : ""}`}>
+              <input
+                type="radio"
+                name="model-source"
+                className="choice-input"
+                checked={selected}
+                onChange={() => {
+                  choose(choice.source);
+                }}
+              />
+              <span className="choice-icon">
+                <Icon name={choice.icon} />
+              </span>
+              <span className="stack choice-body">
+                <span className="row wrap choice-head">
+                  <b>{choice.title}</b>
+                  <span className={`choice-status ${state.ok ? "is-ok" : "is-missing"}`}>
+                    <Icon name={state.ok ? "check" : "info"} size="sm" />
+                    {state.text}
+                  </span>
+                </span>
+                <span className="small sub">{choice.what}</span>
+              </span>
+              <span className="choice-mark" aria-hidden="true">
+                {selected && <Icon name="check" size="sm" />}
+              </span>
+            </label>
+          );
+        })}
       </fieldset>
-      <div className="actions">
-        <button type="button" onClick={test} disabled={testing}>
+      <div className="row wrap model-test">
+        <button type="button" className="btn btn-sm" onClick={test} disabled={testing}>
           {testing ? "Testing…" : "Test"}
         </button>
+        <span className="xs muted">A tiny call to each model the app uses.</span>
         {status && (
           <span className="small" role="status">
             {status}
@@ -79,11 +122,11 @@ export function ModelSourceForm({ version }: { version: number }) {
         )}
       </div>
       {results.length > 0 && (
-        <ul className="small" aria-label="Models tested">
+        <ul className="stack model-results" aria-label="Models tested">
           {results.map((r) => (
-            <li key={r.model}>
-              <span className="mono">{r.model}</span>:{" "}
-              {r.ok ? <span className="ok">working</span> : <span className="error">{r.error ?? "failed"}</span>}
+            <li key={r.model} className={`row small ${r.ok ? "state-ok" : "state-error"}`}>
+              <Icon name={r.ok ? "check" : "x-circle"} size="sm" />
+              <span className="mono">{r.model}</span>: {r.ok ? "working" : (r.error ?? "failed")}
             </li>
           ))}
         </ul>
