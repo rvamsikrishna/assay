@@ -4,6 +4,7 @@ export type Severity = "critical" | "high" | "medium" | "low" | "nit";
 export type Confidence = "confirmed" | "likely" | "speculative";
 export type Side = "LEFT" | "RIGHT";
 export type Verdict = "needs_changes" | "careful_look" | "safe";
+export type Priority = "urgent" | "high" | "normal" | "low";
 export type ReviewEvent = "COMMENT" | "APPROVE" | "REQUEST_CHANGES";
 
 export interface RunView {
@@ -65,6 +66,9 @@ export interface PrSummary {
   state: string;
   draft: boolean;
   my_status: string;
+  priority: Priority;
+  /** The day you mean to have reviewed it by, YYYY-MM-DD. */
+  due_on: string | null;
   verdict: Verdict | null;
   severity_counts: Partial<Record<Severity, number>>;
   /** 0-100, rule-based; null until analysed. */

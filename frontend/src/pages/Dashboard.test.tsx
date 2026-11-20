@@ -6,6 +6,7 @@ import { api, updatesApi } from "../api";
 import * as hooks from "../lib/hooks";
 import { makeDetail, makeUpdate } from "../test-fixtures";
 import type { PrSummary, RunView } from "../types";
+import { localToday } from "../lib/prList";
 import { Dashboard } from "./Dashboard";
 
 const base: PrSummary = { ...makeDetail().pr, run: makeDetail().done_run };
@@ -133,6 +134,38 @@ describe("Dashboard", () => {
     expect(medium).toHaveAttribute("href", "/prs/4?severity=medium");
     await user.click(within(table).getByRole("link", { name: "1 critical finding: open it" }));
     expect(go).toHaveBeenCalledWith("/prs/4?severity=critical");
+  });
+
+  it("shows your priority and review-by date without editing controls", async () => {
+    vi.spyOn(api, "listPrs").mockResolvedValue([
+      row({ id: 1, title: "Late", priority: "urgent", due_on: "2020-01-01" }),
+      row({ id: 2, title: "Today", priority: "normal", due_on: localToday() }),
+    ]);
+    render(<Dashboard version={0} />);
+    const table = await screen.findByRole("table", { name: "Pull requests" });
+    expect(within(table).getByText("Urgent")).toHaveClass("priority-urgent");
+    expect(within(table).getByText(/^overdue since/)).toHaveClass("due-overdue");
+    expect(within(table).getByText("due today")).toHaveClass("due-today");
+    expect(within(table).queryByRole("combobox", { name: /Priority/ })).toBeNull();
+    expect(table.querySelector('input[type="date"]')).toBeNull();
+  });
+
+  it("sorts by priority from its column header", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api, "listPrs").mockResolvedValue([
+      row({ id: 1, title: "Risky", risk_score: 90, priority: "low" }),
+      row({ id: 2, title: "Wanted", risk_score: 10, priority: "urgent" }),
+    ]);
+    render(<Dashboard version={0} />);
+    const titles = async () =>
+      within(await screen.findByRole("table", { name: "Pull requests" }))
+        .getAllByRole("link")
+        .filter((a) => a.classList.contains("pr-link"))
+        .map((a) => a.textContent);
+    expect(await titles()).toEqual(["Risky", "Wanted"]);
+    await user.click(screen.getByRole("button", { name: "Priority" }));
+    expect(await titles()).toEqual(["Wanted", "Risky"]);
+    expect(screen.getByText(/Sorted by your priority/)).toBeInTheDocument();
   });
 
   it("explains an empty list caused by filters", async () => {

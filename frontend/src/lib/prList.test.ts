@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { makeDetail } from "../test-fixtures";
 import type { PrSummary } from "../types";
-import { DEFAULT_FILTERS, DEFAULT_VIEW, matches, parseListView, visiblePrs } from "./prList";
+import { DEFAULT_FILTERS, DEFAULT_VIEW, dueLabel, dueState, localToday, matches, parseListView, visiblePrs } from "./prList";
 
 function pr(overrides: Partial<PrSummary>): PrSummary {
   return { ...makeDetail().pr, ...overrides };
@@ -61,6 +61,18 @@ describe("visiblePrs", () => {
     expect(visiblePrs(items, DEFAULT_FILTERS, "updated").map((p) => p.id)).toEqual([2, 4, 1, 3]);
   });
 
+  it("orders by priority, then the earliest due date, then risk", () => {
+    const ranked = [
+      pr({ id: 1, priority: "low", risk_score: 90 }),
+      pr({ id: 2, priority: "normal", risk_score: 10, due_on: "2026-11-25" }),
+      pr({ id: 3, priority: "urgent", risk_score: 5 }),
+      pr({ id: 4, priority: "normal", risk_score: 80 }),
+      pr({ id: 5, priority: "normal", risk_score: 20, due_on: "2026-11-21" }),
+      pr({ id: 6, priority: "high", risk_score: 40 }),
+    ];
+    expect(visiblePrs(ranked, DEFAULT_FILTERS, "priority").map((p) => p.id)).toEqual([3, 6, 5, 2, 4, 1]);
+  });
+
   it("does not modify its input", () => {
     const copy = [...items];
     visiblePrs(items, DEFAULT_FILTERS, "risk");
@@ -83,5 +95,25 @@ describe("parseListView", () => {
   it("replaces unknown or missing fields one by one", () => {
     const saved = JSON.stringify({ filters: { status: "done", verdict: "maybe", openOnly: "yes" }, sort: "size" });
     expect(parseListView(saved)).toEqual({ filters: { ...DEFAULT_FILTERS, status: "done" }, sort: "risk" });
+  });
+});
+
+describe("dueState", () => {
+  it("compares a due date with today", () => {
+    expect(dueState(null, "2026-11-20")).toBeNull();
+    expect(dueState("2026-11-19", "2026-11-20")).toBe("overdue");
+    expect(dueState("2026-11-20", "2026-11-20")).toBe("today");
+    expect(dueState("2026-11-22", "2026-11-20")).toBe("upcoming");
+  });
+
+  it("says when it is due in words", () => {
+    expect(dueLabel("2026-11-22", "2026-11-20")).toBe("by Sun 22 Nov");
+    expect(dueLabel("2026-11-20", "2026-11-20")).toBe("due today");
+    expect(dueLabel("2026-11-18", "2026-11-20")).toBe("overdue since Wed 18 Nov");
+    expect(dueLabel("2027-01-04", "2026-11-20")).toBe("by Mon 4 Jan 2027");
+  });
+
+  it("formats today in local time", () => {
+    expect(localToday(new Date(2026, 0, 5, 23, 30))).toBe("2026-01-05");
   });
 });

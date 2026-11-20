@@ -1,10 +1,10 @@
 // Filtering and ordering of the dashboard list. Pure functions, so the rules are unit-tested.
 
-import type { PrSummary, Verdict } from "../types";
+import type { Priority, PrSummary, Verdict } from "../types";
 
 export type VerdictFilter = "all" | Verdict | "none";
 export type StatusFilter = "todo" | "all" | "done" | "ignored";
-export type SortKey = "risk" | "updated" | "repo";
+export type SortKey = "risk" | "updated" | "repo" | "priority";
 
 export interface ListFilters {
   text: string;
@@ -45,7 +45,17 @@ export function matches(pr: PrSummary, filters: ListFilters): boolean {
   }
 }
 
+export const PRIORITY_ORDER: readonly Priority[] = ["urgent", "high", "normal", "low"];
+
 function compare(a: PrSummary, b: PrSummary, key: SortKey): number {
+  if (key === "priority") {
+    // Your priority, then the earliest due date (none last), then risk.
+    const byPriority = PRIORITY_ORDER.indexOf(a.priority) - PRIORITY_ORDER.indexOf(b.priority);
+    if (byPriority !== 0) return byPriority;
+    const byDue = (a.due_on ?? "9999").localeCompare(b.due_on ?? "9999");
+    if (byDue !== 0) return byDue;
+    return compare(a, b, "risk");
+  }
   if (key === "risk") {
     // Unscored (still running) PRs go last; ties fall back to the most recent.
     const diff = (b.risk_score ?? -1) - (a.risk_score ?? -1);
@@ -66,7 +76,7 @@ export function visiblePrs(prs: readonly PrSummary[], filters: ListFilters, sort
 const VIEW_KEY = "assay-pr-list";
 const VERDICTS: readonly VerdictFilter[] = ["all", "needs_changes", "careful_look", "safe", "none"];
 const STATUSES: readonly StatusFilter[] = ["todo", "all", "done", "ignored"];
-const SORTS: readonly SortKey[] = ["risk", "updated", "repo"];
+const SORTS: readonly SortKey[] = ["risk", "updated", "repo", "priority"];
 
 export interface ListView {
   filters: ListFilters;
@@ -113,4 +123,36 @@ export function saveListView(view: ListView): void {
   } catch {
     // Storage blocked: the view just won't be remembered.
   }
+}
+
+export type DueState = "overdue" | "today" | "upcoming";
+
+/** Where a due date stands against today (both YYYY-MM-DD, local time). */
+export function dueState(dueOn: string | null, today: string): DueState | null {
+  if (dueOn === null) return null;
+  if (dueOn < today) return "overdue";
+  return dueOn === today ? "today" : "upcoming";
+}
+
+/** "by Fri 22 Nov" (the year only when it is not this year's), "due today", or "overdue since …". */
+export function dueLabel(dueOn: string, today: string): string {
+  const [y = 0, m = 1, d = 1] = dueOn.split("-").map(Number);
+  const day = new Date(y, m - 1, d);
+  const sameYear = dueOn.slice(0, 4) === today.slice(0, 4);
+  const weekday = day.toLocaleDateString("en-GB", { weekday: "short" });
+  const date = day.toLocaleDateString("en-GB", {
+    day: "numeric",
+    month: "short",
+    ...(sameYear ? {} : { year: "numeric" }),
+  });
+  const text = `${weekday} ${date}`;
+  const state = dueState(dueOn, today);
+  if (state === "today") return "due today";
+  return state === "overdue" ? `overdue since ${text}` : `by ${text}`;
+}
+
+/** Today in local time as YYYY-MM-DD, the format of a date input and of due_on. */
+export function localToday(now: Date = new Date()): string {
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
 }

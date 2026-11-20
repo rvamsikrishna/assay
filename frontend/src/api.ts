@@ -21,6 +21,7 @@ import type {
   FileContent,
   PrDetail,
   PrSummary,
+  Priority,
   ReviewEvent,
   ReviewPlanResponse,
   Side,
@@ -119,6 +120,9 @@ export const api = {
   getPr: (id: number) => request<PrDetail>("GET", `/api/prs/${id}`),
   exportMarkdown: (id: number) => requestMarkdown(`/api/prs/${id}/export.md`),
   setStatus: (id: number, myStatus: string) => request<unknown>("PATCH", `/api/prs/${id}`, { my_status: myStatus }),
+  setPriority: (id: number, priority: Priority) => request<unknown>("PATCH", `/api/prs/${id}`, { priority }),
+  /** null clears the date. */
+  setDue: (id: number, dueOn: string | null) => request<unknown>("PATCH", `/api/prs/${id}`, { due_on: dueOn }),
   /** After an earlier analysis, only what changed is reviewed unless `full`. */
   analyse: (id: number, full = false) =>
     request<{ run_id: number }>("POST", `/api/prs/${id}/analyse${full ? "?full=true" : ""}`),

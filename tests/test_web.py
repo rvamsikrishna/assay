@@ -215,11 +215,32 @@ class TestApi:
     def test_status_and_reanalyse(self, client: TestClient, h: Harness) -> None:
         pr_id = _add_and_analyse(client, h)
         assert client.patch(f"/api/prs/{pr_id}", json={"my_status": "ignored"}).json() == {
-            "my_status": "ignored"
+            "my_status": "ignored",
+            "priority": "normal",
+            "due_on": None,
         }
         assert client.patch(f"/api/prs/{pr_id}", json={"my_status": "posted"}).status_code == 422
         run = client.post(f"/api/prs/{pr_id}/analyse").json()
         assert run["run_id"] > 0
+
+    def test_priority_and_due_date(self, client: TestClient, h: Harness) -> None:
+        pr_id = _add_and_analyse(client, h)
+        listed = client.get("/api/prs").json()[0]
+        assert (listed["priority"], listed["due_on"]) == ("normal", None)
+
+        set_both = {"priority": "urgent", "due_on": "2026-11-22"}
+        assert client.patch(f"/api/prs/{pr_id}", json=set_both).json() == {
+            "my_status": "analysed",
+            **set_both,
+        }
+        # Fields left out stay as they are.
+        client.patch(f"/api/prs/{pr_id}", json={"my_status": "in_review"})
+        listed = client.get("/api/prs").json()[0]
+        assert (listed["priority"], listed["due_on"]) == ("urgent", "2026-11-22")
+        # null clears the date; a bad priority or date is refused.
+        assert client.patch(f"/api/prs/{pr_id}", json={"due_on": None}).json()["due_on"] is None
+        assert client.patch(f"/api/prs/{pr_id}", json={"priority": "asap"}).status_code == 422
+        assert client.patch(f"/api/prs/{pr_id}", json={"due_on": "soon"}).status_code == 422
 
     def test_dismiss_finding(self, client: TestClient, h: Harness) -> None:
         pr_id = _add_and_analyse(client, h)

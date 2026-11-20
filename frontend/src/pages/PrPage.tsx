@@ -10,12 +10,14 @@ import { ExportButtons } from "../components/ExportButtons";
 import { Icon } from "../components/Icon";
 import { Markdown } from "../components/Markdown";
 import { Overview } from "../components/Overview";
+import { PriorityFields } from "../components/Priority";
 import { Related } from "../components/Related";
 import { ReviewPanel } from "../components/ReviewPanel";
 import { UpdateNotice } from "../components/UpdateNotice";
 import { inView, SEVERITY_ORDER, verdictTone } from "../lib/format";
 import { navigate, useResource } from "../lib/hooks";
 import { useKeys } from "../lib/keys";
+import { localToday } from "../lib/prList";
 import type { ChatContext, Finding, Severity } from "../types";
 
 // The diagram renderer is large and rarely needed: it loads when the tab is first opened.
@@ -227,6 +229,7 @@ export function PrPage({ prId, version }: { prId: number; version: number }) {
                   </div>
                 </details>
               )}
+              <PriorityFields pr={pr} today={localToday()} onChanged={detail.reload} />
               <div className="row wrap pr-actions">
                 <span className="btn-group">
                   <button type="button" className="btn" onClick={() => void reanalyse()} disabled={working}>

@@ -416,6 +416,21 @@ details > summary::-webkit-details-marker { display: none; }
 .btn-final:hover:not(:disabled) { background: var(--text-2); border-color: var(--text-2); color: var(--surface); }
 .btn .icon { width: 14px; height: 14px; }
 .select-sm { width: auto; min-height: 28px; font-size: var(--fs-13); }
+/* Your priority and review-by date (components/Priority.tsx): shown on the list, set on the PR. */
+.priority-cell { gap: var(--sp-1); align-items: flex-start; }
+.priority-badge { display: inline-flex; align-items: center; height: 20px; padding: 0 8px; border-radius: var(--radius-pill); border: 1px solid transparent; font: 600 var(--fs-12)/1 var(--font-ui); white-space: nowrap; }
+.priority-badge.priority-urgent { background: var(--error); color: var(--on-accent); }
+.priority-badge.priority-high { background: var(--warn-weak); border-color: var(--warn); color: var(--warn); }
+.priority-badge.priority-normal { padding: 0; color: var(--text-3); font-weight: 500; }
+.priority-badge.priority-low { background: var(--surface-2); color: var(--text-3); font-weight: 500; }
+.priority-fields { gap: var(--sp-5); }
+.priority-fields label { gap: var(--sp-3); }
+.priority.priority-urgent { border-color: var(--error); color: var(--error); font-weight: 600; }
+.priority.priority-high { border-color: var(--warn); color: var(--warn); font-weight: 600; }
+.input-sm { width: auto; min-height: 28px; padding: 0 var(--sp-3); font-size: var(--fs-13); }
+.due-text { font-size: var(--fs-12); color: var(--text-2); white-space: nowrap; }
+.due-text.due-today { color: var(--warn); font-weight: 600; }
+.due-text.due-overdue { color: var(--error); font-weight: 600; }
 .push-end { margin-left: auto; }
 .divider-v { width: 1px; height: 20px; margin: 0 var(--sp-2); background: var(--border); }
 .disclosure-icon { transition: transform .12s ease; }

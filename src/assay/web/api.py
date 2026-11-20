@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 from collections.abc import AsyncIterator, Callable, Iterator
+from datetime import date
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -28,6 +29,7 @@ from assay.db.models import (
     Job,
     KnowledgeNote,
     MyStatus,
+    Priority,
     PrSnapshot,
     PullRequest,
     Repo,
@@ -102,8 +104,12 @@ class FindingStateBody(BaseModel):
     state: Literal["open", "dismissed"]
 
 
-class StatusBody(BaseModel):
-    my_status: Literal["new", "analysed", "in_review", "ignored"]
+class PrPatchBody(BaseModel):
+    """What you set on a PR yourself. Fields left out are unchanged; due_on null clears it."""
+
+    my_status: Literal["new", "analysed", "in_review", "ignored"] | None = None
+    priority: Literal["urgent", "high", "normal", "low"] | None = None
+    due_on: date | None = None
 
 
 class NewDraftBody(BaseModel):
@@ -200,14 +206,23 @@ def detail(pr_id: int, session: SessionDep) -> dict[str, Any]:
 
 
 @router.patch("/prs/{pr_id}")
-def set_status(
-    pr_id: int, body: StatusBody, session: SessionDep, services: ServicesDep
+def patch_pr(
+    pr_id: int, body: PrPatchBody, session: SessionDep, services: ServicesDep
 ) -> dict[str, Any]:
     pr = _get_pr(session, pr_id)
-    pr.my_status = MyStatus(body.my_status)
+    if body.my_status is not None:
+        pr.my_status = MyStatus(body.my_status)
+    if body.priority is not None:
+        pr.priority = Priority(body.priority)
+    if "due_on" in body.model_fields_set:
+        pr.due_on = body.due_on
     session.commit()
     _changed(services)
-    return {"my_status": pr.my_status.value}
+    return {
+        "my_status": pr.my_status.value,
+        "priority": pr.priority.value,
+        "due_on": pr.due_on.isoformat() if pr.due_on else None,
+    }
 
 
 @router.post("/prs/{pr_id}/analyse")

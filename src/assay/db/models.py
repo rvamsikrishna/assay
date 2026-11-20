@@ -5,7 +5,7 @@ Every user-owned table carries `user_id` (always 1 for now) so multi-user is not
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime
 from enum import StrEnum
 from typing import Any, ClassVar
 
@@ -44,6 +44,15 @@ class MyStatus(StrEnum):
     APPROVED = "approved"
     CHANGES_REQUESTED = "changes_requested"
     IGNORED = "ignored"
+
+
+class Priority(StrEnum):
+    """How soon you want to look at a PR; yours to set, independent of the risk score."""
+
+    URGENT = "urgent"
+    HIGH = "high"
+    NORMAL = "normal"
+    LOW = "low"
 
 
 class RunStatus(StrEnum):
@@ -197,6 +206,11 @@ class PullRequest(Base):
     changed_files: Mapped[int] = mapped_column(default=0)
     ci_status: Mapped[str | None] = mapped_column(String(32))
     my_status: Mapped[MyStatus] = mapped_column(_enum(MyStatus), default=MyStatus.NEW)
+    priority: Mapped[Priority] = mapped_column(
+        _enum(Priority), default=Priority.NORMAL, server_default=Priority.NORMAL.value
+    )
+    # The day you mean to have reviewed it by; the PR stays listed either way.
+    due_on: Mapped[date | None]
     risk_score: Mapped[float | None]
     severity_counts: Mapped[dict[str, Any]] = mapped_column(default=dict)
     verdict: Mapped[Verdict | None] = mapped_column(_enum(Verdict))

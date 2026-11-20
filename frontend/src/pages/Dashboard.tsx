@@ -3,6 +3,7 @@ import { useState, type MouseEvent } from "react";
 import { api, updatesApi } from "../api";
 import { RiskBadge, RunState, SeverityCounts, VerdictBadge } from "../components/Badges";
 import { Icon } from "../components/Icon";
+import { DueDate, PriorityBadge } from "../components/Priority";
 import { errorMessage, SEVERITY_ORDER } from "../lib/format";
 import { navigate, useResource } from "../lib/hooks";
 import { useKeys } from "../lib/keys";
@@ -10,6 +11,7 @@ import { updateLabel } from "../lib/updates";
 import {
   DEFAULT_FILTERS,
   loadListView,
+  localToday,
   saveListView,
   visiblePrs,
   type ListFilters,
@@ -58,6 +60,13 @@ function StatusCell({ pr, onChanged }: { pr: PrSummary; onChanged: () => void })
 }
 
 const POLL_CHOICES = [0, 5, 15, 30, 60] as const;
+
+const SORT_LABEL: Record<SortKey, string> = {
+  risk: "risk",
+  repo: "repository",
+  updated: "your latest activity",
+  priority: "your priority, then the earliest review-by date, then risk",
+};
 
 function latestCheck(prs: PrSummary[]): string | null {
   const times = prs.map((pr) => pr.checked_at).filter((t): t is string => t !== null);
@@ -248,6 +257,7 @@ export function Dashboard({ version }: { version: number }) {
   const [cursor, setCursor] = useState(-1);
 
   const all = prs.data ?? [];
+  const today = localToday();
   const rows = visiblePrs(all, filters, sort);
   const nextUp = visiblePrs(all, { ...DEFAULT_FILTERS }, "risk").find(
     (pr) => pr.risk_score !== null && pr.run?.status === "done",
@@ -425,6 +435,7 @@ export function Dashboard({ version }: { version: number }) {
               <tr>
                 <th className="col-risk">{sortHeader("risk", "Risk")}</th>
                 <th>{sortHeader("repo", "Pull request")}</th>
+                <th>{sortHeader("priority", "Priority")}</th>
                 <th>Status</th>
                 <th>Verdict</th>
                 <th>Findings</th>
@@ -498,6 +509,12 @@ export function Dashboard({ version }: { version: number }) {
                     </div>
                   </td>
                   <td>
+                    <div className="stack priority-cell">
+                      <PriorityBadge priority={pr.priority} />
+                      <DueDate dueOn={pr.due_on} today={today} />
+                    </div>
+                  </td>
+                  <td>
                     <RunState status={pr.run?.status} stage={pr.run?.stage} job={pr.job} queuePosition={pr.queue_position} />
                   </td>
                   <td>
@@ -518,7 +535,7 @@ export function Dashboard({ version }: { version: number }) {
           </table>
         </div>
       )}
-      {rows.length > 0 && <p className="xs muted">Sorted by {sort === "risk" ? "risk" : sort === "repo" ? "repository" : "your latest activity"}.</p>}
+      {rows.length > 0 && <p className="xs muted">Sorted by {SORT_LABEL[sort]}.</p>}
     </main>
   );
 }
