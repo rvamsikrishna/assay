@@ -442,7 +442,7 @@ class TypeScriptAdapter:
     label = "TypeScript and JavaScript"
     version = "1"
     protocol_version = PROTOCOL_VERSION
-    can_trace = False
+    can_trace = True
     extensions: tuple[str, ...] = (".ts", ".tsx", ".mts", ".cts", ".js", ".mjs", ".cjs", ".jsx")
 
     def detects(self, files: RepoFiles) -> bool:

@@ -194,7 +194,7 @@ def test_the_conformance_kit_passes_for_typescript(tmp_path: Path) -> None:
     checks = run_conformance(TypeScriptAdapter(), LocalBackend(), tmp_path)
     ok, words = summarise(checks)
     assert ok, "\n".join(str(c) for c in checks)
-    assert words == "8 passed, 0 failed, 2 skipped"
+    assert words == "9 passed, 0 failed, 2 skipped"
 
 
 NOTIFY_ESM = """import admin, { messaging } from "firebase-admin";
@@ -388,3 +388,35 @@ def test_reach_outs_through_fetch_are_reported(tmp_path: Path) -> None:
             "function": "get",
         }
     ]
+
+
+@needs_node
+def test_a_run_is_recorded_step_by_step(tmp_path: Path) -> None:
+    prepared = _prepared(
+        tmp_path,
+        {
+            "package.json": '{"type": "module"}',
+            "m.ts": "export function scale(n: number): number {\n  return n * 2;\n}\n\n"
+            "export function total(rows: number[]): number {\n  let sum = 0;\n"
+            "  for (const row of rows) {\n    sum += scale(row);\n  }\n  return sum;\n}\n",
+        },
+    )
+    result = _probe(prepared, "m.ts", "total", args=[[1, 2]], trace=True)
+    assert result["value"]["json"] == 6
+    steps = result["trace"]["steps"]
+    assert steps[0] == {
+        "kind": "call",
+        "path": "m.ts",
+        "line": 6,
+        "function": "total",
+        "depth": 0,
+        "values": {"rows": "[ 1, 2 ]"},
+    }
+    calls = [s for s in steps if s["kind"] == "call" and s["function"] == "scale"]
+    assert [c["values"] for c in calls] == [{"n": "1"}, {"n": "2"}]
+    assert all(c["depth"] == 1 for c in calls)
+    returns = [s.get("value") for s in steps if s["kind"] == "return"]
+    assert returns == ["2", "4", "6"]
+    assert any(s["kind"] == "line" and s["values"].get("sum") == "2" for s in steps)
+    untraced = _probe(prepared, "m.ts", "total", args=[[1]])
+    assert untraced["trace"] is None

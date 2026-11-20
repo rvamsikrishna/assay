@@ -342,7 +342,7 @@ Stubs travel in the protocol as data (where to patch, the behaviour, the value);
 - In the diff: the current line is highlighted, with variable values beside it.
 - On the diagram: calls are mapped to nodes by their anchors' line ranges. Nodes light up in the order the run reached them, edges show the values passed and returned, code that never ran is dimmed, stubbed services show their stub values, and calls that match no node go into an "Other code" lane.
 - Capped by steps; repeated loop iterations are collapsed ("×9,998 more"); values are summarised, capped and masked like any other text.
-- Python records with `sys.monitoring`. TypeScript records through Node's inspector protocol, which is harder and may follow later. An adapter that cannot record still probes; the replay is hidden for that language.
+- Python records with `sys.settrace`. TypeScript records through Node's inspector, in the harness's own process, with lines mapped back through the source map tsx writes; an async function is recorded up to its first await. An adapter that cannot record still probes; the replay is hidden for that language.
 
 **Languages.** Python and TypeScript are built in. Go and Rust are left to plugins for now. A language without an adapter can still be asked about in chat, which reads the code but never runs it.
 
