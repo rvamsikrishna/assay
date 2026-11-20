@@ -7,6 +7,9 @@ checks and the built frontend. A test-only route, /e2e/github-requests, exposes 
 GitHub received so the browser tests can check exactly what was posted, and /e2e/push-commit
 adds a commit to PR #1 for the change-tracking test.
 
+Probes run on this machine (tests.probe_local) rather than in Docker, so the browser tests need
+neither Docker nor network; the backend says it is not isolated.
+
 Secrets live in an in-memory keyring holding fake tokens, so Settings > Credentials never reads
 the real credential store of the machine running the tests.
 """
@@ -23,14 +26,20 @@ import uvicorn
 from fastapi.routing import APIRoute
 
 from assay import secrets as stored_secrets
+from assay.app_settings import save_probing_backend
 from assay.config import default_static_dir
+from assay.db.engine import session_scope
 from assay.jobs import Worker
+from assay.probe.plugins import ProbeRegistry
+from assay.probe.python_adapter import PythonAdapter
+from assay.probe.ts_adapter import TypeScriptAdapter
 from assay.web.app import create_app
 from assay.web.security import SecurityConfig
 from tests.conftest import READ_TOKEN, WRITE_TOKEN, MemoryKeyring
 from tests.fakes import FakePull
 from tests.gitutil import WorkRepo
 from tests.harness import Harness, Scenario
+from tests.probe_local import LocalBackend
 
 
 def main() -> None:
@@ -124,6 +133,13 @@ def main() -> None:
     remotes = {"shop": str(harness.remote.path), "ledger": str(ledger.path)}
     harness.services.remote_url = lambda _owner, repo: remotes[repo]
     services = harness.services
+    probing = ProbeRegistry()
+    probing.add_adapter(PythonAdapter())
+    probing.add_adapter(TypeScriptAdapter())
+    probing.add_backend(LocalBackend())
+    services.probing = probing
+    with session_scope(services.sessions) as session:
+        save_probing_backend(session, "local", probing.backends)
     worker = Worker(services, poll_seconds=0.2)
     token = secrets.token_urlsafe(24)
     app = create_app(

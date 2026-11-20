@@ -33,6 +33,8 @@ interface Props {
   onChanged: () => void;
   /** Send the selected lines to the chat. */
   onAsk?: (context: ChatContext) => void;
+  /** Open the Probe tab at this file's functions. */
+  onProbe?: () => void;
   /** Viewed state, and how to change it; absent where marking makes no sense. */
   viewed?: boolean;
   onToggleViewed?: (viewed: boolean) => void;
@@ -90,6 +92,7 @@ export function DiffFileView({
   focusLine,
   onChanged,
   onAsk,
+  onProbe,
   viewed = false,
   onToggleViewed,
   readOnly = false,
@@ -552,6 +555,16 @@ export function DiffFileView({
           {file.binary && " · binary"}
           {file.old_mode !== file.new_mode && file.old_mode && file.new_mode && ` · mode ${file.old_mode} → ${file.new_mode}`}
         </span>
+        {onProbe && (
+          <button
+            type="button"
+            className="btn btn-sm btn-quiet"
+            title="Call a function from this file in the sandbox"
+            onClick={onProbe}
+          >
+            Probe
+          </button>
+        )}
         {onToggleViewed && (
           <label className="check viewed-toggle">
             <input

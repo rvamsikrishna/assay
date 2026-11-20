@@ -1,4 +1,16 @@
-import type { AgentView, Draft, Finding, PrDetail, PrUpdateDetail } from "./types";
+import type {
+  AgentView,
+  Draft,
+  Finding,
+  PrDetail,
+  PrUpdateDetail,
+  ProbeFunction,
+  ProbePanel,
+  ProbeResult,
+  ProbeRunView,
+  ProbeTargetView,
+  ProbeView,
+} from "./types";
 
 export function makeFinding(overrides: Partial<Finding> = {}): Finding {
   return {
@@ -173,6 +185,120 @@ export function makeUpdate(overrides: Partial<PrUpdateDetail> = {}): PrUpdateDet
     ],
     files: ["api.py"],
     range_diff: null,
+    ...overrides,
+  };
+}
+
+export function makeProbeResult(overrides: Partial<ProbeResult> = {}): ProbeResult {
+  return {
+    protocol: 1,
+    status: "raised",
+    phase: "call",
+    value: null,
+    exception: { type: "ZeroDivisionError", message: "division by zero", traceback: "  File \"app/metrics.py\", line 5", where: { path: "app/metrics.py", line: 5 } },
+    stdout: "",
+    stderr: "",
+    duration_ms: 12,
+    calls: [],
+    blocked: [],
+    trace: null,
+    has_trace: false,
+    ...overrides,
+  };
+}
+
+export function makeProbeRun(overrides: Partial<ProbeRunView> = {}): ProbeRunView {
+  return {
+    id: 31,
+    probe_id: 21,
+    head_sha: "a".repeat(40),
+    status: "done",
+    result: makeProbeResult(),
+    verdict: "fail",
+    reasons: ["Expected 0, got ZeroDivisionError."],
+    request: {
+      language: "python",
+      path: "app/metrics.py",
+      function: "metric_0_1",
+      args: [[]],
+      kwargs: {},
+      receiver: null,
+      stubs: [],
+      expect: { kind: "returns", value: 0, calls: [] },
+      trace: false,
+    },
+    environment: "Python 3.12, no dependencies found",
+    error: null,
+    log: "",
+    created_at: "2026-11-21T10:00:00+00:00",
+    finished_at: "2026-11-21T10:00:01+00:00",
+    ...overrides,
+  };
+}
+
+export function makeProbe(overrides: Partial<ProbeView> = {}): ProbeView {
+  return {
+    id: 21,
+    target_id: 11,
+    label: "empty rows",
+    args: [[]],
+    kwargs: {},
+    receiver: null,
+    stubs: [],
+    expect: { kind: "returns", value: 0, calls: [] },
+    origin: "suggested",
+    note: "An empty list divides by zero.",
+    trace: false,
+    last_run: null,
+    stale: false,
+    ...overrides,
+  };
+}
+
+export function makeProbeTarget(overrides: Partial<ProbeTargetView> = {}): ProbeTargetView {
+  return {
+    id: 11,
+    path: "app/metrics.py",
+    qualname: "metric_0_1",
+    language: "python",
+    stubs: [],
+    notes: "",
+    callers: [],
+    suggest_state: "none",
+    suggest_error: null,
+    typed_error: null,
+    typing: false,
+    probes: [],
+    ...overrides,
+  };
+}
+
+export function makeProbeFunction(overrides: Partial<ProbeFunction> = {}): ProbeFunction {
+  return {
+    path: "app/metrics.py",
+    qualname: "metric_0_1",
+    name: "metric_0_1",
+    line: 5,
+    end_line: 6,
+    signature: "def metric_0_1(rows):",
+    language: "python",
+    doc: "",
+    blocked: "",
+    changed: true,
+    callers: [{ path: "app/report.py", line: 40, text: "metric_0_1(rows)" }],
+    ...overrides,
+  };
+}
+
+export function makeProbePanel(overrides: Partial<ProbePanel> = {}): ProbePanel {
+  return {
+    repo_id: 4,
+    enabled: true,
+    backend: { name: "docker", label: "Docker", ok: true, detail: "Docker 28.3.3" },
+    head_sha: "a".repeat(40),
+    languages: { python: { label: "Python", can_trace: true } },
+    functions: [makeProbeFunction()],
+    targets: [],
     ...overrides,
   };
 }

@@ -11,6 +11,7 @@ import { Icon } from "../components/Icon";
 import { Markdown } from "../components/Markdown";
 import { Overview } from "../components/Overview";
 import { PriorityFields } from "../components/Priority";
+import { ProbeTab, type ProbeFocus } from "../components/ProbeTab";
 import { TagEditor } from "../components/Tags";
 import { Related } from "../components/Related";
 import { ReviewPanel } from "../components/ReviewPanel";
@@ -19,13 +20,13 @@ import { inView, SEVERITY_ORDER, verdictTone } from "../lib/format";
 import { navigate, useResource } from "../lib/hooks";
 import { useKeys } from "../lib/keys";
 import { localToday } from "../lib/prList";
-import type { ChatContext, Finding, Severity } from "../types";
+import type { ChatContext, Finding, ProbeRunView, Severity } from "../types";
 
 // The diagram renderer is large and rarely needed: it loads when the tab is first opened.
 const DiagramTab = lazy(async () => ({ default: (await import("../components/DiagramTab")).DiagramTab }));
 
-type Tab = "overview" | "assessment" | "changes" | "chat" | "review" | "diagram";
-const TAB_ORDER: Tab[] = ["overview", "assessment", "changes", "chat", "review", "diagram"];
+type Tab = "overview" | "assessment" | "changes" | "chat" | "review" | "diagram" | "probe";
+const TAB_ORDER: Tab[] = ["overview", "assessment", "changes", "chat", "review", "diagram", "probe"];
 
 const CI_LABEL: Record<string, string> = {
   failure: "CI failing",
@@ -71,6 +72,10 @@ export function PrPage({ prId, version }: { prId: number; version: number }) {
   const [focus, setFocus] = useState<DiffFocus | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [chatContext, setChatContext] = useState<ChatContext | null>(null);
+  const [probeFocus, setProbeFocus] = useState<ProbeFocus | null>(null);
+  // A recorded probe run being replayed: in the Probe tab, and on the diagram.
+  const [probeReplay, setProbeReplay] = useState<{ runId: number; step: number } | null>(null);
+  const [diagramReplay, setDiagramReplay] = useState<{ run: ProbeRunView; step: number } | null>(null);
   const [showKeys, setShowKeys] = useState(false);
   const [titleEnd, scrolledPast] = useScrolledPast();
   useKeys({
@@ -130,6 +135,10 @@ export function PrPage({ prId, version }: { prId: number; version: number }) {
       openInDiff({ path: finding.path, side: finding.side ?? "RIGHT", line: finding.end_line });
     }
   };
+  const probe = (path: string): void => {
+    setProbeFocus({ path, nonce: Date.now() });
+    setTab("probe");
+  };
   const ask = (context: ChatContext): void => {
     setChatContext(context);
     setTab("chat");
@@ -161,6 +170,7 @@ export function PrPage({ prId, version }: { prId: number; version: number }) {
     ["chat", "Chat", null],
     ["review", "Review", pendingDrafts],
     ["diagram", "Diagram", null],
+    ["probe", "Probe", null],
   ];
 
   return (
@@ -354,7 +364,7 @@ export function PrPage({ prId, version }: { prId: number; version: number }) {
             <b>Keyboard</b>
             <ul>
               <li>
-                <kbd>1</kbd>–<kbd>6</kbd> Overview, Assessment, Changes, Chat, Review, Diagram
+                <kbd>1</kbd>–<kbd>7</kbd> Overview, Assessment, Changes, Chat, Review, Diagram, Probe
               </li>
               <li>
                 <kbd>n</kbd> / <kbd>p</kbd> next / previous finding, <kbd>o</kbd> open it in the diff (Assessment)
@@ -385,12 +395,7 @@ export function PrPage({ prId, version }: { prId: number; version: number }) {
         )}
         {tab === "changes" &&
           (data.snapshot ? (
-            <DiffView
-              detail={data}
-              focus={focus}
-              onChanged={detail.reload}
-              onAsk={ask}
-            />
+            <DiffView detail={data} focus={focus} onChanged={detail.reload} onAsk={ask} onProbe={probe} />
           ) : (
             <p className="muted">The diff appears once the PR has been fetched.</p>
           ))}
@@ -404,8 +409,41 @@ export function PrPage({ prId, version }: { prId: number; version: number }) {
               onAsk={(location) => {
                 ask({ path: location.path, side: "RIGHT", start_line: location.start_line, end_line: location.end_line });
               }}
+              {...(diagramReplay
+                ? {
+                    replay: {
+                      run: diagramReplay.run,
+                      step: diagramReplay.step,
+                      onStep: (step: number) => {
+                        setDiagramReplay({ ...diagramReplay, step });
+                      },
+                      onBack: () => {
+                        setProbeReplay({ runId: diagramReplay.run.id, step: diagramReplay.step });
+                        setDiagramReplay(null);
+                        setTab("probe");
+                      },
+                      onClose: () => {
+                        setDiagramReplay(null);
+                      },
+                    },
+                  }
+                : {})}
             />
           </Suspense>
+        )}
+        {tab === "probe" && (
+          <ProbeTab
+            prId={prId}
+            repoName={pr.repo}
+            version={version}
+            focus={probeFocus}
+            replay={probeReplay}
+            onReplay={setProbeReplay}
+            onDiagram={(run, step) => {
+              setDiagramReplay({ run, step });
+              setTab("diagram");
+            }}
+          />
         )}
         {tab === "chat" && (
           <ChatPanel
