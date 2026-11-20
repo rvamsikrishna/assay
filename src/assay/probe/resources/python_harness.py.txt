@@ -1,0 +1,584 @@
+# Assay probe harness for Python (PLAN.md section 6). Runs inside the sandbox.
+#
+# Reads one request (JSON) on stdin, imports the module, applies the stubs, calls the function
+# and writes one result line, prefixed with the protocol's marker, to the real stdout. What the
+# probed code prints is captured and returned. Kept compatible with Python 3.8, since the
+# repository chooses the interpreter; stored as .txt because it is a resource for another
+# interpreter, not part of the app.
+
+import asyncio
+import contextlib
+import dataclasses
+import importlib
+import importlib.abc
+import importlib.machinery
+import importlib.util
+import inspect
+import io
+import itertools
+import json
+import os
+import reprlib
+import signal
+import socket
+import sys
+import time
+import traceback
+import types
+from unittest import mock
+
+PROTOCOL = 1
+MARKER = "\x1eassay-probe-result "
+HARNESS_FILE = os.path.abspath(__file__)
+
+
+class ProbeTimeout(BaseException):
+    pass
+
+
+class Capture(io.StringIO):
+    def __init__(self, limit):
+        super().__init__()
+        self.limit = limit
+        self.dropped = 0
+
+    def write(self, text):
+        room = self.limit - self.tell()
+        if room <= 0:
+            self.dropped += len(text)
+            return len(text)
+        if len(text) > room:
+            self.dropped += len(text) - room
+            super().write(text[:room])
+            return len(text)
+        return super().write(text)
+
+    def text(self):
+        value = self.getvalue()
+        if self.dropped:
+            value += "\n... (%d more characters)" % self.dropped
+        return value
+
+
+def make_repr(limit):
+    shower = reprlib.Repr()
+    shower.maxlevel = 3
+    shower.maxlist = shower.maxtuple = shower.maxset = shower.maxdict = 12
+    shower.maxstring = min(limit, 200)
+    shower.maxother = min(limit, 200)
+
+    def show(value):
+        try:
+            text = shower.repr(value)
+        except Exception:
+            text = "<%s object>" % type(value).__name__
+        return text if len(text) <= limit else text[:limit] + "..."
+
+    return show
+
+
+class Probe:
+    def __init__(self, root, request):
+        self.root = os.path.abspath(root)
+        self.request = request
+        limits = request.get("limits") or {}
+        self.seconds = float(limits.get("seconds", 30))
+        self.max_steps = int(limits.get("max_steps", 5000))
+        self.line_repeat = int(limits.get("line_repeat", 20))
+        self.value_chars = int(limits.get("max_value_chars", 2000))
+        self.show = make_repr(self.value_chars)
+        self.short = make_repr(200)
+        self.stdout = Capture(int(limits.get("max_output_chars", 20000)))
+        self.stderr = Capture(int(limits.get("max_output_chars", 20000)))
+        self.blocked = []
+        self.calls = []
+        self.fakes = []  # (target, mock) whose calls are read afterwards
+        self.patches = []
+        self.module = None
+        self.steps = []
+        self.collapsed = {}
+        self.truncated = False
+        self.depth = 0
+        self.snapshots = {}
+
+    # Where in the repository's code something happened: the innermost frame inside it.
+    def relative(self, filename):
+        if not filename or filename.startswith("<"):
+            return None
+        path = os.path.abspath(filename)
+        if path == HARNESS_FILE or not path.startswith(self.root + os.sep):
+            return None
+        return os.path.relpath(path, self.root).replace(os.sep, "/")
+
+    def where(self, frames):
+        for frame_file, line, function in frames:
+            rel = self.relative(frame_file)
+            if rel is not None:
+                return {"path": rel, "line": line}, function
+        return None, ""
+
+    def stack_where(self):
+        frames = []
+        frame = sys._getframe(1)
+        while frame is not None:
+            frames.append((frame.f_code.co_filename, frame.f_lineno, frame.f_code.co_name))
+            frame = frame.f_back
+        return self.where(frames)
+
+    # Network: every way out is recorded and refused, whatever the sandbox would do.
+    def block(self, host, port, via):
+        where, function = self.stack_where()
+        entry = {"host": str(host), "port": port if isinstance(port, int) else None, "via": via,
+                 "where": where, "function": function}
+        if entry not in self.blocked:
+            self.blocked.append(entry)
+        raise ConnectionRefusedError("Assay sandbox: no network (tried to reach %s)" % host)
+
+    def guard_network(self):
+        probe = self
+        real_connect = socket.socket.connect
+        real_getaddrinfo = socket.getaddrinfo
+        real_create_connection = socket.create_connection
+        # Loopback never leaves the sandbox (asyncio uses it for its own wake-up pipe).
+        loopback = ("127.0.0.1", "::1", "localhost", "0.0.0.0")
+
+        def address(addr):
+            if isinstance(addr, tuple) and addr:
+                return addr[0], addr[1] if len(addr) > 1 else None
+            return addr, None
+
+        def connect(sock, addr):
+            host, port = address(addr)
+            if sock.family == getattr(socket, "AF_UNIX", None) or host in loopback:
+                return real_connect(sock, addr)
+            probe.block(host, port, "socket")
+
+        def connect_ex(sock, addr):
+            connect(sock, addr)
+            return 0
+
+        def getaddrinfo(host, port, *args, **kwargs):
+            if host in loopback or host is None:
+                return real_getaddrinfo(host, port, *args, **kwargs)
+            probe.block(host, port, "dns")
+
+        def create_connection(addr, *args, **kwargs):
+            host, port = address(addr)
+            if host in loopback:
+                return real_create_connection(addr, *args, **kwargs)
+            probe.block(host, port, "socket")
+
+        socket.socket.connect = connect
+        socket.socket.connect_ex = connect_ex
+        socket.getaddrinfo = getaddrinfo
+        socket.create_connection = create_connection
+
+    # Stubs.
+    def record(self, target):
+        probe = self
+
+        def recorder(*args, **kwargs):
+            parts = [probe.short(a) for a in args]
+            parts += ["%s=%s" % (k, probe.short(v)) for k, v in kwargs.items()]
+            probe.calls.append({"stub": target, "call": "%s(%s)" % (target, ", ".join(parts))})
+
+        return recorder
+
+    def behaviour(self, stub, recorder):
+        kind = stub.get("behaviour", "fake")
+        value = stub.get("value")
+        if kind == "return":
+            def side_effect(*args, **kwargs):
+                recorder(*args, **kwargs)
+                return self.resolve(value)
+            return side_effect
+        if kind == "raise":
+            error = self.error_type(value)
+            message = (value or {}).get("message", "") if isinstance(value, dict) else ""
+
+            def side_effect(*args, **kwargs):
+                recorder(*args, **kwargs)
+                raise error(message)
+            return side_effect
+
+        def side_effect(*args, **kwargs):
+            recorder(*args, **kwargs)
+            return mock.DEFAULT
+        return side_effect
+
+    def error_type(self, value):
+        name = value.get("type", "Exception") if isinstance(value, dict) else str(value or "Exception")
+        if "." in name:
+            module_name, _, attr = name.rpartition(".")
+            try:
+                found = getattr(importlib.import_module(module_name), attr)
+                if isinstance(found, type) and issubclass(found, BaseException):
+                    return found
+            except Exception:
+                pass
+        builtin = getattr(__import__("builtins"), name, None)
+        if isinstance(builtin, type) and issubclass(builtin, BaseException):
+            return builtin
+        return type(name.rpartition(".")[2] or "Error", (Exception,), {})
+
+    def fake_module(self, name):
+        fake = FakeModule(name, self)
+        sys.modules[name] = fake
+        return fake
+
+    def install_module_stubs(self, stubs):
+        """Whole packages, and anything in a package that is not installed: before import."""
+        later = []
+        finder = FakeFinder(self)
+        for stub in stubs:
+            target = stub["target"]
+            top = target.split(".")[0]
+            try:
+                found = importlib.util.find_spec(top) is not None
+            except (ImportError, ValueError):
+                found = False
+            whole = "." not in target and stub.get("behaviour", "fake") == "fake"
+            if (whole and found) or (not found and "." in target):
+                if top not in finder.roots:
+                    finder.roots.add(top)
+                    self.fake_module(top)
+                if not whole:
+                    later.append(stub)
+            elif not found and whole:
+                # A bare name that is not a package: a name in the module, or a package that
+                # is not installed. Supply a fake only if the import asks for it.
+                finder.missing.add(top)
+                later.append(stub)
+            else:
+                later.append(stub)
+        if finder.roots or finder.missing:
+            sys.meta_path.insert(0, finder)
+        return later
+
+    def apply_stubs(self, stubs):
+        """Stubs on names: after the module is imported, where the code looks them up."""
+        for stub in stubs:
+            target = stub["target"]
+            effect = self.behaviour(stub, self.record(target))
+            parts = target.split(".")
+            if "." not in target and self.module is not None and hasattr(self.module, target):
+                current = getattr(self.module, target)
+                if isinstance(current, FakeModule):
+                    continue
+                patcher = mock.patch.object(self.module, target, new=mock.MagicMock(side_effect=effect))
+            elif "." not in target:
+                if isinstance(sys.modules.get(target), FakeModule):
+                    continue
+                raise LookupError("nothing named %s where the function looks it up" % target)
+            elif isinstance(sys.modules.get(parts[0]), FakeModule):
+                sys.modules[parts[0]].configure(parts[1:], effect)
+                continue
+            else:
+                patcher = mock.patch(target, new=mock.MagicMock(side_effect=effect))
+            patcher.start()
+            self.patches.append(patcher)
+
+    # Values.
+    def resolve(self, value):
+        if isinstance(value, dict):
+            if set(value) == {"$expr"}:
+                namespace = dict(vars(self.module)) if self.module is not None else {}
+                return eval(str(value["$expr"]), namespace)  # noqa: S307 - the reviewer's own input, in the sandbox
+            return {k: self.resolve(v) for k, v in value.items()}
+        if isinstance(value, list):
+            return [self.resolve(v) for v in value]
+        return value
+
+    def as_json(self, value):
+        if dataclasses.is_dataclass(value) and not isinstance(value, type):
+            value = dataclasses.asdict(value)
+        try:
+            text = json.dumps(value, allow_nan=False)
+        except (TypeError, ValueError):
+            return False, None
+        if len(text) > 200000:
+            return False, None
+        return True, json.loads(text)
+
+    # Loading.
+    def search_path(self, path):
+        """Put the repository on sys.path and list the module names the file may have."""
+        sys.path.insert(0, self.root)
+        stem = path[:-3] if path.endswith(".py") else path
+        parts = stem.split("/")
+        if parts[-1] == "__init__":
+            parts = parts[:-1]
+        candidates = []
+        if parts and parts[0] == "src" and len(parts) > 1:
+            sys.path.insert(0, os.path.join(self.root, "src"))
+            candidates.append(".".join(parts[1:]))
+        candidates.append(".".join(parts))
+        # The folder of the outermost package around the file, for files outside any package.
+        folder = os.path.dirname(os.path.join(self.root, path))
+        package = []
+        while os.path.isfile(os.path.join(folder, "__init__.py")) and folder != self.root:
+            package.insert(0, os.path.basename(folder))
+            folder = os.path.dirname(folder)
+        if os.path.abspath(folder) != self.root:
+            sys.path.append(folder)
+            candidates.append(".".join(package + [parts[-1]]))
+        return candidates
+
+    def import_target(self, path, candidates):
+        error = None
+        for name in candidates:
+            try:
+                module = importlib.import_module(name)
+            except ModuleNotFoundError as exc:
+                if exc.name and (exc.name == name or name.startswith(exc.name + ".")):
+                    error = exc
+                    continue
+                raise
+            if os.path.abspath(getattr(module, "__file__", "") or "") == os.path.abspath(os.path.join(self.root, path)):
+                return module
+            error = ImportError("%s is not %s" % (name, path))
+        raise error or ImportError("cannot import " + path)
+
+    def target(self, qualname, receiver):
+        parts = qualname.split(".")
+        owner = self.module
+        for part in parts[:-1]:
+            owner = getattr(owner, part)
+        name = parts[-1]
+        if isinstance(owner, type):
+            static = inspect.getattr_static(owner, name)
+            if isinstance(static, (staticmethod, classmethod)):
+                return getattr(owner, name)
+            instance = self.resolve(receiver) if receiver is not None else owner()
+            return getattr(instance, name)
+        return getattr(owner, name)
+
+    # Tracing.
+    def trace_call(self, frame, event, arg):
+        if event != "call" or self.truncated:
+            return None
+        rel = self.relative(frame.f_code.co_filename)
+        if rel is None:
+            return None
+        code = frame.f_code
+        count = code.co_argcount + code.co_kwonlyargcount
+        if code.co_flags & inspect.CO_VARARGS:
+            count += 1
+        if code.co_flags & inspect.CO_VARKEYWORDS:
+            count += 1
+        names = code.co_varnames[:count]
+        values = {n: self.short(frame.f_locals[n]) for n in names if n in frame.f_locals}
+        self.add_step({"kind": "call", "path": rel, "line": frame.f_lineno, "function": code.co_name,
+                       "depth": self.depth, "values": values})
+        self.snapshots[id(frame)] = dict(values)
+        self.depth += 1
+        return self.trace_local
+
+    def trace_local(self, frame, event, arg):
+        rel = self.relative(frame.f_code.co_filename)
+        if rel is None:
+            return self.trace_local
+        if event == "line":
+            current = {}
+            for name, value in list(frame.f_locals.items())[:50]:
+                if not name.startswith("__"):
+                    current[name] = self.short(value)
+            before = self.snapshots.get(id(frame), {})
+            changed = {k: v for k, v in current.items() if before.get(k) != v}
+            self.snapshots[id(frame)] = current
+            key = (rel, frame.f_lineno)
+            seen = self.collapsed.get(key, 0) + 1
+            self.collapsed[key] = seen
+            if seen <= self.line_repeat:
+                self.add_step({"kind": "line", "path": rel, "line": frame.f_lineno,
+                               "function": frame.f_code.co_name, "depth": self.depth - 1,
+                               "values": changed})
+        elif event == "return":
+            self.depth = max(0, self.depth - 1)
+            self.snapshots.pop(id(frame), None)
+            self.add_step({"kind": "return", "path": rel, "line": frame.f_lineno,
+                           "function": frame.f_code.co_name, "depth": self.depth, "values": {},
+                           "value": self.short(arg)})
+        elif event == "exception":
+            kind, value = arg[0], arg[1]
+            self.add_step({"kind": "exception", "path": rel, "line": frame.f_lineno,
+                           "function": frame.f_code.co_name, "depth": self.depth - 1, "values": {},
+                           "value": "%s: %s" % (kind.__name__, self.short(str(value)))})
+        return self.trace_local
+
+    def add_step(self, step):
+        if len(self.steps) >= self.max_steps:
+            self.truncated = True
+            return
+        self.steps.append(step)
+
+    def trace_result(self):
+        collapsed = [{"path": p, "line": n, "count": c - self.line_repeat}
+                     for (p, n), c in self.collapsed.items() if c > self.line_repeat]
+        return {"steps": self.steps, "truncated": self.truncated, "collapsed": collapsed}
+
+    # Results.
+    def exception(self, error):
+        frames = traceback.extract_tb(error.__traceback__)
+        kept = [f for f in frames if os.path.abspath(f.filename) != HARNESS_FILE]
+        where, _ = self.where([(f.filename, f.lineno, f.name) for f in reversed(kept)])
+        text = "".join(traceback.format_list(kept)) + "".join(
+            traceback.format_exception_only(type(error), error))
+        kind = type(error)
+        name = kind.__name__ if kind.__module__ in ("builtins", "__main__") else "%s.%s" % (kind.__module__, kind.__qualname__)
+        message = str(error)
+        if len(message) > self.value_chars:
+            message = message[: self.value_chars] + "..."
+        return {"type": name, "message": message,
+                "traceback": text.replace(self.root + os.sep, ""), "where": where}
+
+    def calls_made(self):
+        calls = list(self.calls)
+        for target, fake, configured in self.fakes:
+            for name, args, kwargs in fake.mock_calls:
+                if not name or name.startswith("__") or name in configured:
+                    continue
+                parts = [self.short(a) for a in args] + ["%s=%s" % (k, self.short(v)) for k, v in kwargs.items()]
+                chain = name.replace("()", "")
+                calls.append({"stub": target, "call": "%s.%s(%s)" % (target, chain, ", ".join(parts))})
+        return calls
+
+    def run(self):
+        request = self.request
+        result = {"protocol": PROTOCOL, "status": "crashed", "phase": "load", "value": None,
+                  "exception": None, "calls": [], "blocked": [], "trace": None}
+        started = time.monotonic()
+        self.guard_network()
+        if hasattr(signal, "setitimer"):
+            def expire(signum, frame):
+                raise ProbeTimeout()
+            signal.signal(signal.SIGALRM, expire)
+            signal.setitimer(signal.ITIMER_REAL, self.seconds)
+        try:
+            with contextlib.redirect_stdout(self.stdout), contextlib.redirect_stderr(self.stderr):
+                try:
+                    candidates = self.search_path(request["path"])
+                    later = self.install_module_stubs(request.get("stubs") or [])
+                    self.module = self.import_target(request["path"], candidates)
+                    self.apply_stubs(later)
+                    function = self.target(request["function"], request.get("receiver"))
+                    args = self.resolve(request.get("args") or [])
+                    kwargs = self.resolve(request.get("kwargs") or {})
+                    result["phase"] = "call"
+                    if request.get("trace"):
+                        sys.settrace(self.trace_call)
+                    value = function(*args, **kwargs)
+                    if inspect.isawaitable(value):
+                        value = asyncio.run(_await(value))
+                    if inspect.isgenerator(value):
+                        value = list(itertools.islice(value, 1000))
+                    sys.settrace(None)
+                    has_json, as_json = self.as_json(value)
+                    result["status"] = "returned"
+                    result["value"] = {"repr": self.show(value), "type": type(value).__name__,
+                                       "has_json": has_json, "json": as_json}
+                except ProbeTimeout:
+                    sys.settrace(None)
+                    result["status"] = "timeout"
+                except BaseException as error:
+                    sys.settrace(None)
+                    if isinstance(error, (SystemExit, KeyboardInterrupt)) or result["phase"] == "call":
+                        result["status"] = "raised"
+                    result["exception"] = self.exception(error)
+        finally:
+            sys.settrace(None)
+            if hasattr(signal, "setitimer"):
+                signal.setitimer(signal.ITIMER_REAL, 0)
+            for patcher in reversed(self.patches):
+                with contextlib.suppress(Exception):
+                    patcher.stop()
+        if result["status"] == "crashed" and result["phase"] == "call":
+            result["status"] = "raised"
+        result["duration_ms"] = int((time.monotonic() - started) * 1000)
+        result["stdout"] = self.stdout.text()
+        result["stderr"] = self.stderr.text()
+        result["calls"] = self.calls_made()
+        result["blocked"] = self.blocked
+        if request.get("trace"):
+            result["trace"] = self.trace_result()
+        return result
+
+
+async def _await(value):
+    return await value
+
+
+class FakeModule(types.ModuleType):
+    """A stand-in for a whole package: every attribute is a recording fake."""
+
+    def __init__(self, name, probe):
+        super().__init__(name)
+        self.__path__ = []
+        self.__file__ = "<assay fake %s>" % name
+        self._assay_fake = mock.MagicMock(name=name)
+        self._assay_configured = set()
+        probe.fakes.append((name, self._assay_fake, self._assay_configured))
+
+    def __getattr__(self, attr):
+        if attr.startswith("__") and attr.endswith("__"):
+            raise AttributeError(attr)
+        return getattr(self._assay_fake, attr)
+
+    def node(self, parts):
+        node = self._assay_fake
+        for part in parts:
+            node = getattr(node, part)
+        return node
+
+    def configure(self, parts, effect):
+        """A stub on something inside the fake: it behaves as asked and records its own calls."""
+        self.node(parts).side_effect = effect
+        self._assay_configured.add(".".join(parts))
+
+
+class FakeFinder(importlib.abc.MetaPathFinder, importlib.abc.Loader):
+    """Supplies fake modules: inside a faked package, or for a stubbed package not installed."""
+
+    def __init__(self, probe):
+        self.probe = probe
+        self.roots = set()
+        self.missing = set()
+
+    def find_spec(self, fullname, path=None, target=None):
+        top = fullname.split(".")[0]
+        if top in self.roots or (top in self.missing and fullname == top):
+            return importlib.machinery.ModuleSpec(fullname, self, is_package=True)
+        return None
+
+    def create_module(self, spec):
+        name = spec.name
+        top = name.split(".")[0]
+        parent = sys.modules.get(top)
+        if name != top and isinstance(parent, FakeModule):
+            node = parent.node(name.split(".")[1:])
+            module = types.ModuleType(name)
+            module.__path__ = []
+            module.__getattr__ = lambda attr: getattr(node, attr)
+            return module
+        return FakeModule(name, self.probe)
+
+    def exec_module(self, module):
+        return None
+
+
+def main():
+    root = os.path.abspath(sys.argv[1])
+    request = json.loads(sys.stdin.read())
+    out = sys.stdout
+    if request.get("protocol") != PROTOCOL:
+        result = {"protocol": PROTOCOL, "status": "crashed", "phase": "load",
+                  "exception": {"type": "ProtocolError", "message": "unsupported protocol"}}
+    else:
+        os.chdir(root)
+        result = Probe(root, request).run()
+    out.write(MARKER + json.dumps(result, default=str) + "\n")
+    out.flush()
+
+
+if __name__ == "__main__":
+    main()

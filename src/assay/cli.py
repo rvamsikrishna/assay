@@ -81,6 +81,19 @@ def _build_parser() -> argparse.ArgumentParser:
     pr_status = pr_agent_commands.add_parser("status", help="show whether PR-Agent is installed")
     pr_status.set_defaults(handler=_cmd_pr_agent_status)
 
+    probe = commands.add_parser("probe", help="the sandbox that probes functions from a PR")
+    probe_commands = probe.add_subparsers(required=True, metavar="ACTION")
+    probe_status = probe_commands.add_parser(
+        "status", help="list the language adapters and sandboxes, and whether each works"
+    )
+    probe_status.set_defaults(handler=_cmd_probe_status)
+    probe_check = probe_commands.add_parser(
+        "check", help="run the conformance kit against the installed adapters"
+    )
+    probe_check.add_argument("--backend", default="docker", help="sandbox to check (docker)")
+    probe_check.add_argument("--adapter", help="only this language adapter")
+    probe_check.set_defaults(handler=_cmd_probe_check)
+
     serve = commands.add_parser("serve", help="start the local web app")
     serve.add_argument("--port", type=int, default=8765)
     serve.add_argument("--no-browser", action="store_true", help="do not open a browser tab")
@@ -110,6 +123,51 @@ def port_is_free(host: str, port: int) -> bool:
         except OSError:
             return False
     return True
+
+
+def _cmd_probe_status(_args: argparse.Namespace) -> int:
+    from assay.probe import plugins  # noqa: PLC0415 - only this command needs it
+
+    registry = plugins.discover()
+    for info in registry.plugins():
+        line = f"{info.kind:8} {info.name:12} {info.label} (version {info.version}, {info.source})"
+        if info.kind == "backend":
+            availability = registry.backends[info.name].available()
+            line += f": {availability.detail}"
+        print(line)
+    for problem in registry.problems:
+        print(f"problem  {problem}")
+    return 1 if registry.problems else 0
+
+
+def _cmd_probe_check(args: argparse.Namespace) -> int:
+    from assay.probe import plugins  # noqa: PLC0415 - only this command needs it
+    from assay.probe.conformance import run_conformance, summarise  # noqa: PLC0415
+
+    registry = plugins.discover()
+    backend = registry.backends.get(args.backend)
+    if backend is None:
+        print(f"error: no sandbox named {args.backend!r}", file=sys.stderr)
+        return 2
+    availability = backend.available()
+    if not availability.ok:
+        print(f"error: {availability.detail}", file=sys.stderr)
+        return 1
+    adapters = [a for a in registry.adapters.values() if args.adapter in (None, a.name)]
+    if not adapters:
+        print(f"error: no language adapter named {args.adapter!r}", file=sys.stderr)
+        return 2
+    work = Settings().data_dir / "probe" / "conformance"
+    failed = False
+    for adapter in adapters:
+        print(f"{adapter.label} on {backend.label}:")
+        checks = run_conformance(adapter, backend, work / adapter.name)
+        for check in checks:
+            print(f"  {check}")
+        ok, words = summarise(checks)
+        print(f"  {words}")
+        failed = failed or not ok
+    return 1 if failed else 0
 
 
 def _cmd_pr_agent_install(_args: argparse.Namespace) -> int:

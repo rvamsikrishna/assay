@@ -1,0 +1,77 @@
+// Module hooks for the Assay probe harness: stand-ins for stubbed packages and exports.
+//
+// A stubbed package resolves to a generated module whose exports come from the harness's
+// recording fake (globalThis.__assayPackage). A repository file with stubbed exports resolves
+// to a wrapper that re-exports the original and replaces those exports
+// (globalThis.__assayWrap). Both generated modules run on the main thread, where the harness is.
+
+import { fileURLToPath } from "node:url";
+
+const PREFIX = "assay-stub:";
+let config = { packages: [], exportNames: {}, files: {} };
+
+export async function initialize(data) {
+  config = data;
+}
+
+function packageOf(specifier) {
+  return config.packages.find((name) => specifier === name || specifier.startsWith(`${name}/`));
+}
+
+function bare(url) {
+  return url.split("?")[0];
+}
+
+export async function resolve(specifier, context, next) {
+  const pkg = packageOf(specifier);
+  if (pkg) {
+    return { url: `${PREFIX}${encodeURIComponent(pkg)}?${encodeURIComponent(specifier)}`, shortCircuit: true };
+  }
+  const resolved = await next(specifier, context);
+  if (resolved.url.startsWith("file:") && !resolved.url.includes("assay-original")) {
+    let file = null;
+    try {
+      file = fileURLToPath(bare(resolved.url));
+    } catch {
+      return resolved;
+    }
+    if (config.files[file]) return { ...resolved, url: `${bare(resolved.url)}?assay-wrap`, format: "module" };
+  }
+  return resolved;
+}
+
+const IDENTIFIER = /^[A-Za-z_$][\w$]*$/;
+
+export async function load(url, context, next) {
+  if (url.startsWith(PREFIX)) {
+    const [pkgPart, specPart] = url.slice(PREFIX.length).split("?");
+    const pkg = decodeURIComponent(pkgPart);
+    const specifier = decodeURIComponent(specPart || pkgPart);
+    const path = specifier === pkg ? [] : specifier.slice(pkg.length + 1).split("/").filter(Boolean);
+    const names = (config.exportNames[specifier] || []).filter((n) => IDENTIFIER.test(n));
+    const lines = [
+      `let node = globalThis.__assayPackage(${JSON.stringify(pkg)});`,
+      ...path.map((part) => `node = node[${JSON.stringify(part)}];`),
+      "export default node;",
+      ...names.map((name) => `export const ${name} = node[${JSON.stringify(name)}];`),
+    ];
+    return { format: "module", source: lines.join("\n"), shortCircuit: true };
+  }
+  if (url.endsWith("?assay-wrap")) {
+    const file = fileURLToPath(bare(url));
+    const original = `${bare(url)}?assay-original`;
+    const names = (config.files[file] || []).filter((n) => n === "default" || IDENTIFIER.test(n));
+    const lines = [
+      `import * as original from ${JSON.stringify(original)};`,
+      `export * from ${JSON.stringify(original)};`,
+      ...names.map((name) =>
+        name === "default"
+          ? `export default globalThis.__assayWrap(${JSON.stringify(file)}, "default", original.default);`
+          : `export const ${name} = globalThis.__assayWrap(${JSON.stringify(file)}, ${JSON.stringify(name)}, original[${JSON.stringify(name)}]);`,
+      ),
+    ];
+    if (!names.includes("default")) lines.push("export default original.default;");
+    return { format: "module", source: lines.join("\n"), shortCircuit: true };
+  }
+  return next(url, context);
+}
