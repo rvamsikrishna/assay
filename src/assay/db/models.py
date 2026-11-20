@@ -211,6 +211,8 @@ class PullRequest(Base):
     )
     # The day you mean to have reviewed it by; the PR stays listed either way.
     due_on: Mapped[date | None]
+    # Your tags, normalised (assay.tags): ["frontend", "back merge"].
+    tags: Mapped[list[Any]] = mapped_column(default=list, server_default="[]")
     risk_score: Mapped[float | None]
     severity_counts: Mapped[dict[str, Any]] = mapped_column(default=dict)
     verdict: Mapped[Verdict | None] = mapped_column(_enum(Verdict))

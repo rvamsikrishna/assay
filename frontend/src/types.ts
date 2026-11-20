@@ -69,6 +69,8 @@ export interface PrSummary {
   priority: Priority;
   /** The day you mean to have reviewed it by, YYYY-MM-DD. */
   due_on: string | null;
+  /** Your tags, normalised: lower case, single spaces. */
+  tags: string[];
   verdict: Verdict | null;
   severity_counts: Partial<Record<Severity, number>>;
   /** 0-100, rule-based; null until analysed. */

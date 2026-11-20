@@ -112,6 +112,7 @@ def pr_summary(
         "my_status": pr.my_status.value,
         "priority": pr.priority.value,
         "due_on": pr.due_on.isoformat() if pr.due_on else None,
+        "tags": pr.tags,
         "verdict": pr.verdict.value if pr.verdict else None,
         "severity_counts": pr.severity_counts,
         "risk_score": int(pr.risk_score) if pr.risk_score is not None else None,

@@ -67,6 +67,9 @@ from assay.review.categories import CATEGORY_SLUGS
 from assay.review.strictness import LEVELS, strictness
 from assay.secrets import SecretMissingError
 from assay.services import Services
+from assay.tags import TagError
+from assay.tags import in_use as tags_in_use
+from assay.tags import normalise as normalise_tags
 from assay.updates import changed_paths
 from assay.web.views import chat_view, list_prs, pr_detail
 
@@ -110,6 +113,8 @@ class PrPatchBody(BaseModel):
     my_status: Literal["new", "analysed", "in_review", "ignored"] | None = None
     priority: Literal["urgent", "high", "normal", "low"] | None = None
     due_on: date | None = None
+    # The whole list; it replaces the PR's tags.
+    tags: list[str] | None = Field(default=None, max_length=50)
 
 
 class NewDraftBody(BaseModel):
@@ -216,13 +221,25 @@ def patch_pr(
         pr.priority = Priority(body.priority)
     if "due_on" in body.model_fields_set:
         pr.due_on = body.due_on
+    if body.tags is not None:
+        try:
+            pr.tags = normalise_tags(body.tags)
+        except TagError as exc:
+            raise HTTPException(422, str(exc)) from exc
     session.commit()
     _changed(services)
     return {
         "my_status": pr.my_status.value,
         "priority": pr.priority.value,
         "due_on": pr.due_on.isoformat() if pr.due_on else None,
+        "tags": pr.tags,
     }
+
+
+@router.get("/tags")
+def list_tags(session: SessionDep) -> list[dict[str, object]]:
+    """The tags on your PRs, most used first: the suggestions when tagging."""
+    return tags_in_use(session.scalars(select(PullRequest.tags)))
 
 
 @router.post("/prs/{pr_id}/analyse")
