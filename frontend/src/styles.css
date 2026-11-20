@@ -252,7 +252,7 @@ html { background: var(--bg); }
 
 /* ---------- Tabs ---------- */
 .tabs { display: flex; gap: var(--sp-2); border-bottom: 1px solid var(--border); }
-.tab { display: inline-flex; align-items: center; gap: var(--sp-3); height: 40px; padding: 0 var(--sp-5); border: 0; background: none; color: var(--text-2); font: 500 var(--fs-14)/1 var(--font-ui); border-bottom: 2px solid transparent; margin-bottom: -1px; cursor: pointer; }
+.tab { display: inline-flex; align-items: center; gap: var(--sp-3); height: 40px; padding: 0 var(--sp-5); border: 0; background: none; color: var(--text-2); font: 500 var(--fs-14)/1 var(--font-ui); border-bottom: 2px solid transparent; border-radius: 0; margin-bottom: -1px; cursor: pointer; }
 .tab:hover { color: var(--text); }
 .tab[aria-selected="true"] { color: var(--text); border-bottom-color: var(--text); font-weight: 600; }
 .tab .count { min-width: 18px; height: 18px; padding: 0 5px; border-radius: var(--radius-pill); background: var(--surface-3); color: var(--text-2); font-size: var(--fs-12); line-height: 18px; text-align: center; }
@@ -562,6 +562,8 @@ pre.code { margin: 0; padding: var(--sp-4) var(--sp-5); border: 1px solid var(--
 .pr-tabbar-title b { max-width: 360px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .pr-tabbar.is-stuck .pr-tabbar-title { display: flex; }
 .pr-tabbar .tabs { border-bottom: 0; overflow-x: auto; scrollbar-width: none; }
+/* No border here to overlap, and the scrolling list would clip the overhang. */
+.pr-tabbar .tab { margin-bottom: 0; }
 .pr-tabbar.is-stuck .tab { height: 48px; }
 .pr-head + .pr-main { padding-top: var(--sp-8); }
 .pr-main { max-width: var(--content-max); margin: 0 auto; padding: var(--sp-8); display: flex; flex-direction: column; gap: var(--sp-8); }
