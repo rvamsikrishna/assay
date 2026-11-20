@@ -1,0 +1,434 @@
+// Assay probe harness for TypeScript and JavaScript (PLAN.md section 6). Runs in the sandbox.
+//
+// Reads one request (JSON) on stdin, imports the module, applies the stubs, calls the function
+// and writes one result line, prefixed with the protocol's marker, to the real stdout. Runs
+// under tsx in the sandbox; under Node 22 alone (built-in type stripping) in the app's tests.
+// Stubs replace modules through module hooks (assay_hooks.mjs) for ES modules, and through
+// Module._load for CommonJS.
+
+import fs from "node:fs";
+import path from "node:path";
+import util from "node:util";
+import net from "node:net";
+import dns from "node:dns";
+import Module, { register } from "node:module";
+import { pathToFileURL, fileURLToPath } from "node:url";
+
+const PROTOCOL = 1;
+const MARKER = "\u001eassay-probe-result ";
+const HARNESS_DIR = path.dirname(fileURLToPath(import.meta.url));
+const LOOPBACK = ["127.0.0.1", "::1", "localhost"];
+// Export names that cannot be parameter names, so cannot be in scope for an expression.
+const RESERVED = new Set(
+  ("default break case catch class const continue debugger delete do else enum export extends false " +
+    "finally for function if import in instanceof new null return super switch this throw true try " +
+    "typeof var void while with yield let static implements interface package private protected public await")
+    .split(" "),
+);
+const realStdoutWrite = process.stdout.write.bind(process.stdout);
+
+class Capture {
+  constructor(limit) {
+    this.limit = limit;
+    this.text = "";
+    this.dropped = 0;
+  }
+  write(chunk) {
+    const text = typeof chunk === "string" ? chunk : Buffer.from(chunk).toString("utf8");
+    const room = this.limit - this.text.length;
+    if (room <= 0) this.dropped += text.length;
+    else if (text.length > room) {
+      this.text += text.slice(0, room);
+      this.dropped += text.length - room;
+    } else this.text += text;
+  }
+  value() {
+    return this.dropped ? `${this.text}\n... (${this.dropped} more characters)` : this.text;
+  }
+}
+
+function show(value, limit) {
+  let text;
+  try {
+    text = util.inspect(value, { depth: 3, maxArrayLength: 12, maxStringLength: Math.min(limit, 200), breakLength: Infinity });
+  } catch {
+    text = `<${typeof value}>`;
+  }
+  return text.length <= limit ? text : `${text.slice(0, limit)}...`;
+}
+
+function toPath(file) {
+  if (!file) return null;
+  try {
+    return file.startsWith("file:") ? fileURLToPath(file.split("?")[0]) : file;
+  } catch {
+    return null;
+  }
+}
+
+class Probe {
+  constructor(root, request) {
+    this.root = path.resolve(root);
+    this.request = request;
+    const limits = request.limits || {};
+    this.seconds = Number(limits.seconds || 30);
+    this.valueChars = Number(limits.max_value_chars || 2000);
+    this.stdout = new Capture(Number(limits.max_output_chars || 20000));
+    this.stderr = new Capture(Number(limits.max_output_chars || 20000));
+    this.blocked = [];
+    this.calls = [];
+    this.module = null;
+  }
+
+  relative(file) {
+    const full = toPath(file);
+    // Only real files count: not node:internal/... or other made-up locations.
+    if (!full || !path.isAbsolute(full)) return null;
+    const resolved = path.resolve(full);
+    if (resolved.startsWith(HARNESS_DIR) || !resolved.startsWith(this.root + path.sep)) return null;
+    return path.relative(this.root, resolved).split(path.sep).join("/");
+  }
+
+  // The innermost frame of the stack inside the repository.
+  where(stack) {
+    for (const line of String(stack || "").split("\n").slice(1)) {
+      const match = /\(?((?:file:\/\/)?[^()\s]+):(\d+):(\d+)\)?\s*$/.exec(line.trim());
+      if (!match) continue;
+      const rel = this.relative(match[1]);
+      if (rel !== null) {
+        const fn = /^at (?:async )?([^\s(]+) \(/.exec(line.trim());
+        return { where: { path: rel, line: Number(match[2]) }, function: fn ? fn[1] : "" };
+      }
+    }
+    return { where: null, function: "" };
+  }
+
+  block(host, port, via) {
+    const { where, function: fn } = this.where(new Error().stack);
+    const entry = { host: String(host), port: typeof port === "number" ? port : Number(port) || null, via, where, function: fn };
+    if (!this.blocked.some((b) => JSON.stringify(b) === JSON.stringify(entry))) this.blocked.push(entry);
+    const error = new Error(`Assay sandbox: no network (tried to reach ${host})`);
+    error.code = "ECONNREFUSED";
+    return error;
+  }
+
+  guardNetwork() {
+    const probe = this;
+    const realConnect = net.Socket.prototype.connect;
+    net.Socket.prototype.connect = function connect(...args) {
+      let options = args[0];
+      if (Array.isArray(options)) options = options[0];
+      if (typeof options === "object" && options !== null && options.path) return realConnect.apply(this, args);
+      const host = typeof options === "object" && options !== null ? options.host || "localhost" : args[1] || "localhost";
+      const port = typeof options === "object" && options !== null ? options.port : options;
+      // Loopback never leaves the sandbox.
+      if (LOOPBACK.includes(host)) return realConnect.apply(this, args);
+      const error = probe.block(host, port, "socket");
+      process.nextTick(() => this.destroy(error));
+      return this;
+    };
+    const realLookup = dns.lookup;
+    const lookup = (host, ...rest) => {
+      if (LOOPBACK.includes(host)) return realLookup(host, ...rest);
+      const callback = rest[rest.length - 1];
+      const error = probe.block(host, null, "dns");
+      if (typeof callback === "function") process.nextTick(() => callback(error));
+    };
+    dns.lookup = lookup;
+    dns.promises.lookup = async (host) => {
+      throw probe.block(host, null, "dns");
+    };
+    if (typeof globalThis.fetch === "function") {
+      globalThis.fetch = async (input) => {
+        const url = new URL(typeof input === "string" ? input : input.url || String(input));
+        throw probe.block(url.hostname, url.port ? Number(url.port) : url.protocol === "https:" ? 443 : 80, "fetch");
+      };
+    }
+  }
+
+  // Stubs.
+  record(target, label, args) {
+    const parts = args.map((a) => show(a, 200));
+    this.calls.push({ stub: target, call: `${label}(${parts.join(", ")})` });
+  }
+
+  errorFor(value) {
+    const spec = typeof value === "string" ? { type: value } : value || {};
+    const name = String(spec.type || "Error").split(".").pop();
+    const builtin = globalThis[name];
+    if (typeof builtin === "function" && (builtin === Error || builtin.prototype instanceof Error)) {
+      return new builtin(spec.message || "");
+    }
+    const error = new Error(spec.message || "");
+    error.name = name;
+    return error;
+  }
+
+  stubFunction(target, label, behaviour, value) {
+    const probe = this;
+    return function stubbed(...args) {
+      probe.record(target, label, args);
+      if (behaviour === "raise") throw probe.errorFor(value);
+      if (behaviour === "return") return probe.resolve(value);
+      return probe.fake(target, `${label}()`, {});
+    };
+  }
+
+  // A recording stand-in: any property is another fake, any call is recorded.
+  fake(target, label, configured) {
+    const probe = this;
+    const children = new Map();
+    const fn = function fake() {};
+    return new Proxy(fn, {
+      get(_obj, key) {
+        if (key === "then" || key === Symbol.toPrimitive || key === Symbol.iterator || key === "toJSON") return undefined;
+        if (key === "__esModule") return true;
+        if (typeof key === "symbol") return undefined;
+        if (!children.has(key)) {
+          const childLabel = `${label}.${key}`;
+          const dotted = childLabel.slice(target.length + 1).replace(/\(\)/g, "");
+          const stub = configured[dotted];
+          children.set(key, stub ? probe.stubFunction(target, childLabel, stub.behaviour, stub.value) : probe.fake(target, childLabel, configured));
+        }
+        return children.get(key);
+      },
+      apply(_obj, _this, args) {
+        probe.record(target, label, args);
+        return probe.fake(target, `${label}()`, configured);
+      },
+      construct(_obj, args) {
+        probe.record(target, `new ${label}`, args);
+        return probe.fake(target, `${label}()`, configured);
+      },
+    });
+  }
+
+  planStubs(stubs) {
+    const packages = {};
+    const files = {};
+    for (const stub of stubs) {
+      const [mod, exported] = String(stub.target).split("#");
+      const file = path.resolve(this.root, mod);
+      if (file.startsWith(this.root + path.sep) && fs.existsSync(file) && fs.statSync(file).isFile()) {
+        if (!exported) throw new Error(`stub ${stub.target}: name the export, as ${mod}#name`);
+        files[file] = files[file] || {};
+        files[file][exported] = { target: stub.target, behaviour: stub.behaviour, value: stub.value };
+      } else {
+        packages[mod] = packages[mod] || { target: mod, configured: {} };
+        if (exported) packages[mod].configured[exported] = { behaviour: stub.behaviour, value: stub.value };
+      }
+    }
+    return { packages, files };
+  }
+
+  installStubs(stubs) {
+    const probe = this;
+    const plan = this.planStubs(stubs);
+    const fakes = {};
+    for (const [name, spec] of Object.entries(plan.packages)) {
+      fakes[name] = probe.fake(name, name, spec.configured);
+    }
+    globalThis.__assayPackage = (name) => fakes[name];
+    globalThis.__assayWrap = (file, name, original) => {
+      const spec = plan.files[file] && plan.files[file][name];
+      if (!spec) return original;
+      return probe.stubFunction(spec.target, spec.target.replace("#", "."), spec.behaviour, spec.value);
+    };
+    const packageNames = Object.keys(plan.packages);
+    const wrapped = Object.fromEntries(Object.entries(plan.files).map(([file, names]) => [file, Object.keys(names)]));
+    if (packageNames.length || Object.keys(wrapped).length) {
+      register(pathToFileURL(path.join(HARNESS_DIR, "assay_hooks.mjs")).href, {
+        data: { packages: packageNames, exportNames: this.exportNames(packageNames), files: wrapped },
+      });
+      // CommonJS: require() of a stubbed package or file.
+      const realLoad = Module._load;
+      Module._load = function load(request, parent, isMain) {
+        const top = packageNames.find((n) => request === n || request.startsWith(`${n}/`));
+        if (top) return fakes[top];
+        const loaded = realLoad.call(this, request, parent, isMain);
+        let filename = null;
+        try {
+          filename = Module._resolveFilename(request, parent, isMain);
+        } catch {
+          return loaded;
+        }
+        const names = wrapped[filename];
+        if (!names) return loaded;
+        return new Proxy(loaded, {
+          get(obj, key) {
+            if (names.includes(key)) return globalThis.__assayWrap(filename, key, obj[key]);
+            return obj[key];
+          },
+        });
+      };
+    }
+  }
+
+  // Names imported from each stubbed package (or a path inside it) anywhere in the repository,
+  // by the specifier used, so the generated modules can export them.
+  exportNames(packages) {
+    if (!packages.length) return {};
+    const names = {};
+    const add = (specifier, name) => {
+      (names[specifier] = names[specifier] || new Set()).add(name);
+    };
+    const files = [];
+    const walk = (dir, depth) => {
+      if (files.length > 5000 || depth > 12) return;
+      let entries = [];
+      try {
+        entries = fs.readdirSync(dir, { withFileTypes: true });
+      } catch {
+        return;
+      }
+      for (const entry of entries) {
+        if (entry.name === "node_modules" || entry.name.startsWith(".")) continue;
+        const full = path.join(dir, entry.name);
+        if (entry.isDirectory()) walk(full, depth + 1);
+        else if (/\.(m|c)?[jt]sx?$/.test(entry.name)) files.push(full);
+      }
+    };
+    walk(this.root, 0);
+    for (const file of files) {
+      let text = "";
+      try {
+        text = fs.readFileSync(file, "utf8");
+      } catch {
+        continue;
+      }
+      for (const pkg of packages) {
+        if (!text.includes(pkg)) continue;
+        const quoted = pkg.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
+        const spec = `["'](${quoted}(?:/[^"']*)?)["']`;
+        const named = new RegExp(`(?:import|export)\\s+(?:type\\s+)?(?:[\\w$]+\\s*,\\s*)?\\{([^}]*)\\}\\s*from\\s*${spec}`, "g");
+        for (const match of text.matchAll(named)) {
+          for (const part of match[1].split(",")) {
+            const name = part.trim().replace(/^type\s+/, "").split(/\s+as\s+/)[0].trim();
+            if (/^[A-Za-z_$][\w$]*$/.test(name) && name !== "default") add(match[2], name);
+          }
+        }
+        const star = new RegExp(`import\\s+\\*\\s+as\\s+([\\w$]+)\\s+from\\s*${spec}`, "g");
+        for (const match of text.matchAll(star)) {
+          const alias = match[1].replace(/\$/g, "\\$");
+          for (const use of text.matchAll(new RegExp(`(?:^|[^\\w$.])${alias}\\.([A-Za-z_$][\\w$]*)`, "g"))) {
+            if (use[1] !== "default") add(match[2], use[1]);
+          }
+        }
+      }
+    }
+    return Object.fromEntries(Object.entries(names).map(([k, v]) => [k, [...v]]));
+  }
+
+  resolve(value) {
+    if (Array.isArray(value)) return value.map((v) => this.resolve(v));
+    if (value && typeof value === "object") {
+      const keys = Object.keys(value);
+      if (keys.length === 1 && keys[0] === "$expr") return this.evaluate(String(value.$expr));
+      return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, this.resolve(v)]));
+    }
+    return value;
+  }
+
+  evaluate(expression) {
+    const scope = this.module
+      ? Object.entries(this.module).filter(([k]) => /^[A-Za-z_$][\w$]*$/.test(k) && !RESERVED.has(k))
+      : [];
+    // The reviewer's own expression, evaluated in the sandbox with the module's exports in scope.
+    const fn = new Function(...scope.map(([k]) => k), `return (${expression});`);
+    return fn(...scope.map(([, v]) => v));
+  }
+
+  target(qualname, receiver) {
+    const parts = qualname.split(".");
+    const mod = this.module;
+    const lookup = (name) => (name in mod ? mod[name] : mod.default && mod.default.name === name ? mod.default : mod.default && mod.default[name]);
+    if (parts.length === 1) {
+      const fn = lookup(parts[0]);
+      if (typeof fn !== "function") throw new Error(`${parts[0]} is not an exported function`);
+      return fn;
+    }
+    const owner = lookup(parts[0]);
+    const method = parts[parts.length - 1];
+    if (typeof owner !== "function") throw new Error(`${parts[0]} is not an exported class`);
+    if (typeof owner[method] === "function" && !(owner.prototype && method in owner.prototype)) return owner[method].bind(owner);
+    const instance = receiver !== null && receiver !== undefined ? this.resolve(receiver) : new owner();
+    if (typeof instance[method] !== "function") throw new Error(`${qualname} is not a method`);
+    return instance[method].bind(instance);
+  }
+
+  exception(error) {
+    const isError = error instanceof Error || (error && typeof error === "object" && "stack" in error);
+    const stack = isError ? String(error.stack || "") : "";
+    const lines = stack.split("\n").filter((line) => !line.includes(HARNESS_DIR) && !line.includes("node:internal"));
+    const { where } = this.where(stack);
+    const type = isError ? error.name || error.constructor?.name || "Error" : typeof error;
+    let message = isError ? String(error.message || "") : show(error, this.valueChars);
+    if (message.length > this.valueChars) message = `${message.slice(0, this.valueChars)}...`;
+    return { type, message, traceback: lines.join("\n").split(this.root + path.sep).join(""), where };
+  }
+
+  asJson(value) {
+    try {
+      const text = JSON.stringify(value);
+      if (text === undefined || text.length > 200000) return [false, null];
+      return [true, JSON.parse(text)];
+    } catch {
+      return [false, null];
+    }
+  }
+
+  async run() {
+    const request = this.request;
+    const result = { protocol: PROTOCOL, status: "crashed", phase: "load", value: null, exception: null, calls: [], blocked: [], trace: null };
+    const started = performance.now();
+    this.guardNetwork();
+    process.stdout.write = (chunk) => (this.stdout.write(chunk), true);
+    process.stderr.write = (chunk) => (this.stderr.write(chunk), true);
+    let timer;
+    try {
+      this.installStubs(request.stubs || []);
+      this.module = await import(pathToFileURL(path.join(this.root, request.path)).href);
+      const fn = this.target(request.function, request.receiver);
+      const args = this.resolve(request.args || []);
+      const kwargs = this.resolve(request.kwargs || {});
+      if (Object.keys(kwargs).length) args.push(kwargs);
+      result.phase = "call";
+      const timeout = new Promise((_, reject) => {
+        timer = setTimeout(() => reject(Object.assign(new Error("timeout"), { assayTimeout: true })), this.seconds * 1000);
+      });
+      const value = await Promise.race([Promise.resolve().then(() => fn(...args)), timeout]);
+      const [hasJson, json] = this.asJson(value);
+      result.status = "returned";
+      result.value = { repr: show(value, this.valueChars), type: value === null ? "null" : Array.isArray(value) ? "Array" : value?.constructor?.name || typeof value, has_json: hasJson, json };
+    } catch (error) {
+      if (error && error.assayTimeout) result.status = "timeout";
+      else {
+        if (result.phase === "call") result.status = "raised";
+        result.exception = this.exception(error);
+      }
+    } finally {
+      clearTimeout(timer);
+    }
+    result.duration_ms = Math.round(performance.now() - started);
+    result.stdout = this.stdout.value();
+    result.stderr = this.stderr.value();
+    result.calls = this.calls;
+    result.blocked = this.blocked;
+    return result;
+  }
+}
+
+async function main() {
+  const root = path.resolve(process.argv[2]);
+  const request = JSON.parse(fs.readFileSync(0, "utf8"));
+  let result;
+  if (request.protocol !== PROTOCOL) {
+    result = { protocol: PROTOCOL, status: "crashed", phase: "load", exception: { type: "ProtocolError", message: "unsupported protocol" } };
+  } else {
+    process.chdir(root);
+    result = await new Probe(root, request).run();
+  }
+  realStdoutWrite(`${MARKER}${JSON.stringify(result)}\n`, () => process.exit(0));
+}
+
+main();
