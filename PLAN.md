@@ -297,7 +297,56 @@ Rules that live only in people's heads, or in a wiki the app cannot reach, stay 
 
 The edges are the model's reading of the code, not static analysis. That is why each carries evidence and why unsupported ones look different.
 
-## 6. Phased build plan
+## 6. How probing works
+
+Probing calls one function from the PR in isolation, with arguments you give or the model suggests, and reports what it returned, what it raised and which outside calls it made. A recorded run can be replayed step by step in the diff and on the flow diagram, so you can follow one input through the change. It is the only part of the app that runs code from a PR, so it is built around a sandbox.
+
+**The sandbox.** Runs happen in a container (Docker by default), never in the app's process:
+
+- No network during a run, a read-only copy of the head commit (exported with `git archive`, not checked out), a non-root user, all capabilities dropped, and limits on memory, processes and time.
+- No environment variables, no access to the data folder, the credential store or your home folder. Secrets never enter the sandbox.
+- Dependencies are installed in a separate setup step, the only step with network access, and cached as an image per repository and lockfile hash.
+- Off by default. Running code is enabled per repository in Settings, because a PR from someone you do not know is untrusted code.
+- The core builds the container settings. A plugin supplies an image, install commands, harness files and a run command; it cannot loosen the lockdown.
+
+**Plug points.** Two interfaces, discovered through Python entry points, so `uv pip install assay-probe-go` adds a language without changing Assay:
+
+- *Language adapter:* detects the language in a repository, describes the environment (base image, install commands, the lockfile that keys the cache), finds a function by name and path, writes the harness that calls it, and gives the model a short description of the signature and types.
+- *Sandbox backend:* prepares an environment, runs a command under the fixed limits, and returns its output. Docker is built in; Podman, WSL or a remote runner could be added.
+
+Installed plugins are trusted code: they run in the app with your user's rights, like any package you install. Settings lists them with their versions. The interface carries a version number and stays small, because it becomes public if the repository does.
+
+**The probe protocol.** The app and the harness inside the sandbox exchange versioned JSON over stdin and stdout, so the app never needs to understand the target language.
+
+- Request: the function, the arguments as JSON, the stubs, whether to record a trace, and the limits.
+- Result: a status (returned, raised, timeout, crashed), the value as a capped summary, the exception and traceback, printed output, the calls made to stubs, any blocked reach-outs, and the trace steps (file, line, call or return, values).
+
+A conformance kit, a test suite run against every adapter and backend, the built-in ones included, checks each status, the timeout, that network and writes are blocked, stubs, and the trace format.
+
+**Outside services and SDKs.** A function that sends a notification or calls Firebase cannot reach anything, because the run has no network. The result makes that useful rather than confusing:
+
+- The harness intercepts outgoing connections and the set-up calls of common SDKs, including ones made at import time, and reports what was attempted: "`send_notification` (notify.py:42) tried to reach `fcm.googleapis.com`". It offers to stub that function or the whole package.
+- Before the first run, the model lists the function's outside boundaries (notification senders, SDK clients, HTTP calls, database sessions) and proposes a stub for each. You approve or edit them. A stub returns a value, raises an error (to test the failure path), or fakes a whole package, chained calls included.
+- Stubs record their calls. The result lists each call with its arguments, and an expected outcome can be set on calls as well as on the return value ("notifies exactly once", "never writes when the amount is 0").
+- Stubbed values are always labelled as stubbed.
+- Real outside calls are never allowed. They would need your credentials in the sandbox and could act on real systems.
+
+Stubs travel in the protocol as data (where to patch, the behaviour, the value); each adapter applies them its own way: `unittest.mock.patch` where the name is used in Python, module hooks in Node.
+
+**Inputs.** A Probe button on each changed function in the diff (the changed symbols from stage 2). The panel shows where the function is called from: call sites in this repository and in other readable repositories of its group. Plain-English input ("pass 1 and 2", "call it the way `report.py:40` does") is turned by the model into typed arguments that you see and can edit before anything runs; nothing runs from free text directly. The model also suggests cases from the signature, the callers and the code: empty and missing values, boundaries, the error paths of each stub.
+
+**Results.** Status, value, exception, printed output, time, calls made, and pass or fail against the expected value if you gave one. Probes are saved per PR and run again when new commits arrive. A failing probe can become a draft review comment with the exact input, or be copied as a unit test for the author.
+
+**Recording and replay.** A run with tracing on records each line executed in the repository's own code (not libraries), each call with its arguments and return value, and how local variables change. The trace is replayed afterwards, forwards and backwards; nothing is kept running.
+
+- In the diff: the current line is highlighted, with variable values beside it.
+- On the diagram: calls are mapped to nodes by their anchors' line ranges. Nodes light up in the order the run reached them, edges show the values passed and returned, code that never ran is dimmed, stubbed services show their stub values, and calls that match no node go into an "Other code" lane.
+- Capped by steps; repeated loop iterations are collapsed ("×9,998 more"); values are summarised, capped and masked like any other text.
+- Python records with `sys.monitoring`. TypeScript records through Node's inspector protocol, which is harder and may follow later. An adapter that cannot record still probes; the replay is hidden for that language.
+
+**Languages.** Python and TypeScript are built in. Go and Rust are left to plugins for now. A language without an adapter can still be asked about in chat, which reads the code but never runs it.
+
+## 7. Phased build plan
 
 **Phase 0: spikes (2–3 days).**
 
@@ -322,7 +371,20 @@ The edges are the model's reading of the code, not static analysis. That is why 
 **Phase 4: diagram and change tracking.** Flow diagram. Detection of new commits; re-analysis of only what changed; findings marked fixed (after a re-check), still open or new; drafts and posted comments marked outdated; `git range-diff` for rebases. CI check annotations, failing test names and the linked GitHub issue taken into account. Outcome signals recorded for posted comments. Dismissal memory. Automatic intake of PRs where your review is requested, polled with conditional requests.
 *At the end:* you can come back to a PR after new commits and see only what needs a second look.
 
-**Phase 5: review style.** Local history sync, statistics, the editable profile, the writer step, ranking weights, learning from your edits. Outcome signals feed each agent's stats. Optional pending-review mode. Retention setting.
+**Phase 5: probing (section 6).** Built in eight steps, each through the full gate:
+
+1. Probe core: the protocol, the adapter and backend interfaces, entry-point discovery, the Docker backend with its lockdown, blocked reach-out reporting, and the conformance kit.
+2. Python adapter: calling a function, stubs, dependency install cached per lockfile; passes the conformance kit.
+3. Probe panel: pick a changed function, edit arguments and stubs, run, expected values on the result and on calls, saved probes re-run on new commits; per-repository opt-in and the installed plugins in Settings.
+4. Plain-English input and suggestions: arguments from your words, suggested cases from callers in this and readable repositories, outside boundaries found and stubs proposed.
+5. TypeScript adapter: Node with a TypeScript loader, ESM and CommonJS, npm, pnpm and yarn; passes the conformance kit.
+6. Recording and replay in the diff: Python first, then TypeScript.
+7. Replay on the flow diagram.
+8. A failing probe as a draft comment, and a probe copied as a unit test.
+
+*At the end:* you can call a changed Python or TypeScript function with your own or suggested inputs, with its outside services stubbed, see whether it behaves as expected, and step through the run in the diff and on the diagram.
+
+**Phase 6: review style.** Local history sync, statistics, the editable profile, the writer step, ranking weights, learning from your edits. Outcome signals feed each agent's stats. Optional pending-review mode. Retention setting.
 *At the end:* drafts read like your comments, and agent stats reflect which comments led to a code change.
 
 **Additions, assessed.**
@@ -354,7 +416,10 @@ The edges are the model's reading of the code, not static analysis. That is why 
 | Repo conventions from the base commit | Include, Phase 2 | Tells agents what the repo already enforces, without a copy that goes stale. |
 | Call sites of changed symbols | Include, Phase 3 | Detection agents cannot otherwise see callers outside the diff. |
 | Miss counting | Include, Phase 3 | Accept and dismiss rates measure only how often an agent is right. |
-| Outcome tracking | Include, recorded in Phase 4, used in Phase 5 | Shows which comments led to a change. The signal is noisy. |
+| Outcome tracking | Include, recorded in Phase 4, used in Phase 6 | Shows which comments led to a change. The signal is noisy. |
+| Probing with a sandbox | Include, Phase 5 | Lets you check a doubt by running the code instead of reasoning about it. Off by default per repository, because it runs untrusted code. |
+| Real outside calls during a probe | Reject | Would need your credentials in the sandbox and could act on real systems. Stubs record the calls instead. |
+| Go and Rust probing | Later, as plugins | The adapter interface is public; Rust needs long builds and in-crate test modules. |
 | Pending-review mode | Later, optional | The app already previews exactly what will be sent. |
 | Retention setting | Later | The repos are already on this machine, so the added exposure is small. |
 | Keyboard navigation | Include, Phase 2 | A daily reviewer works from the keyboard. |
@@ -367,7 +432,7 @@ The edges are the model's reading of the code, not static analysis. That is why 
 | Desktop packaging | Reject for now | A browser tab on localhost does the job with fewer parts. |
 | Batch API for overnight runs | Reject for now | Half price but asynchronous; your volume does not need it. |
 
-## 7. Risks and open questions
+## 8. Risks and open questions
 
 **Could change the design**
 
@@ -393,3 +458,8 @@ The edges are the model's reading of the code, not static analysis. That is why 
 17. **File-level comments in a batched review are unconfirmed.** If GitHub does not accept them there, comments that cannot be anchored go in the summary. Phase 0 settles it.
 18. **Call-site search is by name.** Common names produce noise and dynamic calls are missed. The cap limits the noise, and the verifier's tools remain the backstop.
 19. **Mechanical-change marking is conservative.** Only renames, moved blocks and whitespace changes are detected. Reformatting by a formatter is not, so some skim-safe hunks will go unmarked.
+20. **Probing runs untrusted code.** The container is the security boundary, so a container escape would reach your machine. Runs are opt-in per repository, offline, read-only and unprivileged; the conformance kit checks the lockdown on every backend.
+21. **Dependency installs vary.** Private package indexes, native builds and monorepos with several lockfiles can fail to install. The failure is shown with the install log; probing is unavailable for that repository until it is fixed.
+22. **Stubs can mislead.** A stub that returns the wrong shape makes the code behave in ways it never would for real. Stubs are always visible, editable and labelled in results.
+23. **Functions that need context** (a class instance, a request, a database session) need constructed or stubbed inputs; some will be impractical to probe.
+24. **Replay on the diagram depends on its anchors**, which come from the model. Calls that match no node go to an "Other code" lane instead of being dropped.
