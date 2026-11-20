@@ -416,6 +416,20 @@ details > summary::-webkit-details-marker { display: none; }
 .btn-final:hover:not(:disabled) { background: var(--text-2); border-color: var(--text-2); color: var(--surface); }
 .btn .icon { width: 14px; height: 14px; }
 .select-sm { width: auto; min-height: 28px; font-size: var(--fs-13); }
+/* "My review" on the dashboard: a pill per status; a settable one wraps a borderless select. */
+.my-status { position: relative; display: inline-flex; align-items: center; gap: 5px; height: 24px; padding: 0 10px; border-radius: var(--radius-pill); border: 1px solid transparent; font: 600 var(--fs-12)/1 var(--font-ui); white-space: nowrap; }
+.my-status select { appearance: none; field-sizing: content; border: 0; background: transparent; color: inherit; font: inherit; padding: 0 16px 0 0; margin: 0; cursor: pointer; }
+.my-status select:focus-visible { outline: none; }
+.my-status:focus-within { box-shadow: 0 0 0 2px var(--focus); }
+.my-status-caret { position: absolute; right: 8px; pointer-events: none; }
+.my-status.is-settable:hover { border-color: currentColor; }
+.my-status.tone-neutral { background: var(--surface-2); color: var(--text-2); }
+.my-status.tone-accent { background: var(--accent-weak); color: var(--accent); }
+.my-status.tone-muted { background: transparent; border-color: var(--border); color: var(--text-3); font-weight: 500; }
+.my-status.tone-ok { background: var(--ok-weak); color: var(--ok); }
+.my-status.tone-error { background: var(--error-weak); color: var(--error); }
+.my-status option { color: var(--text); background: var(--surface); }
+
 /* Your priority and review-by date (components/Priority.tsx): shown on the list, set on the PR. */
 .priority-cell { gap: var(--sp-1); align-items: flex-start; }
 .priority-badge { display: inline-flex; align-items: center; height: 20px; padding: 0 8px; border-radius: var(--radius-pill); border: 1px solid transparent; font: 600 var(--fs-12)/1 var(--font-ui); white-space: nowrap; }

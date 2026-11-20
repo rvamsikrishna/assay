@@ -2,7 +2,7 @@ import { useState, type MouseEvent } from "react";
 
 import { api, updatesApi } from "../api";
 import { RiskBadge, RunState, SeverityCounts, VerdictBadge } from "../components/Badges";
-import { Icon } from "../components/Icon";
+import { Icon, type IconName } from "../components/Icon";
 import { DueDate, PriorityBadge } from "../components/Priority";
 import { errorMessage, SEVERITY_ORDER } from "../lib/format";
 import { navigate, useResource } from "../lib/hooks";
@@ -31,29 +31,51 @@ function open(pr: PrSummary) {
   };
 }
 
+// Where your own review stands: a pill per status; the ones you can set open a dropdown.
+const MY_STATUS: Record<string, { label: string; icon: IconName; tone: string }> = {
+  new: { label: "New", icon: "dot", tone: "muted" },
+  analysed: { label: "Ready to review", icon: "check", tone: "neutral" },
+  in_review: { label: "In review", icon: "eye", tone: "accent" },
+  ignored: { label: "Ignored", icon: "minus", tone: "muted" },
+  posted: { label: "Commented", icon: "send", tone: "ok" },
+  approved: { label: "Approved", icon: "check-circle", tone: "ok" },
+  changes_requested: { label: "Changes requested", icon: "x-circle", tone: "error" },
+};
+
 function StatusCell({ pr, onChanged }: { pr: PrSummary; onChanged: () => void }) {
   const [error, setError] = useState<string | null>(null);
-  if (!(SETTABLE as readonly string[]).includes(pr.my_status)) {
-    return <span className="small">{pr.my_status.replace("_", " ")}</span>;
-  }
+  const shown = MY_STATUS[pr.my_status] ?? { label: pr.my_status.replace("_", " "), icon: "dot", tone: "neutral" };
+  const settable = (SETTABLE as readonly string[]).includes(pr.my_status);
   return (
     <>
-      <select
-        className="select select-sm"
-        aria-label={`Your status for ${pr.repo}#${pr.number}`}
-        value={pr.my_status}
-        onChange={(e) => {
-          api.setStatus(pr.id, e.target.value).then(onChanged, (err: unknown) => {
-            setError(errorMessage(err));
-          });
-        }}
+      <span
+        className={`my-status tone-${shown.tone}${settable ? " is-settable" : ""}`}
+        title={settable ? "Your review: change it here" : "Set when you posted a review from Assay"}
       >
-        {SETTABLE.map((s) => (
-          <option key={s} value={s}>
-            {s.replace("_", " ")}
-          </option>
-        ))}
-      </select>
+        <Icon name={shown.icon} size="sm" />
+        {settable ? (
+          <>
+            <select
+              aria-label={`Your review of ${pr.repo}#${pr.number}`}
+              value={pr.my_status}
+              onChange={(e) => {
+                api.setStatus(pr.id, e.target.value).then(onChanged, (err: unknown) => {
+                  setError(errorMessage(err));
+                });
+              }}
+            >
+              {SETTABLE.map((s) => (
+                <option key={s} value={s}>
+                  {MY_STATUS[s]?.label ?? s}
+                </option>
+              ))}
+            </select>
+            <Icon name="chevron-down" size="sm" className="my-status-caret" />
+          </>
+        ) : (
+          <span>{shown.label}</span>
+        )}
+      </span>
       {error && <div className="error small">{error}</div>}
     </>
   );
@@ -440,7 +462,7 @@ export function Dashboard({ version }: { version: number }) {
                 <th>Verdict</th>
                 <th>Findings</th>
                 <th>Size</th>
-                <th>{sortHeader("updated", "Yours")}</th>
+                <th>{sortHeader("updated", "My review")}</th>
               </tr>
             </thead>
             <tbody>

@@ -201,8 +201,29 @@ describe("Dashboard", () => {
     vi.spyOn(api, "listPrs").mockResolvedValue([row({ id: 4, number: 4 })]);
     const setStatus = vi.spyOn(api, "setStatus").mockResolvedValue({});
     render(<Dashboard version={0} />);
-    await user.selectOptions(await screen.findByLabelText("Your status for acme/shop#4"), "ignored");
+    await user.selectOptions(await screen.findByLabelText("Your review of acme/shop#4"), "ignored");
     expect(setStatus).toHaveBeenCalledWith(4, "ignored");
+  });
+
+  it("shows where your review stands as a labelled pill", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api, "listPrs").mockResolvedValue([
+      row({ id: 1, number: 1, my_status: "analysed" }),
+      row({ id: 2, number: 2, my_status: "changes_requested" }),
+      row({ id: 3, number: 3, my_status: "posted" }),
+    ]);
+    render(<Dashboard version={0} />);
+    await user.selectOptions(await screen.findByLabelText("Show"), "all");
+    const table = await screen.findByRole("table", { name: "Pull requests" });
+    // Settable: a pill around a dropdown, with readable option names.
+    const ready = within(table).getByLabelText("Your review of acme/shop#1");
+    expect(ready.closest(".my-status")).toHaveClass("tone-neutral", "is-settable");
+    expect(within(ready).getByRole("option", { name: "Ready to review" })).toBeInTheDocument();
+    // Set by posting: a plain pill, no dropdown.
+    expect(within(table).getByText("Changes requested").closest(".my-status")).toHaveClass("tone-error");
+    expect(within(table).getByText("Commented").closest(".my-status")).toHaveClass("tone-ok");
+    expect(within(table).queryByLabelText("Your review of acme/shop#2")).toBeNull();
+    expect(screen.getByRole("button", { name: "My review" })).toBeInTheDocument();
   });
 
   it("adds several URLs at once and shows the ones it could not parse", async () => {
