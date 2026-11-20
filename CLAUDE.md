@@ -36,7 +36,9 @@ GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.https://github.com/.extraheader \
 - LLM: Anthropic SDK, or the user's own Claude Code CLI headless (`claude -p`), chosen in
   Settings > Model. A model per role (small tasks, reviewers, verification) in Settings > Models.
 - Code access: app-owned bare git mirrors under the data folder; nothing is checked out.
-- Secrets: Windows Credential Manager via `keyring` (service `assay`).
+- Secrets: the OS credential store via `keyring` (service `assay`): Windows Credential Manager,
+  or the Keychain on macOS. Entered in Settings > Credentials (write-only API,
+  `web/secrets_api.py`, returns masked hints only) or with `assay secrets`.
 
 ## Commands
 
@@ -51,7 +53,7 @@ Node 22 is not the global Node (that stays 16 on purpose); put it first on PATH 
 | Hot reload | `uv run assay serve --dev` + `cd frontend; npm run dev` → http://127.0.0.1:5173 |
 | Backend only | `uv run ruff check`, `uv run ruff format`, `uv run mypy`, `uv run pytest -q tests/test_x.py --no-cov` |
 | Frontend only | in `frontend/`: `npm run typecheck`, `npm run lint`, `npm test`, `npm run build`, `npm run e2e` |
-| Secrets | `uv run assay secrets setup --owner rvamsikrishna` / `status` / `check` |
+| Secrets | Settings > Credentials, or `uv run assay secrets setup --owner rvamsikrishna` / `status` / `check` |
 | New migration | `uv run alembic revision --autogenerate -m "..."`, then edit it by hand |
 | Test server for screenshots | `uv run python -m tests.e2e_server --port 8791 --data <fresh empty dir>` |
 

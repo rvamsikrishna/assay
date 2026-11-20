@@ -1,4 +1,5 @@
-"""Secrets held in the OS credential store (Windows Credential Manager, through `keyring`).
+"""Secrets held in the OS credential store, through `keyring`: Windows Credential Manager on
+Windows, the Keychain on macOS. They are entered with `assay secrets` or in Settings > Credentials.
 
 Secrets are never written to the database, config files or logs.
 
@@ -193,12 +194,28 @@ def get_github_write_token(owner: str) -> str:
     return _require(SecretRef(SecretKind.GITHUB_WRITE, owner))
 
 
+def store_name() -> str:
+    """The credential store keyring uses here, in words."""
+    backend = keyring.get_keyring()
+    module = type(backend).__module__
+    for part, name in (
+        ("Windows", "Windows Credential Manager"),
+        ("macOS", "macOS Keychain"),
+        ("SecretService", "Secret Service (GNOME Keyring or KWallet)"),
+        ("kwallet", "KWallet"),
+    ):
+        if part in module:
+            return name
+    return type(backend).__name__
+
+
 def _require(ref: SecretRef) -> str:
     value = _load(ref)
     if value is None:
         hint = f" --owner {ref.owner}" if ref.owner else ""
         raise SecretMissingError(
-            f"{ref.describe()} is not set. Run: uv run assay secrets set {ref.kind}{hint}"
+            f"{ref.describe()} is not set. Add it in Settings > Credentials, or run: "
+            f"uv run assay secrets set {ref.kind}{hint}"
         )
     return value
 

@@ -36,8 +36,11 @@ service name are copied to the new one the first time they are read. Stop any ru
 
 ## Secrets
 
-Secrets live in Windows Credential Manager (service name `assay`), never in a file. `setup`
-asks for each value with hidden input:
+Secrets live in the operating system's credential store (service name `assay`): Windows
+Credential Manager on Windows, the Keychain on macOS. They are never written to the database or
+a file. Add, replace, test and remove them in **Settings → Credentials**, which lists what is
+already stored (masked, e.g. `github_pat_****9f2c`; a saved value is never shown again), or on
+the command line, where `setup` asks for each value with hidden input:
 
 | Secret | What to create |
 |---|---|

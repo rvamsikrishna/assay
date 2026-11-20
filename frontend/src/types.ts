@@ -760,3 +760,18 @@ export interface ReviewPlanResponse {
   moved_to_body: number[];
   duplicates: { draft_id: number; thread_author: string; thread_url: string; similarity: number }[];
 }
+
+/** Settings > Credentials: what the OS credential store holds, masked. Values never come back. */
+export type SecretKind = "github-read" | "github-write" | "anthropic";
+
+export interface SecretsView {
+  /** "Windows Credential Manager", "macOS Keychain", ... */
+  store: string;
+  github: { owner: string; read: string | null; write: string | null }[];
+  anthropic: string | null;
+}
+
+export interface SecretCheck {
+  ok: boolean;
+  results: { name: string; ok: boolean; detail: string }[];
+}
