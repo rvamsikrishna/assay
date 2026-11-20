@@ -13,10 +13,10 @@ import { Overview } from "../components/Overview";
 import { Related } from "../components/Related";
 import { ReviewPanel } from "../components/ReviewPanel";
 import { UpdateNotice } from "../components/UpdateNotice";
-import { inView, verdictTone } from "../lib/format";
+import { inView, SEVERITY_ORDER, verdictTone } from "../lib/format";
 import { navigate, useResource } from "../lib/hooks";
 import { useKeys } from "../lib/keys";
-import type { ChatContext, Finding } from "../types";
+import type { ChatContext, Finding, Severity } from "../types";
 
 // The diagram renderer is large and rarely needed: it loads when the tab is first opened.
 const DiagramTab = lazy(async () => ({ default: (await import("../components/DiagramTab")).DiagramTab }));
@@ -52,9 +52,19 @@ function useScrolledPast(): [RefObject<HTMLDivElement | null>, boolean] {
   return [ref, past];
 }
 
+/** The ?severity= the page was opened with, dropped from the address so it applies once. */
+function severityParam(): Severity | null {
+  const value = new URLSearchParams(window.location.search).get("severity");
+  if (value === null) return null;
+  window.history.replaceState(window.history.state, "", window.location.pathname);
+  return (SEVERITY_ORDER as readonly string[]).includes(value) ? (value as Severity) : null;
+}
+
 export function PrPage({ prId, version }: { prId: number; version: number }) {
   const detail = useResource(() => api.getPr(prId), `${prId}:${version}`);
-  const [tab, setTab] = useState<Tab>("overview");
+  // A severity badge on the list links here with ?severity=: open the first finding of it.
+  const [jumpTo] = useState(() => severityParam());
+  const [tab, setTab] = useState<Tab>(jumpTo ? "assessment" : "overview");
   const [focus, setFocus] = useState<DiffFocus | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [chatContext, setChatContext] = useState<ChatContext | null>(null);
@@ -364,7 +374,9 @@ export function PrPage({ prId, version }: { prId: number; version: number }) {
             related={<Related prId={prId} repo={pr.repo} version={version} />}
           />
         )}
-        {tab === "assessment" && <Assessment detail={data} onChanged={detail.reload} onShowInDiff={showInDiff} />}
+        {tab === "assessment" && (
+          <Assessment detail={data} onChanged={detail.reload} onShowInDiff={showInDiff} jumpTo={jumpTo} />
+        )}
         {tab === "changes" &&
           (data.snapshot ? (
             <DiffView

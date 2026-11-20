@@ -131,6 +131,38 @@ describe("Assessment", () => {
     expect(screen.getByText("Minor")).toBeInTheDocument();
   });
 
+  it("starts on the first finding of the severity it was opened for", () => {
+    const detail = makeDetail({
+      headings: [
+        { slug: "security", label: "Security risks", state: "findings", reason: "", finding_count: 1, files_examined: [] },
+        { slug: "tests", label: "Tests", state: "findings", reason: "", finding_count: 2, files_examined: [] },
+      ],
+      findings: [
+        makeFinding({ id: 1, title: "Injection", category: "security" }),
+        makeFinding({ id: 2, title: "Untested", category: "tests", severity: "medium" }),
+        makeFinding({ id: 3, title: "Also untested", category: "tests", severity: "medium" }),
+      ],
+    });
+    render(<Assessment detail={detail} onChanged={vi.fn()} onShowInDiff={vi.fn()} jumpTo="medium" />);
+    expect(screen.getByTestId("finding-2")).toHaveClass("is-current");
+    expect(screen.getByTestId("finding-1")).not.toHaveClass("is-current");
+  });
+
+  it("shows a speculative or below-strictness finding it was opened for", () => {
+    const detail = makeDetail({
+      headings: [{ slug: "security", label: "Security risks", state: "findings", reason: "", finding_count: 2, files_examined: [] }],
+      findings: [
+        makeFinding({ id: 1, title: "Guess", severity: "low", confidence: "speculative" }),
+        makeFinding({ id: 2, title: "Minor", severity: "nit", below_strictness: true }),
+      ],
+    });
+    const { unmount } = render(<Assessment detail={detail} onChanged={vi.fn()} onShowInDiff={vi.fn()} jumpTo="low" />);
+    expect(screen.getByTestId("finding-1")).toHaveClass("is-current");
+    unmount();
+    render(<Assessment detail={detail} onChanged={vi.fn()} onShowInDiff={vi.fn()} jumpTo="nit" />);
+    expect(screen.getByTestId("finding-2")).toHaveClass("is-current");
+  });
+
   it("keeps findings rejected by verification in their own collapsed list", () => {
     const detail = makeDetail({
       headings: [{ slug: "security", label: "Security risks", state: "findings", reason: "", finding_count: 1, files_examined: [] }],

@@ -216,6 +216,9 @@ html { background: var(--bg); }
 /* ---------- Badges ---------- */
 .badge { display: inline-flex; align-items: center; gap: 4px; height: 20px; padding: 0 6px; border-radius: var(--radius-sm); border: 1px solid transparent; font: 600 var(--fs-12)/1 var(--font-ui); white-space: nowrap; }
 .badge .icon { width: 12px; height: 12px; stroke-width: 2.25; }
+.badge-link { display: inline-flex; border-radius: var(--radius-sm); }
+.badge-link:hover { text-decoration: none; }
+.badge-link:hover .badge { filter: brightness(1.25); border-color: currentColor; }
 /* Severity: weight falls with severity — solid, outlined tint, tint, outline, plain */
 .sev-critical { background: var(--sev-critical); color: var(--on-solid); }
 .sev-high     { background: var(--sev-high-weak); color: var(--sev-high); border-color: var(--sev-high); }
@@ -506,6 +509,8 @@ pre.code { margin: 0; padding: var(--sp-4) var(--sp-5); border: 1px solid var(--
 .next-up .pr-link { font-size: 15px; }
 .pr-link:hover { color: var(--accent-hover); }
 .pr-cell { gap: var(--sp-1); }
+.pr-external { gap: var(--sp-1); color: inherit; }
+.pr-external:hover { color: var(--accent-hover); }
 .pr-cell .row { gap: var(--sp-3); }
 .filters { gap: var(--sp-5); }
 .filters .select { width: auto; min-width: 140px; }

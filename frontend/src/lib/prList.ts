@@ -61,3 +61,56 @@ function compare(a: PrSummary, b: PrSummary, key: SortKey): number {
 export function visiblePrs(prs: readonly PrSummary[], filters: ListFilters, sort: SortKey): PrSummary[] {
   return prs.filter((pr) => matches(pr, filters)).sort((a, b) => compare(a, b, sort));
 }
+
+// The filters and sort outlive the page: opening a PR and coming back keeps them (per tab).
+const VIEW_KEY = "assay-pr-list";
+const VERDICTS: readonly VerdictFilter[] = ["all", "needs_changes", "careful_look", "safe", "none"];
+const STATUSES: readonly StatusFilter[] = ["todo", "all", "done", "ignored"];
+const SORTS: readonly SortKey[] = ["risk", "updated", "repo"];
+
+export interface ListView {
+  filters: ListFilters;
+  sort: SortKey;
+}
+
+export const DEFAULT_VIEW: ListView = { filters: DEFAULT_FILTERS, sort: "risk" };
+
+/** A saved view, field by field: anything missing or unknown falls back to the default. */
+export function parseListView(raw: string | null): ListView {
+  let saved: unknown;
+  try {
+    saved = raw === null ? null : JSON.parse(raw);
+  } catch {
+    return DEFAULT_VIEW;
+  }
+  if (typeof saved !== "object" || saved === null) return DEFAULT_VIEW;
+  const { filters, sort } = saved as { filters?: Partial<Record<keyof ListFilters, unknown>>; sort?: unknown };
+  const f = filters ?? {};
+  const pick = <T>(value: unknown, allowed: readonly T[], fallback: T): T =>
+    allowed.includes(value as T) ? (value as T) : fallback;
+  return {
+    filters: {
+      text: typeof f.text === "string" ? f.text : DEFAULT_FILTERS.text,
+      verdict: pick(f.verdict, VERDICTS, DEFAULT_FILTERS.verdict),
+      status: pick(f.status, STATUSES, DEFAULT_FILTERS.status),
+      openOnly: typeof f.openOnly === "boolean" ? f.openOnly : DEFAULT_FILTERS.openOnly,
+    },
+    sort: pick(sort, SORTS, DEFAULT_VIEW.sort),
+  };
+}
+
+export function loadListView(): ListView {
+  try {
+    return parseListView(sessionStorage.getItem(VIEW_KEY));
+  } catch {
+    return DEFAULT_VIEW;
+  }
+}
+
+export function saveListView(view: ListView): void {
+  try {
+    sessionStorage.setItem(VIEW_KEY, JSON.stringify(view));
+  } catch {
+    // Storage blocked: the view just won't be remembered.
+  }
+}

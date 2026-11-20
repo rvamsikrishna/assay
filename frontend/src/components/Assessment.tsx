@@ -3,8 +3,8 @@ import { useState } from "react";
 import { agentsApi, api } from "../api";
 import { navigate } from "../lib/hooks";
 import { useKeys } from "../lib/keys";
-import type { AgentView, Finding, PrDetail } from "../types";
-import { errorMessage, isSetAside, SEVERITY_ORDER } from "../lib/format";
+import type { AgentView, Finding, PrDetail, Severity } from "../types";
+import { errorMessage, firstOfSeverity, isSetAside, SEVERITY_ORDER } from "../lib/format";
 import { SeverityBadge } from "./Badges";
 import { FindingCard } from "./FindingCard";
 import { Icon } from "./Icon";
@@ -76,13 +76,17 @@ interface Props {
   detail: PrDetail;
   onChanged: () => void;
   onShowInDiff: (finding: Finding) => void;
+  /** Start on the first finding of this severity, showing it even if it is speculative or below the strictness. */
+  jumpTo?: Severity | null;
 }
 
-export function Assessment({ detail, onChanged, onShowInDiff }: Props) {
-  const [showSpeculative, setShowSpeculative] = useState(false);
+export function Assessment({ detail, onChanged, onShowInDiff, jumpTo = null }: Props) {
+  const [target] = useState(() => (jumpTo ? firstOfSeverity(detail, jumpTo) : undefined));
+  const [showSpeculative, setShowSpeculative] = useState(target?.confidence === "speculative");
   const findings = detail.findings;
-  const [showBelow, setShowBelow] = useState(false);
+  const [showBelow, setShowBelow] = useState(target?.below_strictness ?? false);
   const [cursor, setCursor] = useState(-1);
+  const [jumpPending, setJumpPending] = useState(target !== undefined);
   const [keyError, setKeyError] = useState<string | null>(null);
   const allowed = findings.filter((f) => !isSetAside(f) && (showBelow || !f.below_strictness));
   const visible = allowed.filter((f) => showSpeculative || f.confidence !== "speculative");
@@ -104,6 +108,11 @@ export function Assessment({ detail, onChanged, onShowInDiff }: Props) {
   // The keyboard walks the findings in the order they are shown.
   const ordered = withFindings.flatMap(({ items }) => items);
   const currentFinding = ordered[cursor];
+  // Once, on arrival: the cursor is the user's from then on.
+  if (jumpPending && target) {
+    setJumpPending(false);
+    setCursor(ordered.findIndex((f) => f.id === target.id));
+  }
 
   useKeys({
     n: () => {

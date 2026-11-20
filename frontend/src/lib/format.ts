@@ -1,4 +1,4 @@
-import type { Severity, Verdict } from "../types";
+import type { Finding, PrDetail, Severity, Verdict } from "../types";
 
 export const SEVERITY_ORDER: readonly Severity[] = ["critical", "high", "medium", "low", "nit"];
 
@@ -28,6 +28,15 @@ export function locationLabel(path: string | null, start: number | null, end: nu
 /** Dismissed, refuted, fixed by later commits or hidden by a rule: shown only in their own lists. */
 export function isSetAside(finding: { state: string }): boolean {
   return ["dismissed", "rejected", "fixed", "suppressed"].includes(finding.state);
+}
+
+/** The finding to start on for a severity: one shown by default if any, in the order headings are shown. */
+export function firstOfSeverity(detail: PrDetail, severity: Severity): Finding | undefined {
+  const order = detail.headings.map((h) => h.slug);
+  const candidates = detail.findings
+    .filter((f) => !isSetAside(f) && f.severity === severity)
+    .sort((a, b) => order.indexOf(a.category) - order.indexOf(b.category));
+  return candidates.find((f) => f.confidence !== "speculative" && !f.below_strictness) ?? candidates[0];
 }
 
 /** Shown in the diff and counted: not set aside, and not below the repository's strictness. */

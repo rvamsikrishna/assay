@@ -1,6 +1,7 @@
 import type { CSSProperties } from "react";
 
 import { capitalise, riskLevel, SEVERITY_ORDER, verdictTone } from "../lib/format";
+import { navigate } from "../lib/hooks";
 import type { Confidence, Severity, Verdict } from "../types";
 import { Icon, type IconName } from "./Icon";
 
@@ -26,8 +27,9 @@ const VERDICT: Record<Verdict, { label: string; icon: IconName }> = {
 };
 
 export function SeverityBadge({ severity, count }: { severity: Severity; count?: number }) {
+  const described = count === undefined ? undefined : `${count} ${severity} finding${count === 1 ? "" : "s"}`;
   return (
-    <span className={`badge sev-${severity}`} aria-label={count === undefined ? undefined : `${count} ${severity}`}>
+    <span className={`badge sev-${severity}`} aria-label={described} title={described}>
       <Icon name={SEVERITY_ICON[severity]} />
       {count ?? capitalise(severity)}
     </span>
@@ -74,14 +76,38 @@ export function RiskBadge({ score, title, large = false }: { score: number | nul
   );
 }
 
-export function SeverityCounts({ counts }: { counts: Partial<Record<Severity, number>> }) {
+/** One badge per severity; with `href`, each is a link to the first finding of that severity. */
+export function SeverityCounts({
+  counts,
+  href,
+}: {
+  counts: Partial<Record<Severity, number>>;
+  href?: (severity: Severity) => string;
+}) {
   const present = SEVERITY_ORDER.filter((s) => (counts[s] ?? 0) > 0);
   if (present.length === 0) return <span className="muted small">none</span>;
   return (
     <span className="row wrap counts">
-      {present.map((s) => (
-        <SeverityBadge key={s} severity={s} count={counts[s] ?? 0} />
-      ))}
+      {present.map((s) => {
+        const badge = <SeverityBadge key={s} severity={s} count={counts[s] ?? 0} />;
+        if (!href) return badge;
+        const count = counts[s] ?? 0;
+        const label = `${count} ${s} finding${count === 1 ? "" : "s"}: open ${count === 1 ? "it" : "the first"}`;
+        return (
+          <a
+            key={s}
+            href={href(s)}
+            className="badge-link"
+            aria-label={label}
+            onClick={(e) => {
+              e.preventDefault();
+              navigate(href(s));
+            }}
+          >
+            {badge}
+          </a>
+        );
+      })}
     </span>
   );
 }

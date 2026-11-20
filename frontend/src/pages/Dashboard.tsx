@@ -9,6 +9,8 @@ import { useKeys } from "../lib/keys";
 import { updateLabel } from "../lib/updates";
 import {
   DEFAULT_FILTERS,
+  loadListView,
+  saveListView,
   visiblePrs,
   type ListFilters,
   type SortKey,
@@ -241,8 +243,8 @@ function summaryLine(prs: PrSummary[]): string {
 export function Dashboard({ version }: { version: number }) {
   const prs = useResource(() => api.listPrs(), String(version));
   const [errors, setErrors] = useState<string[]>([]);
-  const [filters, setFilters] = useState<ListFilters>(DEFAULT_FILTERS);
-  const [sort, setSort] = useState<SortKey>("risk");
+  const [filters, setFilters] = useState<ListFilters>(() => loadListView().filters);
+  const [sort, setSort] = useState<SortKey>(() => loadListView().sort);
   const [cursor, setCursor] = useState(-1);
 
   const all = prs.data ?? [];
@@ -271,7 +273,9 @@ export function Dashboard({ version }: { version: number }) {
   };
 
   const update = (change: Partial<ListFilters>): void => {
-    setFilters({ ...filters, ...change });
+    const next = { ...filters, ...change };
+    setFilters(next);
+    saveListView({ filters: next, sort });
     setCursor(-1);
   };
   const sortHeader = (key: SortKey, label: string) => (
@@ -281,6 +285,7 @@ export function Dashboard({ version }: { version: number }) {
       aria-pressed={sort === key}
       onClick={() => {
         setSort(key);
+        saveListView({ filters, sort: key });
       }}
     >
       {label}
@@ -443,9 +448,16 @@ export function Dashboard({ version }: { version: number }) {
                         {pr.title || "(not fetched yet)"}
                       </a>
                       <span className="row wrap xs muted">
-                        <span className="mono">
+                        <a
+                          className="row mono pr-external"
+                          href={pr.url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          title="Open on GitHub"
+                        >
                           {pr.repo}#{pr.number}
-                        </span>
+                          <Icon name="external" size="sm" />
+                        </a>
                         {pr.author && <span>· {pr.author}</span>}
                         {pr.ci_status === "failure" && <span className="state-error">· CI failing</span>}
                         {pr.state !== "open" && <span className="tag">{pr.state}</span>}
@@ -492,7 +504,7 @@ export function Dashboard({ version }: { version: number }) {
                     <VerdictBadge verdict={pr.verdict} />
                   </td>
                   <td>
-                    <SeverityCounts counts={pr.severity_counts} />
+                    <SeverityCounts counts={pr.severity_counts} href={(s) => `/prs/${pr.id}?severity=${s}`} />
                   </td>
                   <td className="mono xs">
                     <span className="state-ok">+{pr.additions}</span> <span className="state-error">−{pr.deletions}</span>

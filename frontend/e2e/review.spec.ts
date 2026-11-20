@@ -47,7 +47,7 @@ test.describe.serial("review a pull request end to end", () => {
     await expect(row.getByText("Needs changes")).toBeVisible();
     await expect(row.locator(".run-state")).toHaveText("Analysed");
 
-    await row.getByRole("link").click();
+    await row.locator(".pr-link").click();
     await expect(page).toHaveURL(/\/prs\/\d+$/);
     await expect(page.getByRole("heading", { name: /Sortable orders/ })).toBeVisible();
     await expect(page.getByText("A committed token and an injectable sort parameter.")).toBeVisible();
@@ -107,16 +107,24 @@ test.describe.serial("review a pull request end to end", () => {
 
   test("renders untrusted PR text safely", async ({ page }) => {
     await page.goto("/");
-    await page.getByRole("row", { name: /acme\/shop#1/ }).getByRole("link").click();
+    await page.getByRole("row", { name: /acme\/shop#1/ }).locator(".pr-link").click();
     await page.getByText("Description").click();
     await expect(page.getByText("[image: tracking pixel]")).toBeVisible();
     expect(await page.locator(".pr-body img").count()).toBe(0);
     expect(await page.evaluate(() => (window as unknown as { __pwned?: boolean }).__pwned)).toBeUndefined();
   });
 
+  test("opens the finding behind a severity count on the list", async ({ page }) => {
+    await page.goto("/");
+    await page.getByRole("row", { name: /acme\/shop#1/ }).getByRole("link", { name: "1 critical finding: open it" }).click();
+    await expect(page).toHaveURL(/\/prs\/\d+$/);
+    await expect(page.getByRole("tab", { name: /Assessment/ })).toHaveAttribute("aria-selected", "true");
+    await expect(page.locator(".finding.is-current")).toContainText("GitHub token committed in config.py");
+  });
+
   test("dismisses and reopens a finding", async ({ page }) => {
     await page.goto("/");
-    await page.getByRole("row", { name: /acme\/shop#1/ }).getByRole("link").click();
+    await page.getByRole("row", { name: /acme\/shop#1/ }).locator(".pr-link").click();
     await page.getByRole("tab", { name: /Assessment/ }).click();
     const correctness = page.getByTestId("heading-correctness");
     await correctness.getByRole("button", { name: "Dismiss" }).click();
@@ -130,7 +138,7 @@ test.describe.serial("review a pull request end to end", () => {
 
   test("shows the diff with highlighting, inline findings and existing comments", async ({ page }) => {
     await page.goto("/");
-    await page.getByRole("row", { name: /acme\/shop#1/ }).getByRole("link").click();
+    await page.getByRole("row", { name: /acme\/shop#1/ }).locator(".pr-link").click();
     await page.getByRole("tab", { name: "Changes" }).click();
 
     const tree = page.getByRole("complementary", { name: "Changed files" });
@@ -161,7 +169,7 @@ test.describe.serial("review a pull request end to end", () => {
 
   test("marks files viewed, steps through commits and works from the keyboard", async ({ page }) => {
     await page.goto("/");
-    await page.getByRole("row", { name: /acme\/shop#1/ }).getByRole("link").click();
+    await page.getByRole("row", { name: /acme\/shop#1/ }).locator(".pr-link").click();
     await page.keyboard.press("3");
     await expect(page.getByRole("tab", { name: "Changes" })).toHaveAttribute("aria-selected", "true");
     const tree = page.getByRole("complementary", { name: "Changed files" });
@@ -210,7 +218,7 @@ test.describe.serial("review a pull request end to end", () => {
 
   test("asks about selected lines and follows a citation into the diff", async ({ page }) => {
     await page.goto("/");
-    await page.getByRole("row", { name: /acme\/shop#1/ }).getByRole("link").click();
+    await page.getByRole("row", { name: /acme\/shop#1/ }).locator(".pr-link").click();
     await page.getByRole("tab", { name: "Changes" }).click();
     const apiFile = page.locator('[data-path="api.py"]');
     await apiFile.locator("#L-RIGHT-5-api\\.py").click();
@@ -234,7 +242,7 @@ test.describe.serial("review a pull request end to end", () => {
 
   test("remembers a chat answer as a note and edits repository settings", async ({ page }) => {
     await page.goto("/");
-    await page.getByRole("row", { name: /acme\/shop#1/ }).getByRole("link").click();
+    await page.getByRole("row", { name: /acme\/shop#1/ }).locator(".pr-link").click();
     await page.keyboard.press("4");
     await page.getByRole("button", { name: "Remember this" }).first().click();
     await page.getByLabel("Note to remember").fill("The sort column must come from an allow-list.");
@@ -262,7 +270,7 @@ test.describe.serial("review a pull request end to end", () => {
     await page.getByRole("button", { name: "Analyse" }).click();
     await expect(page.getByRole("row", { name: /acme\/ledger#9/ }).locator(".run-state")).toHaveText("Analysed");
 
-    await page.getByRole("row", { name: /acme\/shop#1/ }).getByRole("link").click();
+    await page.getByRole("row", { name: /acme\/shop#1/ }).locator(".pr-link").click();
     const related = page.getByRole("region", { name: "Related changes" });
     await expect(related.getByText(/same ticket PAY-7/)).toBeVisible();
     await related.getByRole("button", { name: "Link" }).click();
@@ -277,7 +285,7 @@ test.describe.serial("review a pull request end to end", () => {
 
   test("generates, previews and posts a review", async ({ page }) => {
     await page.goto("/");
-    await page.getByRole("row", { name: /acme\/shop#1/ }).getByRole("link").click();
+    await page.getByRole("row", { name: /acme\/shop#1/ }).locator(".pr-link").click();
     await page.getByRole("tab", { name: /Review/ }).click();
 
     await page.getByRole("button", { name: /Generate review|Regenerate/ }).click();
@@ -355,7 +363,7 @@ test.describe.serial("review a pull request end to end", () => {
     await page.goto("/");
     // A posted PR has left the to-review list.
     await page.getByLabel("Show").selectOption("done");
-    await page.getByRole("row", { name: /acme\/shop#1/ }).getByRole("link").click();
+    await page.getByRole("row", { name: /acme\/shop#1/ }).locator(".pr-link").click();
     const downloading = page.waitForEvent("download");
     await page.getByRole("button", { name: "Download .md" }).click();
     const download = await downloading;
@@ -385,7 +393,7 @@ test.describe.serial("review a pull request end to end", () => {
 
     await page.goto("/");
     await page.getByLabel("Show").selectOption("all");
-    await page.getByRole("row", { name: /acme\/shop#1/ }).getByRole("link").click();
+    await page.getByRole("row", { name: /acme\/shop#1/ }).locator(".pr-link").click();
     await page.getByRole("button", { name: "Re-analyse" }).click();
     const prompt = page.getByTestId("estimate-prompt");
     await expect(prompt).toContainText("This analysis may cost about $");
@@ -407,7 +415,7 @@ test.describe.serial("review a pull request end to end", () => {
     await page.goto("/");
     await page.getByLabel("Show").selectOption("all");
     const row = page.getByRole("row", { name: /acme\/shop#1/ });
-    await row.getByRole("link").click();
+    await row.locator(".pr-link").click();
     await page.getByRole("button", { name: "Check for new commits" }).click();
 
     const notice = page.getByRole("region", { name: "Changes since this analysis" });
@@ -423,7 +431,7 @@ test.describe.serial("review a pull request end to end", () => {
     await expect(page.getByText(/Last checked/)).toBeVisible();
 
     // Re-checking reviews only the changed file and keeps the rest.
-    await row.getByRole("link").click();
+    await row.locator(".pr-link").click();
     await notice.getByRole("button", { name: "Re-check what changed" }).click();
     await expect(notice).toBeHidden({ timeout: 20_000 });
     await page.getByRole("tab", { name: /Assessment/ }).click();
@@ -447,7 +455,7 @@ test.describe.serial("review a pull request end to end", () => {
   test("makes a dismissal rule from a finding and manages it", async ({ page }) => {
     await page.goto("/");
     await page.getByLabel("Show").selectOption("all");
-    await page.getByRole("row", { name: /acme\/shop#1/ }).getByRole("link").click();
+    await page.getByRole("row", { name: /acme\/shop#1/ }).locator(".pr-link").click();
     await page.getByRole("tab", { name: /Assessment/ }).click();
     const card = page.locator(".finding").filter({ hasText: "Missing sort parameter raises KeyError" }).first();
     await card.getByRole("button", { name: "Don't raise this here again…" }).click();
@@ -466,7 +474,7 @@ test.describe.serial("review a pull request end to end", () => {
   test("draws the flow, selects a part and opens its code", async ({ page }) => {
     await page.goto("/");
     await page.getByLabel("Show").selectOption("all");
-    await page.getByRole("row", { name: /acme\/shop#1/ }).getByRole("link").click();
+    await page.getByRole("row", { name: /acme\/shop#1/ }).locator(".pr-link").click();
     await page.getByRole("tab", { name: "Diagram" }).click();
     const canvas = page.getByTestId("diagram-canvas");
     await expect(canvas.getByTestId("flow-node-list_orders")).toContainText("list_orders");

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { makeDetail } from "../test-fixtures";
 import type { PrSummary } from "../types";
-import { DEFAULT_FILTERS, matches, visiblePrs } from "./prList";
+import { DEFAULT_FILTERS, DEFAULT_VIEW, matches, parseListView, visiblePrs } from "./prList";
 
 function pr(overrides: Partial<PrSummary>): PrSummary {
   return { ...makeDetail().pr, ...overrides };
@@ -65,5 +65,23 @@ describe("visiblePrs", () => {
     const copy = [...items];
     visiblePrs(items, DEFAULT_FILTERS, "risk");
     expect(items).toEqual(copy);
+  });
+});
+
+describe("parseListView", () => {
+  it("reads back a saved view", () => {
+    const view = { filters: { text: "shop", verdict: "safe", status: "all", openOnly: false }, sort: "repo" };
+    expect(parseListView(JSON.stringify(view))).toEqual(view);
+  });
+
+  it("falls back to the default when nothing usable is saved", () => {
+    expect(parseListView(null)).toEqual(DEFAULT_VIEW);
+    expect(parseListView("not json")).toEqual(DEFAULT_VIEW);
+    expect(parseListView("42")).toEqual(DEFAULT_VIEW);
+  });
+
+  it("replaces unknown or missing fields one by one", () => {
+    const saved = JSON.stringify({ filters: { status: "done", verdict: "maybe", openOnly: "yes" }, sort: "size" });
+    expect(parseListView(saved)).toEqual({ filters: { ...DEFAULT_FILTERS, status: "done" }, sort: "risk" });
   });
 });

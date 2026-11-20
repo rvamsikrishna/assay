@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { api, updatesApi } from "../api";
+import * as hooks from "../lib/hooks";
 import { makeDetail, makeUpdate } from "../test-fixtures";
 import type { PrSummary, RunView } from "../types";
 import { Dashboard } from "./Dashboard";
@@ -22,6 +23,7 @@ function run(overrides: Partial<RunView>): RunView {
 describe("Dashboard", () => {
   beforeEach(() => {
     vi.spyOn(updatesApi, "get").mockResolvedValue({ poll_minutes: 5 });
+    sessionStorage.clear();
   });
 
   it("marks PRs that changed since their analysis, and ones that could not be checked", async () => {
@@ -86,6 +88,7 @@ describe("Dashboard", () => {
     const titles = async () =>
       within(await screen.findByRole("table", { name: "Pull requests" }))
         .getAllByRole("link")
+        .filter((a) => a.classList.contains("pr-link"))
         .map((a) => a.textContent);
     expect(await titles()).toEqual(["High risk", "Low risk"]);
 
@@ -95,6 +98,41 @@ describe("Dashboard", () => {
 
     await user.selectOptions(screen.getByLabelText("Show"), "done");
     expect(await titles()).toEqual(["Already posted"]);
+  });
+
+  it("keeps the filters and sort after leaving the page and coming back", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api, "listPrs").mockResolvedValue([row({ id: 1, title: "Already posted", my_status: "posted" })]);
+    const { unmount } = render(<Dashboard version={0} />);
+    await user.selectOptions(await screen.findByLabelText("Show"), "done");
+    await user.click(screen.getByRole("button", { name: "Pull request" }));
+    unmount();
+
+    render(<Dashboard version={0} />);
+    expect(await screen.findByLabelText("Show")).toHaveValue("done");
+    expect(screen.getByRole("button", { name: "Pull request ↓" })).toHaveAttribute("aria-pressed", "true");
+    expect(await screen.findByText("Already posted")).toBeInTheDocument();
+  });
+
+  it("links each PR to GitHub", async () => {
+    vi.spyOn(api, "listPrs").mockResolvedValue([row({ id: 1, repo: "acme/shop", number: 7, url: "https://github.com/acme/shop/pull/7" })]);
+    render(<Dashboard version={0} />);
+    const table = await screen.findByRole("table", { name: "Pull requests" });
+    const link = within(table).getByRole("link", { name: "acme/shop#7" });
+    expect(link).toHaveAttribute("href", "https://github.com/acme/shop/pull/7");
+    expect(link).toHaveAttribute("target", "_blank");
+  });
+
+  it("links each severity count to the first finding of it", async () => {
+    const user = userEvent.setup();
+    const go = vi.spyOn(hooks, "navigate").mockImplementation(() => undefined);
+    vi.spyOn(api, "listPrs").mockResolvedValue([row({ id: 4, severity_counts: { critical: 1, medium: 3 } })]);
+    render(<Dashboard version={0} />);
+    const table = await screen.findByRole("table", { name: "Pull requests" });
+    const medium = within(table).getByRole("link", { name: "3 medium findings: open the first" });
+    expect(medium).toHaveAttribute("href", "/prs/4?severity=medium");
+    await user.click(within(table).getByRole("link", { name: "1 critical finding: open it" }));
+    expect(go).toHaveBeenCalledWith("/prs/4?severity=critical");
   });
 
   it("explains an empty list caused by filters", async () => {
