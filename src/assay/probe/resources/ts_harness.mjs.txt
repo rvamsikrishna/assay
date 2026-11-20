@@ -11,8 +11,11 @@ import path from "node:path";
 import util from "node:util";
 import net from "node:net";
 import dns from "node:dns";
-import Module, { register } from "node:module";
+import inspector from "node:inspector";
+import Module, { findSourceMap, register } from "node:module";
 import { pathToFileURL, fileURLToPath } from "node:url";
+
+process.setSourceMapsEnabled(true);
 
 const PROTOCOL = 1;
 const MARKER = "\u001eassay-probe-result ";
@@ -56,6 +59,9 @@ function show(value, limit) {
   }
   return text.length <= limit ? text : `${text.slice(0, limit)}...`;
 }
+
+// For the tracer, which reads values from inside a pause: short, like the result's values.
+globalThis.__assayShow = (value) => show(value, 200);
 
 function toPath(file) {
   if (!file) return null;
@@ -345,15 +351,17 @@ class Probe {
     if (parts.length === 1) {
       const fn = lookup(parts[0]);
       if (typeof fn !== "function") throw new Error(`${parts[0]} is not an exported function`);
-      return fn;
+      return { call: fn, original: fn };
     }
     const owner = lookup(parts[0]);
     const method = parts[parts.length - 1];
     if (typeof owner !== "function") throw new Error(`${parts[0]} is not an exported class`);
-    if (typeof owner[method] === "function" && !(owner.prototype && method in owner.prototype)) return owner[method].bind(owner);
+    if (typeof owner[method] === "function" && !(owner.prototype && method in owner.prototype)) {
+      return { call: owner[method].bind(owner), original: owner[method] };
+    }
     const instance = receiver !== null && receiver !== undefined ? this.resolve(receiver) : new owner();
     if (typeof instance[method] !== "function") throw new Error(`${qualname} is not a method`);
-    return instance[method].bind(instance);
+    return { call: instance[method].bind(instance), original: instance[method] };
   }
 
   exception(error) {
@@ -385,10 +393,11 @@ class Probe {
     process.stdout.write = (chunk) => (this.stdout.write(chunk), true);
     process.stderr.write = (chunk) => (this.stderr.write(chunk), true);
     let timer;
+    let tracer = null;
     try {
       this.installStubs(request.stubs || []);
       this.module = await import(pathToFileURL(path.join(this.root, request.path)).href);
-      const fn = this.target(request.function, request.receiver);
+      const { call: fn, original } = this.target(request.function, request.receiver);
       const args = this.resolve(request.args || []);
       const kwargs = this.resolve(request.kwargs || {});
       if (Object.keys(kwargs).length) args.push(kwargs);
@@ -396,6 +405,10 @@ class Probe {
       const timeout = new Promise((_, reject) => {
         timer = setTimeout(() => reject(Object.assign(new Error("timeout"), { assayTimeout: true })), this.seconds * 1000);
       });
+      if (request.trace) {
+        tracer = new Tracer(this, request.limits || {});
+        tracer.arm(original);
+      }
       const value = await Promise.race([Promise.resolve().then(() => fn(...args)), timeout]);
       const [hasJson, json] = this.asJson(value);
       result.status = "returned";
@@ -408,6 +421,11 @@ class Probe {
       }
     } finally {
       clearTimeout(timer);
+      if (tracer) {
+        tracer.stop();
+        result.trace = tracer.result();
+        tracer.close();
+      }
     }
     result.duration_ms = Math.round(performance.now() - started);
     result.stdout = this.stdout.value();
@@ -416,6 +434,200 @@ class Probe {
     result.blocked = this.blocked;
     return result;
   }
+}
+
+// Recording a run step by step, through Node's inspector in this same process: a breakpoint on
+// the probed function, then one step at a time while the code is the repository's own, reading
+// the variables in scope at each pause. Code outside the repository is stepped over. Positions
+// are mapped back to the source through its source map (tsx writes one), so lines are the
+// file's own. An async function is recorded up to its first await.
+class Tracer {
+  constructor(probe, limits) {
+    this.probe = probe;
+    this.maxSteps = Number(limits.max_steps || 5000);
+    this.lineRepeat = Number(limits.line_repeat || 20);
+    this.steps = [];
+    this.counts = new Map();
+    this.truncated = false;
+    this.active = false;
+    this.urls = new Map();
+    this.previous = [];
+    this.session = new inspector.Session();
+    this.session.connect();
+    this.session.on("Debugger.scriptParsed", (message) => {
+      this.urls.set(message.params.scriptId, message.params.url);
+    });
+    this.session.on("Debugger.paused", (message) => {
+      try {
+        this.paused(message.params);
+      } catch {
+        this.stop();
+      }
+    });
+    this.post("Debugger.enable");
+  }
+
+  post(method, params = {}) {
+    let result;
+    let failure;
+    this.session.post(method, params, (error, value) => {
+      failure = error;
+      result = value;
+    });
+    if (failure) throw failure;
+    return result;
+  }
+
+  // Breaks when `fn` is next called; the recording starts there.
+  arm(fn) {
+    globalThis.__assayTraceTarget = fn;
+    const { result } = this.post("Runtime.evaluate", { expression: "globalThis.__assayTraceTarget" });
+    this.post("Debugger.setBreakpointOnFunctionCall", { objectId: result.objectId });
+    this.active = true;
+  }
+
+  stop() {
+    if (!this.active) return;
+    this.active = false;
+    try {
+      this.post("Debugger.resume");
+    } catch {
+      // already running
+    }
+  }
+
+  close() {
+    this.active = false;
+    try {
+      this.post("Debugger.disable");
+      this.session.disconnect();
+    } catch {
+      // nothing to close
+    }
+  }
+
+  // Where a paused frame is, in the repository's own files and lines; null outside them.
+  place(frame) {
+    const url = this.urls.get(frame.location.scriptId) || frame.url || "";
+    let line = frame.location.lineNumber;
+    let file = url;
+    const map = url.startsWith("file:") ? findSourceMap(fileURLToPath(url.split("?")[0])) : undefined;
+    if (map) {
+      const entry = map.findEntry(frame.location.lineNumber, frame.location.columnNumber ?? 0);
+      if (entry && typeof entry.originalLine === "number") {
+        line = entry.originalLine;
+        if (entry.originalSource) file = entry.originalSource;
+      }
+    }
+    const rel = this.probe.relative(file) ?? this.probe.relative(url);
+    return rel === null ? null : { path: rel, line: line + 1, harness: url.includes("assay_probe") };
+  }
+
+  // The variables in the function's own scopes, innermost first.
+  values(frame) {
+    const values = {};
+    for (const scope of frame.scopeChain) {
+      if (!["local", "block", "catch"].includes(scope.type)) continue;
+      const { result } = this.post("Runtime.getProperties", { objectId: scope.object.objectId, ownProperties: true });
+      for (const property of result.slice(0, 50)) {
+        if (property.name in values || property.name === "this") continue;
+        values[property.name] = this.describe(property.value);
+      }
+    }
+    return values;
+  }
+
+  // A value as the result shows values: util.inspect, short.
+  describe(remote) {
+    if (remote && remote.type === "object" && remote.subtype !== "null" && remote.objectId) {
+      try {
+        const { result } = this.post("Runtime.callFunctionOn", {
+          objectId: remote.objectId,
+          functionDeclaration: "function () { return globalThis.__assayShow(this); }",
+          returnByValue: true,
+        });
+        if (typeof result.value === "string") return result.value;
+      } catch {
+        // fall back to the inspector's own description
+      }
+    }
+    return describe(remote);
+  }
+
+  add(step) {
+    if (this.steps.length >= this.maxSteps) {
+      this.truncated = true;
+      this.stop();
+      return false;
+    }
+    this.steps.push(step);
+    return true;
+  }
+
+  paused(params) {
+    if (!this.active) {
+      this.post("Debugger.resume");
+      return;
+    }
+    const frames = params.callFrames;
+    const top = frames[0];
+    const here = this.place(top);
+    if (here === null) {
+      const url = this.urls.get(top.location.scriptId) || top.url || "";
+      // Back in the harness: the call is over, or waiting on an await.
+      if (url.includes("assay_probe")) {
+        this.stop();
+        return;
+      }
+      this.post("Debugger.stepOut");
+      return;
+    }
+    const ours = frames.filter((f) => this.place(f) !== null);
+    const depth = ours.length - 1;
+    const name = top.functionName || "(anonymous)";
+    const values = this.values(top);
+    const key = `${depth}:${name}`;
+    const before = this.previous[depth];
+    if (!before || before.key !== key || params.reason === "other") {
+      // A new call: its arguments are what is set on entry.
+      const args = Object.fromEntries(Object.entries(values).filter(([, v]) => v !== "undefined"));
+      if (!this.add({ kind: "call", path: here.path, line: here.line, function: name, depth, values: args })) return;
+      this.previous[depth] = { key, line: here.line, values };
+      this.previous.length = depth + 1;
+    } else if (top.returnValue !== undefined) {
+      this.add({ kind: "return", path: here.path, line: here.line, function: name, depth, values: {}, value: this.describe(top.returnValue) });
+      this.previous.length = depth;
+    } else if (before.line !== here.line) {
+      const changed = Object.fromEntries(Object.entries(values).filter(([k, v]) => before.values[k] !== v));
+      const count = (this.counts.get(`${here.path}:${here.line}`) || 0) + 1;
+      this.counts.set(`${here.path}:${here.line}`, count);
+      if (count <= this.lineRepeat && !this.add({ kind: "line", path: here.path, line: here.line, function: name, depth, values: changed })) return;
+      this.previous[depth] = { key, line: here.line, values };
+    } else {
+      this.previous[depth] = { ...before, values };
+    }
+    if (this.active) this.post("Debugger.stepInto");
+  }
+
+  result() {
+    const collapsed = [];
+    for (const [key, count] of this.counts) {
+      if (count > this.lineRepeat) {
+        const at = key.lastIndexOf(":");
+        collapsed.push({ path: key.slice(0, at), line: Number(key.slice(at + 1)), count: count - this.lineRepeat });
+      }
+    }
+    return { steps: this.steps, truncated: this.truncated, collapsed };
+  }
+}
+
+function describe(remote) {
+  if (!remote) return "undefined";
+  if (remote.type === "string") return JSON.stringify(String(remote.value).slice(0, 200));
+  if (remote.type === "undefined") return "undefined";
+  if ("value" in remote && remote.type !== "object") return String(remote.value);
+  if (remote.subtype === "null") return "null";
+  return String(remote.description ?? remote.type).slice(0, 200);
 }
 
 async function main() {
