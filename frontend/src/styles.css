@@ -430,6 +430,21 @@ details > summary::-webkit-details-marker { display: none; }
 .my-status.tone-error { background: var(--error-weak); color: var(--error); }
 .my-status option { color: var(--text); background: var(--surface); }
 
+/* Settings > Credentials (components/Credentials.tsx). */
+.credentials { gap: var(--sp-5); }
+.secret-owner { gap: 0; padding: 0; overflow: hidden; }
+.secret-owner h3 { margin: 0; padding: var(--sp-4) var(--sp-6); border-bottom: 1px solid var(--border); font-size: var(--fs-14); }
+.secret-row { display: grid; grid-template-columns: minmax(180px, 280px) 1fr; gap: var(--sp-6); padding: var(--sp-5) var(--sp-6); }
+.secret-row + .secret-row { border-top: 1px solid var(--border); }
+.secret-label { gap: var(--sp-1); }
+.secret-value { gap: var(--sp-3); min-width: 0; }
+.secret-mask { gap: var(--sp-2); padding: 2px 8px; border-radius: var(--radius-sm); background: var(--surface-2); color: var(--text-2); }
+.secret-input .input { width: min(420px, 100%); }
+.secret-check { gap: var(--sp-1); margin: 0; padding: 0; list-style: none; }
+.add-owner { gap: var(--sp-3); }
+.add-owner .input { width: auto; min-width: 200px; }
+@media (max-width: 720px) { .secret-row { grid-template-columns: 1fr; gap: var(--sp-3); } }
+
 /* Your priority and review-by date (components/Priority.tsx): shown on the list, set on the PR. */
 .priority-cell { gap: var(--sp-1); align-items: flex-start; }
 .priority-badge { display: inline-flex; align-items: center; height: 20px; padding: 0 8px; border-radius: var(--radius-pill); border: 1px solid transparent; font: 600 var(--fs-12)/1 var(--font-ui); white-space: nowrap; }

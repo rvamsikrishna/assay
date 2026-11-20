@@ -6,6 +6,9 @@ Everything is real except GitHub and Anthropic: git, SQLite, the worker, the API
 checks and the built frontend. A test-only route, /e2e/github-requests, exposes what the fake
 GitHub received so the browser tests can check exactly what was posted, and /e2e/push-commit
 adds a commit to PR #1 for the change-tracking test.
+
+Secrets live in an in-memory keyring holding fake tokens, so Settings > Credentials never reads
+the real credential store of the machine running the tests.
 """
 
 from __future__ import annotations
@@ -15,13 +18,16 @@ import secrets
 from pathlib import Path
 from typing import Any
 
+import keyring
 import uvicorn
 from fastapi.routing import APIRoute
 
+from assay import secrets as stored_secrets
 from assay.config import default_static_dir
 from assay.jobs import Worker
 from assay.web.app import create_app
 from assay.web.security import SecurityConfig
+from tests.conftest import READ_TOKEN, WRITE_TOKEN, MemoryKeyring
 from tests.fakes import FakePull
 from tests.gitutil import WorkRepo
 from tests.harness import Harness, Scenario
@@ -33,6 +39,13 @@ def main() -> None:
     parser.add_argument("--data", type=Path, required=True)
     args = parser.parse_args()
     args.data.mkdir(parents=True, exist_ok=True)
+    keyring.set_keyring(MemoryKeyring())
+    stored_secrets.set_secret(
+        stored_secrets.SecretRef(stored_secrets.SecretKind.GITHUB_READ, "acme"), READ_TOKEN
+    )
+    stored_secrets.set_secret(
+        stored_secrets.SecretRef(stored_secrets.SecretKind.GITHUB_WRITE, "acme"), WRITE_TOKEN
+    )
 
     # An untouched caller, so the overview lists code outside the diff that uses a change.
     routes = (

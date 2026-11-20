@@ -24,6 +24,9 @@ import type {
   Priority,
   ReviewEvent,
   ReviewPlanResponse,
+  SecretCheck,
+  SecretKind,
+  SecretsView,
   Side,
   UpdateSettings,
   ModelSource,
@@ -242,6 +245,19 @@ export const modelsApi = {
   get: () => request<ModelsView>("GET", "/api/settings/models"),
   /** By role; null goes back to the default. */
   save: (models: Record<string, string | null>) => request<ModelsView>("PUT", "/api/settings/models", { models }),
+};
+
+export const secretsApi = {
+  list: () => request<SecretsView>("GET", "/api/secrets"),
+  save: (kind: SecretKind, value: string, owner: string | null) =>
+    request<{ masked: string; warnings: string[] }>("PUT", `/api/secrets/${kind}`, { owner, value }),
+  remove: (kind: SecretKind, owner: string | null) =>
+    request<{ deleted: boolean }>(
+      "DELETE",
+      `/api/secrets/${kind}${owner ? `?owner=${encodeURIComponent(owner)}` : ""}`,
+    ),
+  check: (kind: SecretKind, owner: string | null) =>
+    request<SecretCheck>("POST", `/api/secrets/${kind}/check`, { owner }),
 };
 
 export const modelSourceApi = {

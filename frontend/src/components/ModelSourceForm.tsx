@@ -49,7 +49,7 @@ export function ModelSourceForm({ version }: { version: number }) {
           <input type="radio" name="model-source" checked={data.source === "api"} onChange={() => { choose("api"); }} /> An
           Anthropic API key{" "}
           <span className="muted small">
-            {data.api_key_set ? "(set)" : "(not set: run uv run assay secrets setup)"} Billed per call to that key.
+            {data.api_key_set ? "(set)" : "(not set: add it under Credentials below)"} Billed per call to that key.
           </span>
         </label>
         <label>

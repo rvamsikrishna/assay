@@ -497,6 +497,22 @@ test.describe.serial("review a pull request end to end", () => {
     await expect(page.locator('[data-path="api.py"]')).toBeVisible();
   });
 
+  test("shows the stored credentials masked and saves a new one", async ({ page }) => {
+    await page.goto("/settings");
+    // Already in the credential store (seeded by the test server): shown, not asked for again.
+    const acme = page.getByRole("region", { name: "GitHub tokens for acme" });
+    await expect(acme).toContainText("github_pat_****1234");
+    await expect(acme).toContainText("github_pat_****5678");
+
+    const key = "sk-ant-api03-e2ee2ee2ee2ee2ee9876";
+    const anthropic = page.getByTestId("secret-anthropic");
+    await anthropic.getByLabel("Anthropic API key").fill(key);
+    await anthropic.getByRole("button", { name: "Save" }).click();
+    await expect(anthropic).toContainText("sk-ant-****9876");
+    // The value itself never comes back to the page.
+    expect(await page.content()).not.toContain(key);
+  });
+
   test("refuses API calls without the session token or from another origin", async ({ page }) => {
     await page.goto("/");
     const results = await page.evaluate(async () => {
