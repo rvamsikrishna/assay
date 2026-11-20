@@ -56,6 +56,7 @@ Node 22 is not the global Node (that stays 16 on purpose); put it first on PATH 
 | Secrets | Settings > Credentials, or `uv run assay secrets setup --owner rvamsikrishna` / `status` / `check` |
 | New migration | `uv run alembic revision --autogenerate -m "..."`, then edit it by hand |
 | Test server for screenshots | `uv run python -m tests.e2e_server --port 8791 --data <fresh empty dir>` |
+| Probing sandbox | `uv run assay probe status` / `check` (conformance kit in Docker); `ASSAY_DOCKER_TESTS=1 uv run pytest tests/test_probe_docker.py --no-cov` |
 
 The gate is ruff, ruff format, mypy (strict, src and tests), pytest with coverage (90% minimum),
 tsc, ESLint (no warnings), Vitest, the production build, and Playwright in Edge. It takes about
@@ -78,22 +79,37 @@ Backend, `src/assay/`:
   write token; builds the exact review that the preview shows). `git/`: mirrors, diff parsing.
 - `llm/`: gateway (masking, caching, cost logging), `claude_code.py`, `tool_server.py` (local
   MCP for chat/verifier tools), pricing. `db/`: models and engine. `migrations/versions/`.
+- `probe/` (Phase 5, PLAN.md section 6): `protocol.py` (versioned JSON, result reading, judging),
+  `plugins.py` (adapter and backend interfaces, entry-point discovery), `sandbox.py` (Docker
+  backend; builds the locked-down `docker run`), `workspace.py` (head exported with git archive,
+  secret files left out), `runner.py`, `conformance.py` (the kit), `python_adapter.py`,
+  `ts_adapter.py`, `resources/` (the harnesses, run inside the sandbox; .txt so the app's
+  linters leave them alone), `service.py` (jobs, runs, views, drafts), `planner.py` (model
+  suggestions and typed words), `testcode.py` (a run as pytest or Vitest, and as a comment).
 
 Frontend, `frontend/src/`: `pages/` (Dashboard, PrPage, Agents, Rules, Costs, Settings),
 `components/`, `lib/` (pure logic with unit tests: `prList.ts`, `format.ts`, `diff.ts`,
 `shields.ts`, ...), `api.ts` (every call sends `x-assay-token`), `types.ts`, `styles.css`
-(design tokens with light and dark themes; no CSS framework).
+(design tokens with light and dark themes; no CSS framework). Probing: `components/ProbeTab.tsx`,
+`ProbeEditor.tsx`, `ProbeResult.tsx`, `ProbeReplay.tsx`, `ProbingForm.tsx`; `lib/probe.ts`,
+`lib/replay.ts`; the diagram replay is in `DiagramTab.tsx`.
 
 Tests, `tests/`: `harness.py` (a Harness with fake GitHub, fake Anthropic and a real git
 remote), `fakes.py`, `llm_fake.py`, `fake_claude.py`, `e2e_server.py` (the app against the fakes,
-for Playwright and screenshots). Frontend unit tests sit beside the code (`*.test.ts(x)`); e2e in
-`frontend/e2e/`.
+for Playwright and screenshots), `probe_local.py` (a sandbox backend that runs harnesses on
+this machine, not isolated, for tests and the e2e server). Frontend unit tests sit beside the
+code (`*.test.ts(x)`); e2e in `frontend/e2e/`.
 
 ## Rules that must not break
 
 - **Nothing is posted without the user's action.** Only `github/posting.py` reads the write
   token, and posting is refused unless it matches the preview the user saw (fingerprint) and the
   PR has no new commits. No automatic posting or approval, ever.
+- **PR code runs only in the sandbox, and only where allowed.** Probing is off per repository
+  until the user turns it on. The app (`probe/sandbox.py`), never a plugin, builds the container's
+  lockdown: no network, read-only root and source, non-root, no capabilities, limits, and only
+  fixed environment variables; no secret or data-folder path reaches it. Nothing runs from model
+  output or typed words directly: they become probes the user runs.
 - **Secrets** never go into SQLite, config files, logs, remote URLs or test fixtures. Outbound
   text to the model is masked at one point (`llm/gateway.py`); the logging filter redacts as a
   backstop. Never ask the user to paste a token or key.
@@ -152,10 +168,9 @@ for Playwright and screenshots). Frontend unit tests sit beside the code (`*.tes
 ## Status
 
 Phases 0–4 of PLAN.md are built, plus the rename to Assay, the visual design, and a round of
-fixes (dashboard links and remembered view, hot reload, prompt shutdown, severity badges on
-posted comments, priority and review-by date, "My review" pills, error page). Next is Phase 5,
-probing (PLAN.md section 6; eight steps listed in section 7, approved): run a changed Python or
-TypeScript function in a locked-down Docker sandbox with your own or suggested inputs, stubs
-for outside services, and a recorded run replayed in the diff and on the diagram. Adapters and
-sandbox backends are plugins. Go and Rust are left to plugins. Phase 6 is review style (style
-profile, writer step, learning from edits, outcome stats, pending-review mode, retention).
+fixes. Phase 5, probing (PLAN.md section 6), is built on the branch `phase-5-probing`, in a PR
+to `main` waiting for the user's review: the Docker sandbox, the plugin interfaces and
+conformance kit, Python and TypeScript adapters with stubs, the Probe tab, model suggestions and
+typed words, replay in the code (Python and TypeScript) and on the diagram, drafts and tests
+from runs. Next is Phase 6, review style (style profile, writer step, learning from edits,
+outcome stats, pending-review mode, retention): propose the step breakdown first.

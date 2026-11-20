@@ -13,6 +13,7 @@ exactly what will be sent, and post one batched review.
 - Node 22 for building the frontend. On this machine it is installed with nvm-windows at
   `C:\ProgramData\nvm\v22.23.5` and used by path, so the global Node version is unchanged.
 - git 2.31 or newer
+- Docker Desktop, for probing only (see below)
 - Microsoft Edge, for the browser tests only
 
 ## First run
@@ -80,6 +81,33 @@ is requested, searched once per owner with that owner's read token, and queue an
 each. It is off until you turn it on. At most five PRs are added per check, drafts wait until
 they are ready, PRs already in the app are left alone, and each analysis follows the spending
 limits. You can limit it to a list of repositories.
+
+## Probing: run a function from the PR
+
+The Probe tab calls one changed function in a sandbox, with arguments you choose, words you
+type ("pass an empty list") or cases the model suggests, and shows what it returned, raised,
+printed and called. With "Record each step" on (Python), you can replay the run line by line,
+and follow it over the flow diagram. A run can become a draft review comment or a unit test
+(pytest or Vitest) to copy.
+
+- It needs **Docker Desktop**, running. The sandbox has no network, a read-only copy of the head
+  commit, no access to your files or secrets, and limits on time, memory and processes.
+- Running code is **off for every repository** until you allow it, in Settings → Probing or on
+  the Probe tab. Allow it only for repositories you trust: it is still code from the PR.
+- Outside services and SDKs (notifications, Firebase, HTTP) never really run. A call that
+  reaches for the network is refused and named, so you can stub it; stubs return a value, raise
+  an error, or fake a whole package and record every call.
+- Dependencies are installed once per lockfile (requirements.txt or pyproject.toml for Python;
+  package-lock, pnpm or yarn for TypeScript, with install scripts off) into a cached image. That
+  step has network access; the first run of a repository takes a few minutes.
+- Python and TypeScript/JavaScript are built in. Other languages and sandboxes are plugins:
+  Python packages with an `assay.probe_adapters` or `assay.probe_backends` entry point
+  ([src/assay/probe/plugins.py](src/assay/probe/plugins.py) describes both).
+
+```powershell
+uv run assay probe status   # the installed languages and sandboxes, and whether Docker answers
+uv run assay probe check    # the conformance kit against every adapter, in Docker
+```
 
 ## Optional: PR-Agent
 
