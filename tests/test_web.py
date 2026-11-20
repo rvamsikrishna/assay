@@ -358,3 +358,10 @@ class TestApi:
             assert response.headers["content-type"].startswith("text/event-stream")
             line = next(line for line in response.iter_lines() if line)
         assert line == f'data: {{"version": {version + 1}}}'
+
+    def test_events_end_when_the_server_shuts_down(self, client: TestClient, h: Harness) -> None:
+        h.services.events.close()
+        client.headers.pop("x-assay-token")
+        with client.stream("GET", f"/api/events?token={TOKEN}&since=0") as response:
+            assert response.status_code == 200
+            assert list(response.iter_lines()) == []

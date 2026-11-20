@@ -156,8 +156,6 @@ def _serve(
     import threading  # noqa: PLC0415
     import webbrowser  # noqa: PLC0415
 
-    import uvicorn  # noqa: PLC0415
-
     from assay.config import Settings, default_static_dir  # noqa: PLC0415
     from assay.jobs import Worker  # noqa: PLC0415
     from assay.logging_setup import configure_logging  # noqa: PLC0415
@@ -165,6 +163,7 @@ def _serve(
     from assay.updates import UpdatePoller  # noqa: PLC0415
     from assay.web.app import create_app  # noqa: PLC0415
     from assay.web.security import DEV_SERVER_PORT, SecurityConfig  # noqa: PLC0415
+    from assay.web.serving import app_server  # noqa: PLC0415
 
     settings = Settings(port=port)
     configure_logging(settings.logs_dir)
@@ -198,7 +197,7 @@ def _serve(
         )
     elif open_browser:
         threading.Timer(1.5, webbrowser.open, args=(url,)).start()
-    uvicorn.run(app, host=settings.host, port=settings.port, log_config=None)
+    app_server(app, services.events, host=settings.host, port=settings.port).run()
     return 0
 
 

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import threading
 from pathlib import Path
 
 import pytest
@@ -152,6 +153,17 @@ class TestServices:
         feed.bump()
         assert feed.wait_for_change(0, timeout=0.01) == 1
         assert feed.version == 1
+
+    def test_closing_the_change_feed_wakes_waiters_at_once(self) -> None:
+        feed = ChangeFeed()
+        woke: list[int] = []
+        waiter = threading.Thread(target=lambda: woke.append(feed.wait_for_change(0, timeout=30)))
+        waiter.start()
+        feed.close()
+        waiter.join(timeout=5)
+        assert not waiter.is_alive()
+        assert woke == [0]
+        assert feed.closed
 
 
 class TestLogging:

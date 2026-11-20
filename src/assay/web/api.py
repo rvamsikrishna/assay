@@ -876,7 +876,7 @@ def delete_service_link(link_id: int, session: SessionDep, services: ServicesDep
 async def events(services: ServicesDep, since: int = -1) -> StreamingResponse:
     async def stream() -> AsyncIterator[str]:
         version = since
-        while True:
+        while not services.events.closed:
             current = await asyncio.to_thread(
                 services.events.wait_for_change, version, SSE_HEARTBEAT_SECONDS
             )

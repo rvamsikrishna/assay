@@ -25,6 +25,7 @@ class ChangeFeed:
 
     def __init__(self) -> None:
         self._version = 0
+        self._closed = False
         self._condition = threading.Condition()
 
     @property
@@ -32,14 +33,27 @@ class ChangeFeed:
         with self._condition:
             return self._version
 
+    @property
+    def closed(self) -> bool:
+        with self._condition:
+            return self._closed
+
     def bump(self) -> None:
         with self._condition:
             self._version += 1
             self._condition.notify_all()
 
+    def close(self) -> None:
+        """Wake every waiter for good: the server is shutting down."""
+        with self._condition:
+            self._closed = True
+            self._condition.notify_all()
+
     def wait_for_change(self, since: int, timeout: float) -> int:
         with self._condition:
-            self._condition.wait_for(lambda: self._version != since, timeout=timeout)
+            self._condition.wait_for(
+                lambda: self._closed or self._version != since, timeout=timeout
+            )
             return self._version
 
 
