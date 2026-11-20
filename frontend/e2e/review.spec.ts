@@ -497,6 +497,26 @@ test.describe.serial("review a pull request end to end", () => {
     await expect(page.locator('[data-path="api.py"]')).toBeVisible();
   });
 
+  test("keeps the tab bar and a file's header pinned above its lines while scrolling", async ({ page }) => {
+    await page.setViewportSize({ width: 1400, height: 600 });
+    await page.goto("/");
+    await page.getByLabel("Show").selectOption("all");
+    await page.getByRole("row", { name: /acme\/shop#1/ }).locator(".pr-link").click();
+    await page.getByRole("tab", { name: /Changes/ }).click();
+    const file = page.locator('[data-path="api.py"]');
+    await expect(file).toBeVisible();
+    // Scroll into api.py: its header must stick right under the tab bar, not inside the file.
+    await file.evaluate((el) => {
+      window.scrollTo(0, el.getBoundingClientRect().top + window.scrollY + 60);
+    });
+    await expect(async () => {
+      const tabbar = await page.locator(".pr-tabbar").boundingBox();
+      const head = await file.locator(".file-head").boundingBox();
+      expect(tabbar?.y).toBeGreaterThanOrEqual(0);
+      expect(Math.round(head?.y ?? 0)).toBe(Math.round((tabbar?.y ?? 0) + (tabbar?.height ?? 0)));
+    }).toPass();
+  });
+
   test("tags a PR on its page and filters the list by the tag", async ({ page }) => {
     await page.goto("/");
     // Reviewed by now (an earlier test posted on it), so "To review" hides it.

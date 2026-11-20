@@ -86,7 +86,7 @@
   --ring: 0 0 0 2px var(--surface), 0 0 0 4px var(--focus);
 
   /* Layout */
-  --topbar-h: 48px; --rail-w: 264px; --content-max: 1600px;
+  --topbar-h: 48px; --tabbar-h: 41px; --rail-w: 264px; --content-max: 1600px;
 }
 
 /* ---------- Dark theme ---------- */
@@ -314,7 +314,8 @@ details > summary::-webkit-details-marker { display: none; }
 .w-add { background: var(--diff-add-word); border-radius: 2px; }
 .w-del { background: var(--diff-del-word); border-radius: 2px; }
 .expander { display: block; width: 100%; height: 28px; border: 0; background: var(--diff-hunk-bg); color: var(--accent); font: 500 var(--fs-12)/1 var(--font-ui); cursor: pointer; }
-.file { border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--surface); overflow: hidden; }
+/* clip, not hidden: hidden would make the file the sticky container of its header. */
+.file { border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--surface); overflow: clip; }
 .file + .file { margin-top: var(--sp-6); }
 .file-head { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: var(--sp-4); min-height: 44px; padding: 0 var(--sp-5); background: var(--surface-2); border-bottom: 1px solid var(--border); }
 .file.is-current { box-shadow: 0 0 0 2px var(--accent); }
@@ -588,7 +589,7 @@ pre.code { margin: 0; padding: var(--sp-4) var(--sp-5); border: 1px solid var(--
 .empty-state .add-prs { width: 100%; align-items: center; }
 
 /* ---------- PR page header ---------- */
-.pr-head { background: var(--surface); border-bottom: 1px solid var(--border); }
+.pr-head { background: var(--surface); }
 .pr-head-inner { max-width: var(--content-max); margin: 0 auto; padding: var(--sp-6) var(--sp-8) 0; display: flex; flex-direction: column; gap: var(--sp-6); }
 .crumbs { gap: var(--sp-3); }
 .crumb-pr { gap: var(--sp-2); }
@@ -612,8 +613,9 @@ pre.code { margin: 0; padding: var(--sp-4) var(--sp-5); border: 1px solid var(--
 .verdict-panel.tone-none { background: var(--surface-2); }
 .verdict-reason { font-weight: 500; }
 .risk-parts { margin: 0; padding: 0; list-style: none; gap: var(--sp-2) var(--sp-5); }
-.pr-tabbar { position: sticky; top: var(--topbar-h); z-index: 10; background: var(--surface); }
-.pr-tabbar.is-stuck { border-bottom: 1px solid var(--border); box-shadow: 0 1px 2px rgba(22, 26, 33, .05); }
+/* One height whether stuck or not (40px tabs + 1px border = --tabbar-h): file headers stick below it. */
+.pr-tabbar { position: sticky; top: var(--topbar-h); z-index: 10; background: var(--surface); border-bottom: 1px solid var(--border); }
+.pr-tabbar.is-stuck { box-shadow: 0 1px 2px rgba(22, 26, 33, .05); }
 .pr-tabbar-inner { max-width: var(--content-max); margin: 0 auto; padding: 0 var(--sp-8); display: flex; align-items: center; gap: var(--sp-8); }
 .pr-tabbar-title { display: none; gap: var(--sp-5); min-width: 0; }
 .pr-tabbar-title b { max-width: 360px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
@@ -621,7 +623,6 @@ pre.code { margin: 0; padding: var(--sp-4) var(--sp-5); border: 1px solid var(--
 .pr-tabbar .tabs { border-bottom: 0; overflow-x: auto; scrollbar-width: none; }
 /* No border here to overlap, and the scrolling list would clip the overhang. */
 .pr-tabbar .tab { margin-bottom: 0; }
-.pr-tabbar.is-stuck .tab { height: 48px; }
 .pr-head + .pr-main { padding-top: var(--sp-8); }
 .pr-main { max-width: var(--content-max); margin: 0 auto; padding: var(--sp-8); display: flex; flex-direction: column; gap: var(--sp-8); }
 .pr-notices { gap: var(--sp-4); }
@@ -711,7 +712,7 @@ pre.code { margin: 0; padding: var(--sp-4) var(--sp-5); border: 1px solid var(--
 .diff-toolbar { gap: var(--sp-5); }
 .diff-toolbar .select { width: auto; max-width: 100%; }
 .toolbar-end { margin-left: auto; }
-.file-head { top: calc(var(--topbar-h) + 48px); flex-wrap: wrap; padding: var(--sp-3) var(--sp-5); }
+.file-head { top: calc(var(--topbar-h) + var(--tabbar-h)); flex-wrap: wrap; padding: var(--sp-3) var(--sp-5); }
 .file-toggle { gap: var(--sp-3); color: var(--text); }
 .file-head-note { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1 1 120px; }
 .viewed-toggle { margin-left: auto; }
@@ -939,6 +940,7 @@ tr.inline-row .annot { margin: var(--sp-2) 0; }
   .pr-head-inner { padding: var(--sp-6) var(--sp-6) 0; }
   .pr-tabbar-inner { padding: 0 var(--sp-4); }
   .pr-tabbar .tab { height: 44px; }
+  :root { --tabbar-h: 45px; }
   .pr-title { font-size: 22px; }
   .crumb-end { margin-left: 0; }
   .pr-actions .btn, .finding-actions .btn { height: 44px; }

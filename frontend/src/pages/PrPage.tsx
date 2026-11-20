@@ -281,33 +281,34 @@ export function PrPage({ prId, version }: { prId: number; version: number }) {
           </div>
           <div ref={titleEnd} />
         </div>
-        <div className={`pr-tabbar${scrolledPast ? " is-stuck" : ""}`}>
-          <div className="pr-tabbar-inner">
-            <div className="row pr-tabbar-title" aria-hidden={!scrolledPast}>
-              <b>{pr.title || `${pr.repo}#${pr.number}`}</b>
-              <RiskBadge score={pr.risk_score} />
-              <VerdictBadge verdict={verdict} />
-            </div>
-            <div className="tabs" role="tablist">
-              {tabs.map(([key, label, count]) => (
-                <button
-                  key={key}
-                  type="button"
-                  role="tab"
-                  className="tab"
-                  aria-selected={tab === key}
-                  onClick={() => {
-                    setTab(key);
-                  }}
-                >
-                  {label}
-                  {count !== null && count > 0 && <span className="count">{count}</span>}
-                </button>
-              ))}
-            </div>
+      </section>
+      {/* Outside the header, so it stays pinned while the page scrolls. */}
+      <div className={`pr-tabbar${scrolledPast ? " is-stuck" : ""}`}>
+        <div className="pr-tabbar-inner">
+          <div className="row pr-tabbar-title" aria-hidden={!scrolledPast}>
+            <b>{pr.title || `${pr.repo}#${pr.number}`}</b>
+            <RiskBadge score={pr.risk_score} />
+            <VerdictBadge verdict={verdict} />
+          </div>
+          <div className="tabs" role="tablist">
+            {tabs.map(([key, label, count]) => (
+              <button
+                key={key}
+                type="button"
+                role="tab"
+                className="tab"
+                aria-selected={tab === key}
+                onClick={() => {
+                  setTab(key);
+                }}
+              >
+                {label}
+                {count !== null && count > 0 && <span className="count">{count}</span>}
+              </button>
+            ))}
           </div>
         </div>
-      </section>
+      </div>
 
       <main className="pr-main">
         {hasNotices && (
