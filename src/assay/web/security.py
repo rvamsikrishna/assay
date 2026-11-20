@@ -16,6 +16,8 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, PlainTextResponse, Response
 
 TOKEN_HEADER = "x-assay-token"  # noqa: S105 - a header name, not a credential
+# Where `npm run dev` serves the frontend with hot reload; it forwards /api to this server.
+DEV_SERVER_PORT = 5173
 EVENTS_PATH = "/api/events"
 _SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
 
@@ -52,9 +54,20 @@ class SecurityConfig:
     allowed_origins: frozenset[str]
 
     @classmethod
-    def for_port(cls, token: str, port: int) -> SecurityConfig:
+    def for_port(cls, token: str, port: int, *, dev: bool = False) -> SecurityConfig:
+        """Requests for this port; with `dev`, state changes may also come from the Vite dev server.
+
+        The dev server's proxy rewrites Host to this port, so the Host check is unchanged; the
+        browser still sends the dev server's Origin, which is the only thing `dev` allows.
+        """
         hosts = frozenset({f"127.0.0.1:{port}", f"localhost:{port}"})
-        return cls(token, hosts, frozenset(f"http://{h}" for h in hosts))
+        origins = {f"http://{h}" for h in hosts}
+        if dev:
+            origins |= {
+                f"http://127.0.0.1:{DEV_SERVER_PORT}",
+                f"http://localhost:{DEV_SERVER_PORT}",
+            }
+        return cls(token, hosts, frozenset(origins))
 
 
 def check_request(request: Request, config: SecurityConfig) -> Response | None:

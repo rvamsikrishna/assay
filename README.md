@@ -112,6 +112,26 @@ After `secrets check` passes:
 3. Push a commit to `fixture/sql-injection`, then try to post again without re-analysing: the
    app must refuse because the PR has new commits.
 
+## Working on the frontend: hot reload
+
+`serve` uses the built frontend, so edits show only after `npm run build`. For hot reload, run
+the server in dev mode and the Vite dev server beside it, in two terminals:
+
+```powershell
+uv run assay serve --dev
+```
+
+```powershell
+$env:PATH = "C:\ProgramData\nvm\v22.23.5;$env:PATH"
+cd frontend; npm run dev
+```
+
+Open `http://127.0.0.1:5173/`; it updates as you save. The dev server forwards `/api` to the
+app and takes the session token from the app's page, so restarting `serve` needs only a page
+refresh. `--dev` changes one thing: state-changing requests may also come from
+`http://127.0.0.1:5173` (and `localhost:5173`). Set `ASSAY_BACKEND` if `serve` runs on another
+port.
+
 ## Quality checks
 
 One command runs everything: ruff, mypy (strict), pytest with coverage, TypeScript,

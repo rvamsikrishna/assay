@@ -100,6 +100,12 @@ class TestSecurity:
         config = SecurityConfig.for_port("t", 8765)
         assert config.allowed_hosts == frozenset({"127.0.0.1:8765", "localhost:8765"})
         assert "http://127.0.0.1:8765" in config.allowed_origins
+        assert "http://127.0.0.1:5173" not in config.allowed_origins
+
+    def test_dev_also_allows_the_dev_server_origin_only(self) -> None:
+        config = SecurityConfig.for_port("t", 8765, dev=True)
+        assert config.allowed_hosts == frozenset({"127.0.0.1:8765", "localhost:8765"})
+        assert {"http://127.0.0.1:5173", "http://localhost:5173"} <= config.allowed_origins
 
 
 class TestFrontend:
@@ -122,7 +128,10 @@ class TestFrontend:
     def test_missing_build(self, h: Harness) -> None:
         config = SecurityConfig(TOKEN, frozenset({"testserver"}), frozenset({ORIGIN}))
         bare = TestClient(create_app(h.services, config, static_dir=None))
-        assert "frontend is not built" in bare.get("/").text
+        page = bare.get("/").text
+        assert "frontend is not built" in page
+        # The dev server reads the token from this page.
+        assert f'<meta name="assay-token" content="{TOKEN}">' in page
 
 
 class TestApi:

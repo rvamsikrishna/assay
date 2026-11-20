@@ -84,6 +84,11 @@ def _build_parser() -> argparse.ArgumentParser:
     serve = commands.add_parser("serve", help="start the local web app")
     serve.add_argument("--port", type=int, default=8765)
     serve.add_argument("--no-browser", action="store_true", help="do not open a browser tab")
+    serve.add_argument(
+        "--dev",
+        action="store_true",
+        help="accept requests from the frontend dev server (npm run dev) for hot reload",
+    )
     serve.set_defaults(handler=_cmd_serve)
 
     return parser
@@ -141,11 +146,11 @@ def _cmd_serve(args: argparse.Namespace) -> int:
             file=sys.stderr,
         )
         return 1
-    return _serve(args.port, open_browser=not args.no_browser)
+    return _serve(args.port, open_browser=not args.no_browser, dev=args.dev)
 
 
 def _serve(
-    port: int, *, open_browser: bool
+    port: int, *, open_browser: bool, dev: bool = False
 ) -> int:  # pragma: no cover - starts a server; e2e tested
     import secrets as token_source  # noqa: PLC0415
     import threading  # noqa: PLC0415
@@ -159,7 +164,7 @@ def _serve(
     from assay.services import build_services  # noqa: PLC0415
     from assay.updates import UpdatePoller  # noqa: PLC0415
     from assay.web.app import create_app  # noqa: PLC0415
-    from assay.web.security import SecurityConfig  # noqa: PLC0415
+    from assay.web.security import DEV_SERVER_PORT, SecurityConfig  # noqa: PLC0415
 
     settings = Settings(port=port)
     configure_logging(settings.logs_dir)
@@ -178,14 +183,20 @@ def _serve(
     token = token_source.token_urlsafe(32)
     app = create_app(
         services,
-        SecurityConfig.for_port(token, settings.port),
+        SecurityConfig.for_port(token, settings.port, dev=dev),
         static_dir=default_static_dir(),
         on_job_queued=worker.wake,
         lifespan_hooks=(start, stop),
     )
     url = f"http://127.0.0.1:{settings.port}/"
     print(f"Assay: {url}  (data in {settings.data_dir})")
-    if open_browser:
+    if dev:
+        # The dev server may not be up yet, so there is no tab to open.
+        print(
+            f"Dev mode: run `npm run dev` in frontend/, then open "
+            f"http://127.0.0.1:{DEV_SERVER_PORT}/ (it reloads as you edit)."
+        )
+    elif open_browser:
         threading.Timer(1.5, webbrowser.open, args=(url,)).start()
     uvicorn.run(app, host=settings.host, port=settings.port, log_config=None)
     return 0

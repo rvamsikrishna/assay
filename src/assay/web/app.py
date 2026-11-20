@@ -68,9 +68,13 @@ def _mount_frontend(app: FastAPI, security: SecurityConfig, static_dir: Path | N
 
     def render_index() -> HTMLResponse:
         if index is None or not index.is_file():
+            # The token is here too: the dev server reads it from this page (vite.config.ts).
             return HTMLResponse(
-                "<!doctype html><title>Assay</title><p>The frontend is not "
-                "built. Run <code>npm run build</code> in <code>frontend/</code>.</p>"
+                '<!doctype html><title>Assay</title><meta name="assay-token" '
+                f'content="{html.escape(security.token)}"><p>The frontend is not '
+                "built. Run <code>npm run build</code> in <code>frontend/</code>, or "
+                "<code>npm run dev</code> for hot reload.</p>",
+                headers={"Cache-Control": "no-store"},
             )
         page = index.read_text(encoding="utf-8").replace(
             TOKEN_PLACEHOLDER, html.escape(security.token)

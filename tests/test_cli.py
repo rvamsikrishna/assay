@@ -242,13 +242,14 @@ class TestServe:
         assert "port 8765 is already in use" in capsys.readouterr().err
 
     def test_free_port_starts_the_server(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        started: list[tuple[int, bool]] = []
+        started: list[tuple[int, bool, bool]] = []
         monkeypatch.setattr(cli, "port_is_free", lambda _host, _port: True)
 
-        def fake_serve(port: int, *, open_browser: bool) -> int:
-            started.append((port, open_browser))
+        def fake_serve(port: int, *, open_browser: bool, dev: bool) -> int:
+            started.append((port, open_browser, dev))
             return 0
 
         monkeypatch.setattr(cli, "_serve", fake_serve)
         assert cli.main(["serve", "--port", "9000"]) == 0
-        assert started == [(9000, True)]
+        assert cli.main(["serve", "--dev", "--no-browser"]) == 0
+        assert started == [(9000, True, False), (8765, False, True)]
