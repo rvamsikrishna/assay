@@ -14,6 +14,7 @@ from assay.services import Services
 from assay.web.agents_api import router as agents_router
 from assay.web.api import router
 from assay.web.model_source_api import router as model_source_router
+from assay.web.probe_api import router as probe_router
 from assay.web.rules_api import router as rules_router
 from assay.web.secrets_api import router as secrets_router
 from assay.web.security import SecurityConfig, security_middleware
@@ -61,6 +62,7 @@ def create_app(
     app.include_router(model_source_router)
     app.include_router(rules_router)
     app.include_router(secrets_router)
+    app.include_router(probe_router)
     _mount_frontend(app, security, static_dir)
     return app
 
