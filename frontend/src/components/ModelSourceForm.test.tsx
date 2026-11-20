@@ -17,8 +17,8 @@ describe("ModelSourceForm", () => {
       models: [{ model: "claude-haiku-5-5", ok: true, error: null }],
     });
     render(<ModelSourceForm version={0} />);
-    expect(await screen.findByText(/not set: add it under Credentials below/)).toBeInTheDocument();
-    expect(screen.getByText(/\(found\)/)).toBeInTheDocument();
+    expect(await screen.findByText("Not set: add it under Credentials below")).toBeInTheDocument();
+    expect(screen.getByText("Found")).toBeInTheDocument();
     await user.click(screen.getByRole("radio", { name: /My Claude Code/ }));
     expect(save).toHaveBeenCalledWith("claude_code");
     await user.click(screen.getByRole("button", { name: "Test" }));
@@ -42,7 +42,8 @@ describe("ModelSourceForm", () => {
       ],
     });
     render(<ModelSourceForm version={0} />);
-    expect(await screen.findByText(/not found on PATH/)).toBeInTheDocument();
+    expect(await screen.findByText("Not found on PATH")).toBeInTheDocument();
+    expect(screen.getByText("Key set")).toBeInTheDocument();
     expect(screen.getByRole("radio", { name: /My Claude Code/ })).toBeChecked();
     await user.click(screen.getByRole("button", { name: "Test" }));
     expect(await screen.findByRole("status")).toHaveTextContent("Not working with every model:");

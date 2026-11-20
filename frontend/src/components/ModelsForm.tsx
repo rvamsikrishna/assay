@@ -3,31 +3,49 @@ import { useState } from "react";
 import { modelsApi } from "../api";
 import { errorMessage } from "../lib/format";
 import { useResource } from "../lib/hooks";
-import type { ModelRole } from "../types";
+import type { ModelRole, ModelsView } from "../types";
 
 const ROLES: readonly (readonly [ModelRole, string, string])[] = [
-  ["small", "Small tasks", "triage, merging findings, re-checks, verdict sentences"],
-  ["specialist", "Reviewers", "the specialist agents, explanations, diagrams, chat and drafts"],
-  ["verifier", "Verification", "checking each finding against the code"],
+  ["small", "Small tasks", "Triage, merging findings, re-checks, verdict sentences"],
+  ["specialist", "Reviewers", "The specialist agents, explanations, diagrams, chat and drafts"],
+  ["verifier", "Verification", "Checking each finding against the code"],
 ];
+
+const OTHER = "__other";
+
+/** What a role's dropdown shows: "" follows the default, a suggestion, or OTHER for a typed id. */
+function initialPick(view: ModelsView, role: ModelRole): { pick: string; typed: string } {
+  const { chosen, model, default: fallback } = view.roles[role];
+  if (!chosen || model === fallback) return { pick: "", typed: "" };
+  return view.suggestions.includes(model) ? { pick: model, typed: "" } : { pick: OTHER, typed: model };
+}
 
 /** Which model each role uses: the default, or one the reviewer picks (an older Claude Code may lack the newest). */
 export function ModelsForm({ version }: { version: number }) {
   const current = useResource(() => modelsApi.get(), String(version));
-  const [draft, setDraft] = useState<Partial<Record<ModelRole, string>>>({});
+  const [draft, setDraft] = useState<Partial<Record<ModelRole, { pick: string; typed: string }>>>({});
   const [status, setStatus] = useState<string | null>(null);
   if (current.error && !current.data) return <p className="error">{current.error}</p>;
   if (!current.data) return null;
   const data = current.data;
-  const value = (role: ModelRole): string => draft[role] ?? (data.roles[role].chosen ? data.roles[role].model : "");
+  const state = (role: ModelRole) => draft[role] ?? initialPick(data, role);
+  const set = (role: ModelRole, change: Partial<{ pick: string; typed: string }>): void => {
+    setDraft({ ...draft, [role]: { ...state(role), ...change } });
+    setStatus(null);
+  };
 
   const save = (): void => {
     setStatus(null);
-    const models = Object.fromEntries(ROLES.map(([role]) => [role, value(role).trim() || null]));
+    const models = Object.fromEntries(
+      ROLES.map(([role]) => {
+        const { pick, typed } = state(role);
+        return [role, pick === OTHER ? typed.trim() || null : pick || null];
+      }),
+    );
     modelsApi.save(models).then(
       () => {
         setDraft({});
-        setStatus("Saved. New calls use it; press Test to check each model works.");
+        setStatus("Saved. New calls use it; press Test above to check each model works.");
         current.reload();
       },
       (err: unknown) => {
@@ -37,30 +55,55 @@ export function ModelsForm({ version }: { version: number }) {
   };
 
   return (
-    <div className="models-form">
-      <datalist id="model-suggestions">
-        {data.suggestions.map((model) => (
-          <option key={model} value={model} />
-        ))}
-      </datalist>
-      {ROLES.map(([role, label, what]) => (
-        <label key={role} className="model-row">
-          <span>
-            <strong>{label}</strong> <span className="muted small">({what})</span>
-          </span>
-          <input
-            aria-label={`${label} model`}
-            list="model-suggestions"
-            placeholder={`default: ${data.roles[role].default}`}
-            value={value(role)}
-            onChange={(e) => {
-              setDraft({ ...draft, [role]: e.target.value });
-            }}
-          />
-        </label>
-      ))}
-      <div className="actions">
-        <button type="button" onClick={save}>
+    <div className="stack models-form">
+      <span className="small sub">Model for each kind of work</span>
+      <div className="card models-card">
+        {ROLES.map(([role, label, what]) => {
+          const { pick, typed } = state(role);
+          const fallback = data.roles[role].default;
+          return (
+            <div key={role} className="model-row">
+              <div className="stack">
+                <b>{label}</b>
+                <span className="xs muted">{what}</span>
+              </div>
+              <div className="row wrap model-pick">
+                <select
+                  className="select select-sm mono"
+                  aria-label={`${label} model`}
+                  value={pick}
+                  onChange={(e) => {
+                    set(role, { pick: e.target.value });
+                  }}
+                >
+                  <option value="">Default · {fallback}</option>
+                  {data.suggestions
+                    .filter((m) => m !== fallback)
+                    .map((m) => (
+                      <option key={m} value={m}>
+                        {m}
+                      </option>
+                    ))}
+                  <option value={OTHER}>Other model…</option>
+                </select>
+                {pick === OTHER && (
+                  <input
+                    className="input input-sm mono"
+                    aria-label={`${label} model ID`}
+                    placeholder="claude-…"
+                    value={typed}
+                    onChange={(e) => {
+                      set(role, { typed: e.target.value });
+                    }}
+                  />
+                )}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+      <div className="row wrap">
+        <button type="button" className="btn btn-sm btn-primary" onClick={save}>
           Save models
         </button>
         {status && (

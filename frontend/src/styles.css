@@ -889,9 +889,34 @@ tr.inline-row .annot { margin: var(--sp-2) 0; }
 .trial-appeared { background: var(--diff-add-bg); }
 .trial-disappeared { background: var(--diff-del-bg); }
 .strictness-options { display: flex; flex-direction: column; gap: var(--sp-3); }
-.models-form { margin-top: var(--sp-5); display: grid; gap: var(--sp-4); max-width: 46rem; }
-.model-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--sp-6); }
-.model-row input { min-width: 16rem; }
+/* Settings > Model (ModelSourceForm, ModelsForm): the source as cards, a model per role. */
+.model-source { gap: var(--sp-4); }
+.choice-group { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: var(--sp-4); margin: 0; padding: 0; border: 0; }
+.choice-group legend { grid-column: 1 / -1; margin-bottom: var(--sp-3); padding: 0; }
+.choice-card { position: relative; display: flex; align-items: flex-start; gap: var(--sp-4); padding: var(--sp-5); border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--surface); cursor: pointer; }
+.choice-card:hover { border-color: var(--border-strong); }
+.choice-card.is-selected { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); background: var(--accent-weak); }
+.choice-card:focus-within { box-shadow: 0 0 0 2px var(--focus); }
+.choice-input { position: absolute; opacity: 0; pointer-events: none; }
+.choice-icon { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 32px; height: 32px; border-radius: var(--radius); background: var(--surface-2); color: var(--text-2); }
+.choice-card.is-selected .choice-icon { background: var(--accent); color: var(--on-accent); }
+.choice-body { gap: var(--sp-2); min-width: 0; }
+.choice-head { gap: var(--sp-3); }
+.choice-status { display: inline-flex; align-items: center; gap: 4px; height: 20px; padding: 0 8px; border-radius: var(--radius-pill); font: 600 var(--fs-12)/1 var(--font-ui); }
+.choice-status.is-ok { background: var(--ok-weak); color: var(--ok); }
+.choice-status.is-missing { background: var(--warn-weak); color: var(--warn); }
+.choice-mark { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 20px; height: 20px; border: 1px solid var(--border-strong); border-radius: 50%; }
+.choice-card.is-selected .choice-mark { border-color: var(--accent); background: var(--accent); color: var(--on-accent); }
+.model-test { gap: var(--sp-4); }
+.model-results { gap: var(--sp-1); margin: 0; padding: 0; list-style: none; }
+.models-form { margin-top: var(--sp-7); gap: var(--sp-3); }
+.models-card { padding: 0; overflow: hidden; }
+.model-row { display: grid; grid-template-columns: minmax(200px, 1fr) auto; align-items: center; gap: var(--sp-6); padding: var(--sp-4) var(--sp-6); }
+.model-row + .model-row { border-top: 1px solid var(--border); }
+.model-pick { gap: var(--sp-3); justify-content: flex-end; }
+.model-pick .select { min-width: 240px; }
+.model-pick .input { width: 220px; }
+@media (max-width: 720px) { .model-row { grid-template-columns: 1fr; } .model-pick { justify-content: flex-start; } }
 .notes { list-style: none; padding: 0; display: flex; flex-direction: column; gap: var(--sp-4); }
 .note { padding: var(--sp-4) var(--sp-5); border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); }
 .repo-list { display: flex; flex-direction: column; gap: var(--sp-3); }
