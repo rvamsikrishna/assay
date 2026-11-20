@@ -497,6 +497,76 @@ test.describe.serial("review a pull request end to end", () => {
     await expect(page.locator('[data-path="api.py"]')).toBeVisible();
   });
 
+  test("probes a function in the sandbox and replays the run", async ({ page }) => {
+    await page.goto("/");
+    await page.getByLabel("Show").selectOption("all");
+    await page.getByRole("row", { name: /acme\/shop#1/ }).locator(".pr-link").click();
+    // From a file in the diff to its functions.
+    await page.getByRole("tab", { name: /Changes/ }).click();
+    await page.locator('[data-path="api.py"]').getByRole("button", { name: "Probe" }).click();
+    await expect(page.getByRole("tab", { name: "Probe" })).toHaveAttribute("aria-selected", "true");
+    await expect(page.getByRole("heading", { name: "list_orders" })).toBeVisible();
+
+    // Nothing runs until the repository is allowed to.
+    await expect(page.getByText("Running code is off for acme/shop.")).toBeVisible();
+    await page.getByRole("button", { name: "Allow running code from acme/shop" }).click();
+    await expect(page.getByText("Running code is off for acme/shop.")).toBeHidden();
+
+    // The model proposes a stub for the database and two cases.
+    await page.getByRole("button", { name: "Suggest cases and stubs" }).click();
+    const missing = page.getByRole("article", { name: "no sort parameter" });
+    await expect(missing).toBeVisible();
+    await expect(missing.getByText("Expect: raises KeyError")).toBeVisible();
+    await missing.getByRole("button", { name: "Run" }).click();
+    await expect(missing.getByText("Pass")).toBeVisible();
+    await expect(missing.getByText("Raised KeyError: 'sort'")).toBeVisible();
+
+    // Record the other case's steps, run it, and see the stubbed database call.
+    const sorted = page.getByRole("article", { name: "sorted by id" });
+    await sorted.getByRole("button", { name: "Change" }).click();
+    const form = page.getByRole("form", { name: "Change the probe" });
+    await form.getByRole("checkbox", { name: "Record each step, to replay the run" }).check();
+    await form.getByRole("button", { name: "Save" }).click();
+    await page.getByRole("article", { name: "sorted by id" }).getByRole("button", { name: "Run" }).click();
+    const ran = page.getByRole("article", { name: "sorted by id" });
+    await expect(ran.getByText("db.execute('SELECT * FROM orders ORDER BY id')")).toBeVisible();
+    await expect(ran.getByText(/^Returned <MagicMock/)).toBeVisible();
+
+    // Step through it in the code, then follow it over the diagram.
+    await ran.getByRole("button", { name: "Replay step by step" }).click();
+    const replay = page.getByRole("region", { name: "Replay" });
+    await expect(replay.getByText(/^Step 1 of \d+/)).toBeVisible();
+    await replay.getByRole("button", { name: "Next", exact: true }).click();
+    await replay.getByRole("button", { name: "Next", exact: true }).click();
+    await expect(replay.locator(".probe-code li.is-current")).toContainText('query = f"SELECT * FROM orders ORDER BY {sort}"');
+    await expect(replay.locator(".probe-locals")).toContainText("'id'");
+    await replay.getByRole("button", { name: "Follow it on the diagram" }).click();
+    const bar = page.getByRole("region", { name: "Probe replay" });
+    await expect(bar).toContainText("Following a probe run");
+    await expect(page.getByTestId("flow-node-list_orders")).toHaveClass(/flow-replay-now/);
+    await expect(page.getByTestId("flow-node-count")).toHaveClass(/flow-replay-idle/);
+    await bar.getByRole("button", { name: "Back to the code" }).click();
+    await expect(page.getByRole("region", { name: "Replay" })).toBeVisible();
+    await page.getByRole("button", { name: "Close the replay" }).click();
+
+    // Your own words become a probe to check before it runs.
+    await page.getByLabel("Describe a call").fill("sort by name");
+    await page.getByRole("button", { name: "Make a probe" }).click();
+    const typed = page.getByRole("article", { name: "sort by name" });
+    await expect(typed.getByText("from your words")).toBeVisible();
+    await expect(typed.getByRole("button", { name: "Run" })).toBeEnabled();
+
+    // A run becomes a draft comment, left for you to select in the Review tab.
+    await missing.getByRole("button", { name: "Draft a review comment" }).click();
+    await expect(missing.getByText(/Drafted on api\.py:5/)).toBeVisible();
+
+    // Settings list the sandbox and the repository allowed to run code.
+    await page.goto("/settings");
+    const probing = page.locator("section", { has: page.getByRole("heading", { name: "Probing" }) });
+    await expect(probing.getByRole("radio", { name: /This machine \(tests only\)/ })).toBeChecked();
+    await expect(probing.getByRole("checkbox", { name: "acme/shop" })).toBeChecked();
+  });
+
   test("keeps the tab bar and a file's header pinned above its lines while scrolling", async ({ page }) => {
     await page.setViewportSize({ width: 1400, height: 600 });
     await page.goto("/");

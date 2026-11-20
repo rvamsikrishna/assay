@@ -777,3 +777,177 @@ export interface SecretCheck {
   ok: boolean;
   results: { name: string; ok: boolean; detail: string }[];
 }
+
+/** Probing (PLAN.md section 6): call a function from the PR in a sandbox. */
+export type ProbeBehaviour = "return" | "raise" | "fake";
+
+export interface ProbeStub {
+  target: string;
+  behaviour: ProbeBehaviour;
+  value: unknown;
+}
+
+export interface ProbeExpect {
+  kind: "any" | "returns" | "raises";
+  value?: unknown;
+  type?: string;
+  calls: { stub: string; times: number }[];
+}
+
+export interface ProbeWhere {
+  path: string;
+  line: number;
+}
+
+export interface TraceStep {
+  kind: "call" | "line" | "return" | "exception";
+  path: string;
+  line: number;
+  function: string;
+  depth: number;
+  values: Record<string, string>;
+  value?: string;
+}
+
+export interface ProbeTrace {
+  steps: TraceStep[];
+  truncated: boolean;
+  collapsed: { path: string; line: number; count: number }[];
+}
+
+export interface ProbeResult {
+  protocol: number;
+  status: "returned" | "raised" | "timeout" | "crashed";
+  phase: "start" | "load" | "call";
+  value: { repr: string; type: string; has_json: boolean; json: unknown } | null;
+  exception: { type: string; message: string; traceback: string; where: ProbeWhere | null } | null;
+  stdout: string;
+  stderr: string;
+  duration_ms: number;
+  calls: { stub: string; call: string }[];
+  blocked: { host: string; port: number | null; via: string; where: ProbeWhere | null; function: string }[];
+  /** Left out of the Probe tab's data; fetch the run for it. */
+  trace: ProbeTrace | null;
+  has_trace: boolean;
+}
+
+export interface ProbeRequestCopy {
+  language: string;
+  path: string;
+  function: string;
+  args: unknown[];
+  kwargs: Record<string, unknown>;
+  receiver: { $expr: string } | null;
+  stubs: ProbeStub[];
+  expect: ProbeExpect;
+  trace: boolean;
+}
+
+export interface ProbeRunView {
+  id: number;
+  probe_id: number;
+  head_sha: string;
+  status: "queued" | "running" | "done" | "failed";
+  result: ProbeResult | null;
+  verdict: "pass" | "fail" | null;
+  reasons: string[];
+  request: ProbeRequestCopy;
+  environment: string;
+  error: string | null;
+  /** The environment's install log, when it failed; only in a fetched run. */
+  log: string;
+  created_at: string;
+  finished_at: string | null;
+}
+
+export interface ProbeView {
+  id: number;
+  target_id: number;
+  label: string;
+  args: unknown[];
+  kwargs: Record<string, unknown>;
+  receiver: { $expr: string } | null;
+  stubs: ProbeStub[];
+  expect: ProbeExpect;
+  origin: "manual" | "typed" | "suggested";
+  note: string;
+  trace: boolean;
+  last_run: ProbeRunView | null;
+  /** Last run at an older commit than the one under review. */
+  stale: boolean;
+}
+
+export interface ProbeCaller {
+  repo?: string;
+  path: string;
+  line: number;
+  text: string;
+}
+
+export interface ProbeTargetView {
+  id: number;
+  path: string;
+  qualname: string;
+  language: string;
+  stubs: ProbeStub[];
+  notes: string;
+  callers: ProbeCaller[];
+  suggest_state: "none" | "working" | "done" | "failed";
+  suggest_error: string | null;
+  typed_error: string | null;
+  typing: boolean;
+  probes: ProbeView[];
+}
+
+export interface ProbeFunction {
+  path: string;
+  qualname: string;
+  name: string;
+  line: number;
+  end_line: number;
+  signature: string;
+  language: string;
+  doc: string;
+  /** Why it cannot be probed; empty when it can. */
+  blocked: string;
+  changed: boolean;
+  callers: ProbeCaller[];
+}
+
+export interface ProbePanel {
+  repo_id: number;
+  enabled: boolean;
+  backend: { name: string; label: string; ok: boolean; detail: string };
+  head_sha: string | null;
+  languages: Record<string, { label: string; can_trace: boolean }>;
+  functions: ProbeFunction[];
+  targets: ProbeTargetView[];
+}
+
+/** The fields of a probe you can set; left out means unchanged. */
+export interface ProbeFields {
+  label?: string;
+  args?: unknown[];
+  kwargs?: Record<string, unknown>;
+  receiver?: { $expr: string } | null;
+  stubs?: ProbeStub[];
+  expect?: ProbeExpect;
+  trace?: boolean;
+  clear_receiver?: boolean;
+}
+
+export interface ProbingSettings {
+  backend: string;
+  plugins: {
+    kind: "adapter" | "backend";
+    name: string;
+    label: string;
+    version: string;
+    source: string;
+    ok?: boolean;
+    detail?: string;
+    isolated?: boolean;
+  }[];
+  problems: string[];
+  repos: { id: number; full_name: string; enabled: boolean }[];
+}

@@ -34,6 +34,13 @@ import type {
   IntakeSettings,
   DismissalRuleView,
   NewRule,
+  ProbeFields,
+  ProbePanel,
+  ProbeRunView,
+  ProbeStub,
+  ProbeTargetView,
+  ProbeView,
+  ProbingSettings,
 } from "./types";
 
 export class ApiError extends Error {
@@ -278,6 +285,37 @@ export const modelSourceApi = {
 export const updatesApi = {
   get: () => request<UpdateSettings>("GET", "/api/settings/updates"),
   save: (settings: UpdateSettings) => request<UpdateSettings>("PUT", "/api/settings/updates", settings),
+};
+
+export const probeApi = {
+  panel: (prId: number) => request<ProbePanel>("GET", `/api/prs/${prId}/probe`),
+  /** Start probing a function of the PR (or get the one already started). */
+  addTarget: (prId: number, path: string, qualname: string) =>
+    request<ProbeTargetView>("POST", `/api/prs/${prId}/probe/targets`, { path, qualname }),
+  /** The stubs new probes of the function start with. */
+  setStubs: (targetId: number, stubs: ProbeStub[]) =>
+    request<ProbeTargetView>("PUT", `/api/probe-targets/${targetId}/stubs`, { stubs }),
+  suggest: (targetId: number) => request<{ queued: boolean }>("POST", `/api/probe-targets/${targetId}/suggest`),
+  /** Your words, turned into a probe to check; it is not run. */
+  interpret: (targetId: number, text: string) =>
+    request<{ queued: boolean }>("POST", `/api/probe-targets/${targetId}/interpret`, { text }),
+  addProbe: (targetId: number, fields: ProbeFields) =>
+    request<ProbeView>("POST", `/api/probe-targets/${targetId}/probes`, fields),
+  updateProbe: (id: number, fields: ProbeFields) => request<ProbeView>("PATCH", `/api/probes/${id}`, fields),
+  deleteProbe: (id: number) => request<unknown>("DELETE", `/api/probes/${id}`),
+  run: (id: number) => request<ProbeRunView>("POST", `/api/probes/${id}/run`),
+  runAll: (targetId: number) => request<{ queued: number }>("POST", `/api/probe-targets/${targetId}/run`),
+  /** One run in full, with its trace. */
+  getRun: (runId: number) => request<ProbeRunView>("GET", `/api/probe-runs/${runId}`),
+  asTest: (runId: number) =>
+    request<{ language: string; filename: string; code: string }>("GET", `/api/probe-runs/${runId}/test`),
+  asDraft: (runId: number) =>
+    request<{ id: number; path: string; line: number }>("POST", `/api/probe-runs/${runId}/draft`),
+  settings: () => request<ProbingSettings>("GET", "/api/probing"),
+  chooseBackend: (backend: string) => request<ProbingSettings>("PUT", "/api/probing", { backend }),
+  /** Allow, or stop, running this repository's code in the sandbox. */
+  setRepo: (repoId: number, enabled: boolean) =>
+    request<{ id: number; enabled: boolean }>("PUT", `/api/repos/${repoId}/probing`, { enabled }),
 };
 
 export function eventsUrl(since: number): string {

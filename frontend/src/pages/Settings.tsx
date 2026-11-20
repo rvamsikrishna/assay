@@ -6,6 +6,7 @@ import { IntakeForm } from "../components/IntakeForm";
 import { ModelsForm } from "../components/ModelsForm";
 import { ModelSourceForm } from "../components/ModelSourceForm";
 import { NotesEditor } from "../components/NotesEditor";
+import { ProbingForm } from "../components/ProbingForm";
 import { ServiceLinkList } from "../components/Related";
 import { ThemeSwitch } from "../components/ThemeSwitch";
 import { errorMessage } from "../lib/format";
@@ -143,6 +144,10 @@ export function Settings({ version }: { version: number }) {
       <section>
         <h2>Review requests</h2>
         <IntakeForm version={version} />
+      </section>
+      <section>
+        <h2>Probing</h2>
+        <ProbingForm version={version} />
       </section>
       <section>
         <h2>Workspace notes</h2>
