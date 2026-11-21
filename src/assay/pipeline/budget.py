@@ -31,6 +31,8 @@ _VERIFY_OUTPUT_TOKENS = 400
 _VERIFY_TURNS = 2
 _SMALL_INPUT_TOKENS = 6_000
 _SMALL_OUTPUT_TOKENS = 3_000
+_RELOCATE_INPUT_TOKENS = 4_000
+_RELOCATE_OUTPUT_TOKENS = 200
 _CHARS_PER_TOKEN = 3.5
 
 OVER_CAP = "the spending cap for this analysis was reached"
@@ -82,6 +84,7 @@ def estimate(
     verifier_model: str,
     small_model: str,
     max_verifications: int,
+    max_relocations: int = 0,
 ) -> Estimate:
     """An upper-end guess: every agent that could run does, and each yields one finding."""
     pack = int(pack_chars / _CHARS_PER_TOKEN)
@@ -121,6 +124,14 @@ def estimate(
         small_model,
         input_tokens=_SMALL_INPUT_TOKENS,
         output_tokens=_SMALL_OUTPUT_TOKENS,
+        cache_read=0,
+        cache_write=0,
+    )
+    # Each finding that could not be anchored may cost one small call to recover its anchor.
+    total += min(agents, max_relocations) * cost_usd(
+        small_model,
+        input_tokens=_RELOCATE_INPUT_TOKENS,
+        output_tokens=_RELOCATE_OUTPUT_TOKENS,
         cache_read=0,
         cache_write=0,
     )

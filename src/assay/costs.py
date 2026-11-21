@@ -36,6 +36,7 @@ _PURPOSES = {
     "diagram": "Flow diagrams",
     "merge": "Merging findings",
     "recheck": "Re-checks after new commits",
+    "relocate": "Anchor recovery",
     "connection_test": "Connection tests",
     "verify": "Verification",
     "verdict_reason": "Verdict sentences",
