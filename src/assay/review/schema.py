@@ -173,6 +173,8 @@ RECHECK_SCHEMA = _strict_object(
     }
 )
 
+RELOCATE_SCHEMA = _strict_object({"snippet": _STRING})
+
 TRIAGE_SCHEMA = _strict_object(
     {
         "decisions": {
@@ -392,6 +394,10 @@ class TriageDecision(_Model):
 class RecheckOutput(_Model):
     status: Literal["fixed", "still_present", "unclear"]
     reason: str = ""
+
+
+class RelocateOutput(_Model):
+    snippet: str = ""
 
 
 class TriageOutput(_Model):

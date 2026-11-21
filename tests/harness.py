@@ -313,6 +313,10 @@ class Scenario:
     # title (fixed, still_present or unclear); still_present when no word matches.
     rechecks: dict[str, str] = field(default_factory=dict)
     recheck_reply: Reply | None = None
+    # Anchor recovery for findings whose quote is not in their file: the snippet the small model
+    # copies, by a word in the finding's title; an empty snippet (nothing found) otherwise.
+    relocations: dict[str, str] = field(default_factory=dict)
+    relocate_reply: Reply | None = None
     diagram_reply: Reply | None = None
     writer_reply: Reply | None = None
     verdict_reply: Reply | None = None
@@ -462,8 +466,13 @@ class Harness:
                 },
                 cache_read=5000,
             )
+        return self.small_reply(body, properties)
+
+    def small_reply(self, body: dict[str, Any], properties: dict[str, Any]) -> Reply:
         if "status" in properties:
             return self.scenario.recheck_reply or self.recheck(body)
+        if "snippet" in properties:
+            return self.scenario.relocate_reply or self.relocate(body)
         if "reason" in properties:
             return self.scenario.verdict_reply or Reply.json(
                 {"reason": "A committed token and an injectable sort parameter."},
@@ -489,6 +498,14 @@ class Harness:
             {"status": status, "reason": f"{status} at {finding['location_when_raised']['path']}"},
             model="claude-haiku-5-5",
         )
+
+    def relocate(self, body: dict[str, Any]) -> Reply:
+        text = body["messages"][0]["content"]
+        finding = json.loads(text[text.index("{", text.index("Finding (JSON):")) :])
+        snippet = next(
+            (s for word, s in self.scenario.relocations.items() if word in finding["title"]), ""
+        )
+        return Reply.json({"snippet": snippet}, model="claude-haiku-5-5")
 
     def agent_requests(self) -> dict[str, dict[str, Any]]:
         """The first request each specialist agent was sent, by slug."""

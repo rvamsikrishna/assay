@@ -12,6 +12,7 @@ from collections.abc import Callable
 from dataclasses import replace
 from typing import Any
 
+from pydantic import ValidationError
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
@@ -66,6 +67,14 @@ from assay.pipeline.common import (
 from assay.pipeline.diagram import stage_diagram
 from assay.pipeline.incremental import IncrementalPlan, record_changes
 from assay.pipeline.merge import stage_merge
+from assay.pipeline.relocate import (
+    MAX_RELOCATIONS,
+    PAYLOAD_KEY,
+    Lost,
+    Recovery,
+    earlier_snippet,
+    recover_anchors,
+)
 from assay.pipeline.specialists import (
     clear_agent_runs,
     plan_selection,
@@ -75,7 +84,7 @@ from assay.pipeline.specialists import (
 )
 from assay.pipeline.tracking import stage_track
 from assay.pipeline.verify import stage_verify
-from assay.review.anchor import check_anchor, fingerprint, split_lines
+from assay.review.anchor import Anchor, check_anchor, fingerprint, split_lines
 from assay.review.prompts import EXPLAIN_TASK, EXPLAINER, SHARED_PREAMBLE, VERDICT_REASON
 from assay.review.schema import (
     EXPLANATION_SCHEMA,
@@ -231,6 +240,7 @@ def _waits_for_approval(services: Services, run_id: int) -> bool:
         verifier_model=services.model("verifier"),
         small_model=services.model("small"),
         max_verifications=settings.max_verifications,
+        max_relocations=MAX_RELOCATIONS,
     )
     waits = ask_above is not None and guess.usd > float(ask_above)
     with session_scope(services.sessions) as session:
@@ -497,16 +507,20 @@ def stage_anchor(services: Services, run_id: int) -> None:
         view = load_snapshot_view(session, snapshot_id)
         snapshot = session.get(PrSnapshot, snapshot_id)
         committed = list(snapshot.signals.get("committed_secrets", [])) if snapshot else []
-        raws: dict[int, tuple[dict[str, Any], list[dict[str, Any]]]] = {}
-        rows = session.execute(
-            select(AgentRun.id, AgentRun.agent_slug, AgentRun.agent_version, RawFinding.payload)
-            .join(RawFinding, RawFinding.agent_run_id == AgentRun.id)
-            .where(AgentRun.run_id == run_id, AgentRun.agent_slug != SECRET_AGENT)
-            .order_by(RawFinding.id)
+        rows = list(
+            session.execute(
+                select(
+                    AgentRun.id,
+                    AgentRun.agent_slug,
+                    AgentRun.agent_version,
+                    RawFinding.id,
+                    RawFinding.payload,
+                )
+                .join(RawFinding, RawFinding.agent_run_id == AgentRun.id)
+                .where(AgentRun.run_id == run_id, AgentRun.agent_slug != SECRET_AGENT)
+                .order_by(RawFinding.id)
+            )
         )
-        for agent_run_id, slug, version, payload in rows:
-            source = {"agent": slug, "agent_version": version}
-            raws.setdefault(agent_run_id, (source, []))[1].append(payload)
         dismissed: set[str] = set()
         for own, folded in session.execute(
             select(Finding.fingerprint, Finding.fingerprints).where(
@@ -518,17 +532,45 @@ def stage_anchor(services: Services, run_id: int) -> None:
             dismissed.update([own, *folded])
 
     read_lines = LineReader(local_mirror(services, view), view)
-    findings: list[Finding] = []
-    dropped: dict[int, int] = {}
-    for agent_run_id, (source, payloads) in raws.items():
-        anchored, dropped[agent_run_id] = anchor_agent_findings(view, payloads, read_lines, source)
-        findings += anchored
+    parsed: list[tuple[dict[str, Any], RawFindingModel, Anchor, int, dict[str, Any]]] = []
+    dropped: Counter[int] = Counter()
+    for agent_run_id, slug, version, raw_id, payload in rows:
+        try:
+            raw = RawFindingModel.model_validate(payload)
+        except ValidationError:
+            dropped[agent_run_id] += 1
+            continue
+        source = {"agent": slug, "agent_version": version}
+        parsed.append((source, raw, anchor_raw(view, raw, read_lines), raw_id, payload))
+    # Findings whose quote is not in the named file get the fallbacks before being demoted.
+    lost = [index for index, item in enumerate(parsed) if not item[2].anchored]
+    outcome = recover_anchors(
+        services,
+        run_id,
+        [Lost(parsed[i][1], earlier_snippet(parsed[i][4])) for i in lost],
+        view.files_by_path,
+        read_lines,
+    )
+    recovered = dict(zip(lost, outcome.recoveries, strict=True))
+    # The model's answers stay on the raw findings, so a re-analysis that carries them forward
+    # checks the answer again instead of asking again.
+    answers = {parsed[lost[i]][3]: snippet for i, snippet in outcome.answers.items()}
+    findings = [
+        build_finding(view, raw, anchor, source, recovered.get(index))
+        for index, (source, raw, anchor, _, _) in enumerate(parsed)
+    ]
     resolve_other_sides(services, view, findings)
     findings += _secret_findings(view, committed)
 
     with session_scope(services.sessions) as session:
         session.execute(delete(Finding).where(Finding.run_id == run_id))
         clear_agent_runs(session, run_id, [SECRET_AGENT])
+        run = _get_run(session, run_id)
+        run.config = {**run.config, "relocation": outcome.record.to_json()}
+        for raw_id, snippet in answers.items():
+            row = session.get(RawFinding, raw_id)
+            if row is not None:
+                row.payload = {**row.payload, PAYLOAD_KEY: {"snippet": snippet}}
         session.add(
             AgentRun(
                 run_id=run_id,
@@ -561,80 +603,101 @@ def anchor_agent_findings(
     read_lines: LineReader,
     source: dict[str, Any],
 ) -> tuple[list[Finding], int]:
+    """Findings anchored where the agent pointed, without the fallbacks (used by prompt trials)."""
     models, dropped = parse_items(RawFindingModel, raws)
-    files = view.files_by_path
-    findings: list[Finding] = []
-    for raw in models:
-        side = DiffSide(raw.side)
-        anchor = check_anchor(
-            path=raw.path,
-            side=side,
-            start_line=raw.start_line,
-            end_line=raw.end_line,
-            quote=raw.quote,
-            diff_files=files,
-            read_lines=read_lines,
+    findings = [
+        build_finding(view, raw, anchor_raw(view, raw, read_lines), source) for raw in models
+    ]
+    return findings, dropped
+
+
+def anchor_raw(view: SnapshotView, raw: RawFindingModel, read_lines: LineReader) -> Anchor:
+    return check_anchor(
+        path=raw.path,
+        side=DiffSide(raw.side),
+        start_line=raw.start_line,
+        end_line=raw.end_line,
+        quote=raw.quote,
+        diff_files=view.files_by_path,
+        read_lines=read_lines,
+    )
+
+
+def build_finding(
+    view: SnapshotView,
+    raw: RawFindingModel,
+    anchor: Anchor,
+    source: dict[str, Any],
+    recovery: Recovery | None = None,
+) -> Finding:
+    """The finding for an agent's raw finding, at its anchor or where a fallback found it."""
+    quote = raw.quote
+    evidence: dict[str, Any] = {}
+    if recovery is not None:
+        anchor, quote = recovery.anchor, recovery.quote
+        tier, basis = ConfidenceTier.LIKELY, recovery.basis
+        # How the anchor was found stays inspectable next to the code it now points at.
+        evidence = {"anchored_by": recovery.method, "agent_path": raw.path}
+        if quote != raw.quote:
+            evidence["agent_quote"] = raw.quote
+    elif anchor.status is AnchorStatus.EXACT:
+        tier, basis = (
+            ConfidenceTier.LIKELY,
+            "quoted code found at the anchored lines; not independently verified",
         )
-        if anchor.status is AnchorStatus.EXACT:
-            tier, basis = (
-                ConfidenceTier.LIKELY,
-                "quoted code found at the anchored lines; not independently verified",
-            )
-        elif anchor.status is AnchorStatus.RELOCATED:
-            tier = ConfidenceTier.LIKELY
-            basis = (
-                f"quoted code found at lines {anchor.start_line}-{anchor.end_line}, not where the "
-                "agent pointed; anchor moved; not independently verified"
-            )
-        else:
-            tier, basis = (
-                ConfidenceTier.SPECULATIVE,
-                "quoted code not found in the file; possibly invented",
-            )
-        fix = None
-        if raw.suggested_fix is not None and anchor.anchored and side is DiffSide.RIGHT:
-            fix = {
+    elif anchor.status is AnchorStatus.RELOCATED:
+        tier = ConfidenceTier.LIKELY
+        basis = (
+            f"quoted code found at lines {anchor.start_line}-{anchor.end_line}, not where the "
+            "agent pointed; anchor moved; not independently verified"
+        )
+    else:
+        tier, basis = (
+            ConfidenceTier.SPECULATIVE,
+            "quoted code not found in the file; possibly invented",
+        )
+    fix = None
+    if raw.suggested_fix is not None and anchor.anchored and anchor.side is DiffSide.RIGHT:
+        fix = {
+            "start_line": anchor.start_line,
+            "end_line": anchor.end_line,
+            "code": raw.suggested_fix.code,
+        }
+    return Finding(
+        category=raw.category,
+        severity=Severity(raw.severity),
+        confidence_tier=tier,
+        confidence_basis=basis,
+        title=raw.title[:500],
+        why_it_matters=raw.why_it_matters,
+        detail=raw.detail,
+        path=anchor.path,
+        side=Side(anchor.side.value),
+        start_line=anchor.start_line,
+        end_line=anchor.end_line,
+        head_sha=view.head_sha,
+        in_diff=anchor.in_diff,
+        anchor_status=anchor.status,
+        evidence=[
+            {
+                "path": anchor.path,
                 "start_line": anchor.start_line,
                 "end_line": anchor.end_line,
-                "code": raw.suggested_fix.code,
+                "quote": quote,
+                **evidence,
             }
-        findings.append(
-            Finding(
-                category=raw.category,
-                severity=Severity(raw.severity),
-                confidence_tier=tier,
-                confidence_basis=basis,
-                title=raw.title[:500],
-                why_it_matters=raw.why_it_matters,
-                detail=raw.detail,
-                path=raw.path,
-                side=Side(side.value),
-                start_line=anchor.start_line,
-                end_line=anchor.end_line,
-                head_sha=view.head_sha,
-                in_diff=anchor.in_diff,
-                anchor_status=anchor.status,
-                evidence=[
-                    {
-                        "path": raw.path,
-                        "start_line": anchor.start_line,
-                        "end_line": anchor.end_line,
-                        "quote": raw.quote,
-                    }
-                ],
-                assumptions=raw.assumptions,
-                suggested_fix=fix,
-                sources=[dict(source)],
-                verification={"status": "not_run"},
-                fingerprint=fingerprint(view.full_name, raw.path, raw.quote, raw.category),
-                related=(
-                    {**raw.other_side.model_dump(), "fix_in": raw.fix_in or "this"}
-                    if raw.other_side is not None
-                    else None
-                ),
-            )
-        )
-    return findings, dropped
+        ],
+        assumptions=raw.assumptions,
+        suggested_fix=fix,
+        sources=[dict(source)],
+        verification={"status": "not_run"},
+        fingerprint=fingerprint(view.full_name, anchor.path, quote, raw.category),
+        related=(
+            {**raw.other_side.model_dump(), "fix_in": raw.fix_in or "this"}
+            if raw.other_side is not None
+            else None
+        ),
+    )
 
 
 def resolve_other_sides(services: Services, view: SnapshotView, findings: list[Finding]) -> None:
