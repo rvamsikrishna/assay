@@ -37,6 +37,7 @@ from assay.outcomes import comment_view
 from assay.pipeline.analysis import SECRET_AGENT, STAGES, agent_facts
 from assay.pipeline.common import latest_run, review_snapshot
 from assay.pipeline.diagram import attach_findings
+from assay.pipeline.grouping import GROUPING_KEY, GROUPS_KEY
 from assay.pipeline.verify import DECIDED, SPENDING_REASON, VERIFIER_SLUG
 from assay.review.agents import REQUIRED_SLUGS
 from assay.review.categories import CATEGORIES
@@ -195,6 +196,7 @@ def run_view(run: AnalysisRun | None) -> dict[str, Any] | None:
         "cap_reached": bool((run.config or {}).get("cap_reached")),
         "incremental": incremental_view((run.config or {}).get("incremental")),
         "tracking": tracking_view((run.config or {}).get("tracking")),
+        "groups": groups_view(run),
         "created_at": _time(run.created_at),
         "finished_at": _time(run.finished_at),
     }
@@ -485,6 +487,45 @@ def agent_view(agent: AgentRun, names: dict[str, str]) -> dict[str, Any]:
         "files_carried": list(agent.files_carried),
         "carried_from_run_id": agent.carried_from_run_id,
         "cost_usd": round(agent.cost_usd, 4),
+        "group_progress": group_progress(agent),
+    }
+
+
+def group_progress(agent: AgentRun) -> dict[str, int] | None:
+    """For a large PR reviewed in groups: how many groups the agent has finished, of how
+    many. None for a PR reviewed in one pack."""
+    stored = agent.group_results or {}
+    total = stored.get("total")
+    if not isinstance(total, int) or total < 1:
+        return None
+    return {"done": min(len(stored.get("done") or {}), total), "total": total}
+
+
+def groups_view(run: AnalysisRun) -> dict[str, Any] | None:
+    """The groups a large PR was reviewed in (pipeline.grouping), with their files and how
+    they were chosen; None when it was reviewed in one pack. Labels may be model text."""
+    config = run.config or {}
+    stored = config.get(GROUPS_KEY)
+    if not isinstance(stored, list) or not stored:
+        return None
+    grouping = config.get(GROUPING_KEY) or {}
+    groups = []
+    for item in stored:
+        if not isinstance(item, dict):
+            continue
+        windows = item.get("windows") or []
+        part = windows[0] if windows and isinstance(windows[0], dict) else None
+        groups.append(
+            {
+                "label": str(item.get("label") or ""),
+                "files": [str(p) for p in item.get("files") or []],
+                "part": {"part": int(part["part"]), "parts": int(part["parts"])} if part else None,
+            }
+        )
+    return {
+        "method": str(grouping.get("method") or "rules"),
+        "reason": str(grouping.get("reason") or ""),
+        "groups": groups,
     }
 
 

@@ -418,6 +418,10 @@ class AgentRun(Base):
     finished_at: Mapped[datetime | None]
     # The latest steps, oldest first: [{"at": iso time, "text": one line}].
     activity: Mapped[list[Any]] = mapped_column(default=list, server_default="[]")
+    # A large PR reviewed in groups (pipeline.grouping): {"key": the run config's groups key,
+    # "total": groups, "done": {group index: its result}}. Kept across a resume, so a resumed
+    # run reviews only the groups this agent had not finished; {} for a PR in one pack.
+    group_results: Mapped[dict[str, Any]] = mapped_column(default=dict, server_default="{}")
 
 
 class Explanation(Base):

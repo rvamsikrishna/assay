@@ -4,6 +4,8 @@ import {
   agentCounts,
   agentSeconds,
   formatElapsed,
+  groupProgressLabel,
+  groupsSummary,
   isActive,
   orderAgents,
   runSummary,
@@ -13,6 +15,7 @@ import {
 } from "../lib/runProgress";
 import type { LiveAgentView, RunView } from "../types";
 import { Icon, type IconName } from "./Icon";
+import { RunGroupList } from "./RunGroups";
 
 const SELECTED_BY: Record<string, string> = {
   rule: "Rule",
@@ -102,6 +105,7 @@ export function RunProgress({ run, agents }: Props) {
           ))}
         </ol>
       )}
+      {active && run.groups && run.groups.groups.length > 0 && <RunGroupList groups={run.groups} />}
       {agents.length > 0 && <AgentTable agents={agents} active={active} now={now} />}
       {active && agents.length === 0 && <p className="small muted">Agents appear here once the checks are chosen.</p>}
     </div>
@@ -134,6 +138,7 @@ export function RunProgress({ run, agents }: Props) {
         <span className="xs sub">
           {formatElapsed(total)} · {counts.finished} agent{counts.finished === 1 ? "" : "s"} ran
           {counts.skipped > 0 && `, ${String(counts.skipped)} skipped`}
+          {groupsSummary(run.groups) && ` · ${groupsSummary(run.groups) ?? ""}`}
         </span>
         {cost}
       </summary>
@@ -188,6 +193,11 @@ function AgentTable({ agents, active, now }: { agents: LiveAgentView[]; active: 
                       <Icon name={STATUS_ICON[agent.status]} size="sm" />
                       {statusLabel(agent.status, active)}
                     </span>
+                    {groupProgressLabel(agent.group_progress) && (
+                      <div className="xs muted" data-testid={`group-progress-${agent.slug}`}>
+                        {groupProgressLabel(agent.group_progress)}
+                      </div>
+                    )}
                     {agent.error && <div className="xs state-warn">{agent.error}</div>}
                   </td>
                   <td className="xs sub">

@@ -103,6 +103,20 @@ and noted under "Also used". The checklists and the rule-file format come from
 [alibaba/open-code-review](https://github.com/alibaba/open-code-review) (Apache-2.0; see
 `NOTICE`).
 
+## Large PRs: review in groups
+
+When a PR's diffs do not fit one review (400,000 characters of diff and surrounding code), it is
+split into groups of related files and every check reviews each group, so no file is left out.
+Related files stay together: a test with its source, an interface with its implementation,
+translations of the same messages, then files of one folder, at most 10 files a group. Only if
+that has to mix unrelated folders is a small model asked once to group the files; anything
+odd in its answer is fixed in code, and a failure keeps the folder grouping. A single file too
+large for a group is reviewed in parts. The cost estimate counts every group, Run progress shows
+"3 of 5 groups" for each check, and the Checks panel lists the groups. A file counts as not
+reviewed only when its group failed or the spending cap stopped it. Explanations, the diagram
+and PR-Agent still read the whole PR. After
+[alibaba/open-code-review](https://github.com/alibaba/open-code-review) (Apache-2.0).
+
 ## Probing: run a function from the PR
 
 The Probe tab calls one changed function in a sandbox, with arguments you choose, words you

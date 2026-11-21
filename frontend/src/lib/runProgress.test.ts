@@ -5,6 +5,8 @@ import {
   agentCounts,
   agentSeconds,
   formatElapsed,
+  groupProgressLabel,
+  groupsSummary,
   orderAgents,
   runningStage,
   runSummary,
@@ -125,5 +127,22 @@ describe("agentCounts", () => {
     expect(
       agentCounts([{ status: "running" }, { status: "queued" }, { status: "done" }, { status: "partial" }, { status: "skipped" }]),
     ).toEqual({ running: 1, queued: 1, finished: 2, skipped: 1 });
+  });
+});
+
+describe("groups", () => {
+  it("counts an agent's groups", () => {
+    expect(groupProgressLabel({ done: 3, total: 5 })).toBe("3 of 5 groups");
+    expect(groupProgressLabel({ done: 7, total: 5 })).toBe("5 of 5 groups");
+    expect(groupProgressLabel(null)).toBeNull();
+    expect(groupProgressLabel(undefined)).toBeNull();
+    expect(groupProgressLabel({ done: 0, total: 0 })).toBeNull();
+  });
+
+  it("says how many groups the run was reviewed in", () => {
+    expect(groupsSummary({ groups: [1, 2, 3] })).toBe("Reviewed in 3 groups");
+    expect(groupsSummary({ groups: [1] })).toBe("Reviewed in 1 group");
+    expect(groupsSummary({ groups: [] })).toBeNull();
+    expect(groupsSummary(null)).toBeNull();
   });
 });

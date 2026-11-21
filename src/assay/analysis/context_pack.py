@@ -7,7 +7,7 @@ no timestamps, stable ordering. Secret masking happens later, at the single outb
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from assay.analysis.call_sites import render as render_call_sites
@@ -61,6 +61,38 @@ class ContextPack:
 
 OVER_BUDGET = "over the size budget for one context pack"
 CARRIED = "unchanged since the last review; not shown"
+# Group-based review of a large PR (pipeline.grouping): files another group's pack shows, and
+# the start of the reason a file was not reviewed because its group failed or was not run.
+OTHER_GROUP = "reviewed in another group"
+GROUP_REASON = "its review group "
+
+
+def reduces_coverage(reason: str) -> bool:
+    """Whether a file skipped for this reason counts as not reviewed in the verdict."""
+    return reason == OVER_BUDGET or reason.startswith(GROUP_REASON)
+
+
+@dataclass(frozen=True)
+class PackGroup:
+    """One group of a large PR reviewed in groups: the files whose diff its pack shows.
+
+    `windows` holds the files shown in part, a huge file split by hunks: path to the hunks
+    shown (start, end) and which part of how many this is.
+    """
+
+    number: int
+    total: int
+    label: str
+    files: frozenset[str]
+    windows: dict[str, tuple[int, int, int, int]] = field(default_factory=dict)
+
+    def part_of(self, diff_file: DiffFile) -> DiffFile:
+        """The file as this group shows it: the window's hunks only, for a split file."""
+        window = self.windows.get(diff_file.path)
+        if window is None:
+            return diff_file
+        start, end, _part, _parts = window
+        return replace(diff_file, hunks=diff_file.hunks[start:end])
 
 
 def skip_reason(diff_file: DiffFile) -> str | None:
@@ -178,6 +210,33 @@ def _trusted_sections(
     return sections
 
 
+def _part_note(group: PackGroup, path: str) -> str:
+    window = group.windows.get(path)
+    if window is None:
+        return ""
+    _start, _end, part, parts = window
+    return f" [shown in part: part {part} of {parts}]"
+
+
+def _group_section(group: PackGroup) -> list[str]:
+    label = " ".join(group.label.split())[:120] or "related files"
+    lines = [
+        "<review_group>",
+        f"This PR is too large to review in one pass, so it is reviewed in {group.total} groups "
+        f"of related files. This is group {group.number} of {group.total}: {label}. Review only "
+        f'the files whose diff is shown below. Files marked "[{OTHER_GROUP}]" are reviewed '
+        "separately: use their names for context, but do not report on them.",
+    ]
+    if group.windows:
+        lines.append(
+            "A file marked as shown in part is too large for one group: only some of its hunks "
+            "are shown here, and the other parts are reviewed in other groups. Report only on "
+            "the lines shown."
+        )
+    lines.append("</review_group>")
+    return lines
+
+
 @dataclass(frozen=True)
 class PackExtras:
     """Context beyond the PR itself: the reviewer's rules, then what the repository says."""
@@ -204,12 +263,17 @@ def build_context_pack(
     *,
     max_chars: int = 400_000,
     review_only: frozenset[str] | None = None,
+    group: PackGroup | None = None,
 ) -> ContextPack:
     """The pack, in two parts: what the reviewer wrote (trusted), then what the repository and
     the PR author wrote (data). The order never changes, so the bytes stay cacheable.
 
     With `review_only`, only those files' diffs and code are included: a re-review after new
     commits. The other files are still listed, marked as reviewed earlier.
+
+    With `group`, only that group's diffs and code are included, every one of them (the
+    grouping kept each group within the budget, so nothing is left out as over budget); the
+    other reviewable files are listed, marked as reviewed in another group.
     """
     extras = extras or PackExtras()
     repo_instructions = extras.repo_instructions
@@ -217,13 +281,17 @@ def build_context_pack(
     rules = extras.conventions
     call_sites = extras.call_sites
     reviewable, skipped, carried = _sort_files(files, review_only)
+    elsewhere: set[str] = set()
+    if group is not None:
+        elsewhere = {f.path for f in reviewable if f.path not in group.files}
+        reviewable = [group.part_of(f) for f in reviewable if f.path in group.files]
 
     diffs: list[str] = []
     included: list[DiffFile] = []
     used = 0
     for diff_file in reviewable:
         rendered = render_file_diff(diff_file)
-        if used + len(rendered) > max_chars:
+        if used + len(rendered) > max_chars and group is None:
             skipped[diff_file.path] = OVER_BUDGET
             continue
         diffs.append(rendered)
@@ -245,6 +313,8 @@ def build_context_pack(
         f"- {f.path} ({f.status.value}, +{f.additions} -{f.deletions})"
         + (f" [not reviewed: {skipped[f.path]}]" if f.path in skipped else "")
         + (f" [{CARRIED}]" if f.path in carried else "")
+        + (f" [{OTHER_GROUP}]" if f.path in elsewhere else "")
+        + (_part_note(group, f.path) if group is not None else "")
         for f in files
     ]
     guidance = assign(
@@ -281,6 +351,8 @@ def build_context_pack(
             "them unless a shown change breaks them.",
             "</re_review>",
         ]
+    if group is not None:
+        sections += _group_section(group)
     sections += [
         "<changed_files>",
         *file_list,

@@ -122,6 +122,18 @@ WRITER_SCHEMA = _strict_object(
 
 VERDICT_REASON_SCHEMA = _strict_object({"reason": _STRING})
 
+# Groups of files to review together (pipeline.grouping), by the index of each file in the list.
+GROUPING_SCHEMA = _strict_object(
+    {
+        "file_groups": {
+            "type": "array",
+            "items": _strict_object(
+                {"label": _STRING, "files": {"type": "array", "items": _INTEGER}}
+            ),
+        }
+    }
+)
+
 PLAN_SCHEMA = _strict_object(
     {
         "summary": _STRING,

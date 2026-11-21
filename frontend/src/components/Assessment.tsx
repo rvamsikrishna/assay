@@ -9,6 +9,7 @@ import { SeverityBadge } from "./Badges";
 import { FindingCard } from "./FindingCard";
 import { Icon } from "./Icon";
 import { ReviewPlan } from "./ReviewPlan";
+import { RunGroupList } from "./RunGroups";
 
 function AdjustButton({
   agent,
@@ -376,6 +377,7 @@ export function Assessment({ detail, onChanged, onShowInDiff, jumpTo = null }: P
                 kept the results for {detail.done_run.incremental.unchanged_count} unchanged file(s).
               </p>
             )}
+            {detail.done_run.groups && detail.done_run.groups.groups.length > 0 && <RunGroupList groups={detail.done_run.groups} />}
             {detail.context_used.checklists_used.length > 0 && (
               <p className="small" data-testid="checklists-used">
                 Checklists used: {detail.context_used.checklists_used.join(", ")}

@@ -26,6 +26,9 @@ export interface RunView {
     /** The review effort's extra calls: a plan, and second rounds for this many agents. */
     plan?: boolean;
     second_rounds?: number;
+    /** A large PR reviewed in groups: how many, and whether a small model call groups the files. */
+    groups?: number;
+    grouping?: boolean;
   } | null;
   cost_cap?: number | null;
   /** The run stopped calling models because it reached its cap. */
@@ -34,6 +37,8 @@ export interface RunView {
   incremental?: { baseline_run_id: number; changed: string[]; unchanged_count: number } | null;
   /** Findings compared with the analysis before: counts. */
   tracking?: { new: number; still_open: number; fixed: number; rechecked: number } | null;
+  /** A large PR reviewed in groups of related files; null when it fit one review. */
+  groups?: RunGroups | null;
   created_at: string | null;
   finished_at: string | null;
   /** Every stage in order, with its state and times; stages run before times were kept have none. */
@@ -528,6 +533,19 @@ export interface CallSite {
   hits: { path: string; line: number; text: string }[];
 }
 
+/** The groups a large PR was reviewed in (src/assay/pipeline/grouping.py). Labels may be model text. */
+export interface RunGroups {
+  /** "rules" or "model": who chose the groups. */
+  method: string;
+  reason: string;
+  groups: {
+    label: string;
+    files: string[];
+    /** A part of one file too large for a group: which part of how many. */
+    part: { part: number; parts: number } | null;
+  }[];
+}
+
 export interface AgentView {
   slug: string;
   /** Can be added to or removed from this PR (registry agents except the required ones). */
@@ -549,6 +567,8 @@ export interface AgentView {
   files_carried: string[];
   carried_from_run_id: number | null;
   cost_usd: number;
+  /** A large PR reviewed in groups: groups this agent has finished, of how many. */
+  group_progress?: { done: number; total: number } | null;
 }
 
 export interface ActivityLine {

@@ -18,7 +18,7 @@ from sqlalchemy.orm import Session
 
 from assay.agent_registry import load_agents
 from assay.analysis.call_sites import TOO_COMMON, find_call_sites
-from assay.analysis.context_pack import OVER_BUDGET
+from assay.analysis.context_pack import reduces_coverage
 from assay.analysis.risk import risk_score
 from assay.analysis.secret_scan import mask_secrets
 from assay.analysis.signals import compute_signals
@@ -66,6 +66,7 @@ from assay.pipeline.common import (
     run_effort,
 )
 from assay.pipeline.diagram import stage_diagram
+from assay.pipeline.grouping import estimate_groups
 from assay.pipeline.incremental import IncrementalPlan, record_changes
 from assay.pipeline.merge import stage_merge
 from assay.pipeline.planning import stage_plan
@@ -242,7 +243,11 @@ def _waits_for_approval(services: Services, run_id: int) -> bool:
         agents, view.repo_id, reviewable_files(view.files), signals, overrides, linked
     )
     plan = IncrementalPlan.from_json(incremental)
-    pack = context_pack_for(services, view, plan.review_only if plan else None)
+    scope = plan.review_only if plan else None
+    pack = context_pack_for(services, view, scope)
+    # A large PR is reviewed in groups (pipeline.grouping): the rules' groups, as the model's
+    # grouping is not known before it is asked.
+    group_chars, grouping_call = estimate_groups(services, view, scope)
     settings = services.settings
     slugs = [d.slug for d in decided if d.run] + [a.slug for a in candidates]
     under_review = [
@@ -258,6 +263,8 @@ def _waits_for_approval(services: Services, run_id: int) -> bool:
         max_relocations=MAX_RELOCATIONS,
         plan=plan_decision(level, under_review)[0],
         second_rounds=sum(rounds_for(level, s) - 1 for s in slugs if s != PR_AGENT_SLUG),
+        group_chars=group_chars or None,
+        grouping_call=grouping_call,
     )
     waits = ask_above is not None and guess.usd > float(ask_above)
     with session_scope(services.sessions) as session:
@@ -889,9 +896,13 @@ def stage_verdict(services: Services, run_id: int) -> None:
 
 
 def agent_facts(agent: AgentRun) -> AgentFacts:
-    """Verdict inputs for an agent run. Only over-budget skips reduce coverage."""
+    """Verdict inputs for an agent run. Only files left out for size (over budget) or because
+    their review group failed or was not run reduce coverage; secret, binary and generated
+    files are never reviewed by design."""
     over_budget = {
-        s["path"]: s["reason"] for s in agent.files_skipped if s.get("reason") == OVER_BUDGET
+        s["path"]: s["reason"]
+        for s in agent.files_skipped
+        if reduces_coverage(str(s.get("reason", "")))
     }
     return AgentFacts(
         slug=agent.agent_slug,

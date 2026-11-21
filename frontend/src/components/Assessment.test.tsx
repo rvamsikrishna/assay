@@ -30,6 +30,30 @@ describe("Assessment", () => {
     expect(screen.getByTestId("checklists-used")).toHaveTextContent("Checklists used: Python, SQL");
   });
 
+  it("lists the groups a large PR was reviewed in", async () => {
+    const user = userEvent.setup();
+    const detail = makeDetail();
+    const groups = {
+      method: "model",
+      reason: "grouped by the model",
+      groups: [
+        { label: "Payments", files: ["pay/a.py", "pay/test_a.py"], part: null },
+        { label: "web/", files: ["web/v.ts"], part: null },
+      ],
+    };
+    render(<Assessment detail={{ ...detail, done_run: detail.done_run && { ...detail.done_run, groups } }} onChanged={vi.fn()} onShowInDiff={vi.fn()} />);
+    const list = screen.getByTestId("run-groups");
+    expect(list).toHaveTextContent("Reviewed in 2 groups · too large for one review, so grouped by a small model");
+    await user.click(screen.getByText("Reviewed in 2 groups"));
+    expect(within(list).getByText("pay/a.py, pay/test_a.py")).toBeInTheDocument();
+    expect(within(list).getByText("1 file")).toBeInTheDocument();
+  });
+
+  it("has no group list for a PR reviewed in one go", () => {
+    render(<Assessment detail={makeDetail()} onChanged={vi.fn()} onShowInDiff={vi.fn()} />);
+    expect(screen.queryByTestId("run-groups")).toBeNull();
+  });
+
   it("leaves out the checklists line when none were used", () => {
     const detail = makeDetail();
     render(

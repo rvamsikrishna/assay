@@ -350,6 +350,10 @@ class Scenario:
     # Later rounds (review.effort), by agent; otherwise the agent repeats its first answer.
     round_two_replies: dict[str, Reply] = field(default_factory=dict)
     plan_reply: Reply | None = None
+    # The pack budget (Settings.max_context_chars); small values make the PR reviewed in groups.
+    max_context_chars: int = 400_000
+    # The small model's grouping of files (pipeline.grouping); by default, one group per folder.
+    grouping_reply: Reply | None = None
 
 
 class Harness:
@@ -390,6 +394,7 @@ class Harness:
             data_dir=tmp_path / "data",
             max_concurrent_llm_calls=2,
             default_repo_effort=self.scenario.effort,
+            max_context_chars=self.scenario.max_context_chars,
         )
         settings.ensure_dirs()
         engine = make_engine(settings.db_path)
@@ -430,6 +435,8 @@ class Harness:
             return self.agent_reply(body)
         if "decisions" in properties:
             return self.scenario.triage_reply or self.triage(body)
+        if "file_groups" in properties:
+            return self.scenario.grouping_reply or self.grouping(body)
         if "groups" in properties:
             return self.scenario.merge_reply or self.merge(body)
         if "risks" in properties:
@@ -545,6 +552,17 @@ class Harness:
         return Reply.json(
             {"summary": "The risk is in the query.", "risks": risks}, cache_write=5000
         )
+
+    def grouping(self, body: dict[str, Any]) -> Reply:
+        """One group per folder of the listed files, by their index."""
+        folders: dict[str, list[int]] = {}
+        for line in body["messages"][0]["content"].splitlines():
+            if match := re.match(r"\[(\d+)\] (\S+)", line):
+                folders.setdefault(match.group(2).rpartition("/")[0], []).append(
+                    int(match.group(1))
+                )
+        groups = [{"label": f"{f or 'root'} files", "files": i} for f, i in folders.items()]
+        return Reply.json({"file_groups": groups}, model="claude-haiku-5-5")
 
     def agent_requests(self, round_number: int = 1) -> dict[str, dict[str, Any]]:
         """The first request each specialist agent was sent in a round, by slug."""

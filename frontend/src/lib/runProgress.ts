@@ -167,6 +167,19 @@ export function formatElapsed(seconds: number | null): string {
   return `${String(Math.floor(minutes / 60))}h ${String(minutes % 60).padStart(2, "0")}m`;
 }
 
+/** An agent's progress through a large PR's groups, such as "3 of 5 groups"; null without groups. */
+export function groupProgressLabel(progress: { done: number; total: number } | null | undefined): string | null {
+  if (!progress || progress.total < 1) return null;
+  return `${String(Math.min(progress.done, progress.total))} of ${String(progress.total)} groups`;
+}
+
+/** "Reviewed in 5 groups"; null when the run was reviewed in one go. */
+export function groupsSummary(groups: { groups: unknown[] } | null | undefined): string | null {
+  const count = groups?.groups.length ?? 0;
+  if (count === 0) return null;
+  return count === 1 ? "Reviewed in 1 group" : `Reviewed in ${String(count)} groups`;
+}
+
 export interface AgentCounts {
   running: number;
   queued: number;

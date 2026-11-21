@@ -72,7 +72,9 @@ Backend, `src/assay/`:
   `api.py` + `*_api.py` (routes), `views.py` (JSON shapes; keep in step with `frontend/src/types.ts`).
 - `pipeline/`: the analysis stages (`analysis.py`: ingest, triage, review, explain, anchor,
   merge, track, rules, verify, diagram, verdict), `specialists.py`, `merge.py`, `verify.py`,
-  `incremental.py`, `tracking.py`, `drafts.py`, `draft_carry.py`, `budget.py`, `trial.py`.
+  `incremental.py`, `tracking.py`, `drafts.py`, `draft_carry.py`, `budget.py`, `trial.py`,
+  `grouping.py` (large PRs: related-file groups, by rules then one small-model call if needed;
+  stored in `run.config["groups"]`, each agent's group results on `AgentRun.group_results`).
 - `review/`: prompts, JSON schemas, agents and categories (the nine headings), anchoring,
   strictness, verdict. `analysis/`: context pack, signals, risk, secret scan, call sites, CI.
 - `review/checklists/`: language checklists vendored from alibaba/open-code-review (see NOTICE), path matching, `.opencodereview/rule.json`.

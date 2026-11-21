@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 from assay.analysis.context_pack import (
     ContextPack,
     PackExtras,
+    PackGroup,
     PrDescription,
     build_context_pack,
 )
@@ -135,7 +136,10 @@ def knowledge_for(session: Session, repo_id: int) -> list[str]:
 
 
 def context_pack_for(
-    services: Services, view: SnapshotView, review_only: frozenset[str] | None = None
+    services: Services,
+    view: SnapshotView,
+    review_only: frozenset[str] | None = None,
+    group: PackGroup | None = None,
 ) -> ContextPack:
     mirror = local_mirror(services, view)
     with services.sessions() as session:
@@ -169,6 +173,7 @@ def context_pack_for(
         ),
         max_chars=services.settings.max_context_chars,
         review_only=review_only,
+        group=group,
     )
 
 

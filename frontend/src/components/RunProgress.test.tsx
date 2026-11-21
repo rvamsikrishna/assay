@@ -137,6 +137,39 @@ describe("RunProgress while running", () => {
   });
 });
 
+const GROUPS = {
+  method: "rules",
+  reason: "grouped by related files and folders",
+  groups: [
+    { label: "api/", files: ["api/a.py", "api/b.py"], part: null },
+    { label: "core/engine.py (part 1 of 2)", files: ["core/engine.py"], part: { part: 1, parts: 2 } },
+  ],
+};
+
+describe("RunProgress for a large PR reviewed in groups", () => {
+  it("shows each agent's groups and the list of groups while running", async () => {
+    const user = userEvent.setup();
+    const agents = [live({ status: "running", finished_at: null, group_progress: { done: 1, total: 2 } }), live({ slug: "api", name: "API" })];
+    render(<RunProgress run={run({ groups: GROUPS })} agents={agents} />);
+    expect(screen.getByTestId("group-progress-security")).toHaveTextContent("1 of 2 groups");
+    expect(screen.queryByTestId("group-progress-api")).toBeNull();
+    const list = screen.getByTestId("run-groups");
+    expect(list).toHaveTextContent("Reviewed in 2 groups · too large for one review, so grouped by related files and folders");
+    await user.click(screen.getByText("Reviewed in 2 groups"));
+    const items = within(screen.getByRole("list", { name: "Review groups" })).getAllByRole("listitem");
+    expect(items[0]).toHaveTextContent("api/ 2 filesapi/a.py, api/b.py");
+    expect(items[1]).toHaveTextContent("core/engine.py (part 1 of 2) part 1 of 2core/engine.py");
+  });
+
+  it("says it in the summary afterwards, leaving the list to the checks", () => {
+    const finished = run({ status: "done", stage: "verdict", finished_at: "2026-11-21T10:02:05+00:00", progress: null, groups: GROUPS });
+    render(<RunProgress run={finished} agents={[live({ group_progress: { done: 2, total: 2 } })]} />);
+    expect(screen.getByText("How this run went").closest("details")).toHaveTextContent("2m 05s · 1 agent ran · Reviewed in 2 groups");
+    expect(screen.queryByTestId("run-groups")).toBeNull();
+    expect(screen.getByTestId("group-progress-security")).toHaveTextContent("2 of 2 groups");
+  });
+});
+
 describe("RunProgress after the run", () => {
   it("stays as a closed summary of how the run went", async () => {
     const user = userEvent.setup();
