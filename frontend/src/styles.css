@@ -1044,7 +1044,8 @@ details.run-progress > summary .run-progress-meta, details.run-progress > summar
 .status-chip.status-partial { background: var(--warn-weak); color: var(--warn); }
 .status-chip.status-failed, .status-chip.status-refused { background: var(--error-weak); color: var(--error); }
 .status-chip.status-queued, .status-chip.status-skipped, .status-chip.status-stopped { color: var(--text-3); }
-.run-agents th[scope="row"] { font-weight: 600; text-align: left; white-space: nowrap; }
+.run-agents th[scope="row"] { position: static; height: 52px; padding: var(--sp-4) var(--sp-5); background: transparent; color: var(--text); font-size: inherit; font-weight: 600; text-align: left; white-space: nowrap; }
+.run-agents td.mono, .run-agents td.num { white-space: nowrap; }
 .run-agents tr.is-running { box-shadow: inset 2px 0 0 var(--info); }
 .run-now { gap: var(--sp-3); justify-content: space-between; }
 .run-now-text { color: var(--text-2); }
