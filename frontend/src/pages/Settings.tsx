@@ -361,6 +361,25 @@ export function RepoSettings({ repoId, version }: { repoId: number; version: num
         </div>
       </section>
       <section>
+        <h3>Language checklists</h3>
+        <label>
+          <input
+            type="checkbox"
+            checked={data.checklists}
+            onChange={(e) => {
+              contextApi.setChecklists(repoId, e.target.checked).then(repo.reload, (err: unknown) => {
+                setStatus(errorMessage(err));
+              });
+            }}
+          />{" "}
+          Use language checklists
+        </label>
+        <p className="muted small">
+          Reviewers get a short checklist for each kind of file in the PR, such as Python, SQL or TypeScript, to help
+          them be precise. Rules in the repository's .opencodereview/rule.json apply either way.
+        </p>
+      </section>
+      <section>
         <h3>Notes for this repository</h3>
         <NotesEditor notes={data.notes} repoId={repoId} onChanged={repo.reload} />
       </section>

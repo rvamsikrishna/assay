@@ -27,6 +27,19 @@ describe("Assessment", () => {
     expect(design.getByText("Triage:")).toBeInTheDocument();
     expect(design.getByText(/renames only/)).toBeInTheDocument();
     expect(within(screen.getByTestId("agent-database")).getByText("Rule:")).toBeInTheDocument();
+    expect(screen.getByTestId("checklists-used")).toHaveTextContent("Checklists used: Python, SQL");
+  });
+
+  it("leaves out the checklists line when none were used", () => {
+    const detail = makeDetail();
+    render(
+      <Assessment
+        detail={{ ...detail, context_used: { ...detail.context_used, checklists_used: [] } }}
+        onChanged={vi.fn()}
+        onShowInDiff={vi.fn()}
+      />,
+    );
+    expect(screen.queryByTestId("checklists-used")).toBeNull();
   });
 
   it("lists findings hidden by your rules apart", async () => {

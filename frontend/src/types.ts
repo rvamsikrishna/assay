@@ -531,7 +531,7 @@ export interface PrDetail {
   risk: { reason: string; points: number }[];
   repo_id: number;
   /** Context the finished review had beyond the PR itself. */
-  context_used: { conventions_read: string[]; knowledge_notes: number };
+  context_used: { conventions_read: string[]; knowledge_notes: number; checklists_used: string[] };
   /** The flow diagram of the latest analysis; null before one was drawn. */
   diagram?: DiagramView | null;
   explanation: {
@@ -692,6 +692,7 @@ export interface RepoDetail {
   instructions: string;
   strictness: StrictnessLevel["name"];
   strictness_levels: StrictnessLevel[];
+  checklists: boolean;
   notes: Note[];
 }
 

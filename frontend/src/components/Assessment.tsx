@@ -373,6 +373,11 @@ export function Assessment({ detail, onChanged, onShowInDiff, jumpTo = null }: P
                 kept the results for {detail.done_run.incremental.unchanged_count} unchanged file(s).
               </p>
             )}
+            {detail.context_used.checklists_used.length > 0 && (
+              <p className="small" data-testid="checklists-used">
+                Checklists used: {detail.context_used.checklists_used.join(", ")}
+              </p>
+            )}
             {pending && (
               <p className="notice notice-info" data-testid="overrides-pending">
                 <span>Your changes to the checks apply from the next analysis.</span>

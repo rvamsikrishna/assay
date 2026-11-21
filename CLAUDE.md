@@ -75,6 +75,7 @@ Backend, `src/assay/`:
   `incremental.py`, `tracking.py`, `drafts.py`, `draft_carry.py`, `budget.py`, `trial.py`.
 - `review/`: prompts, JSON schemas, agents and categories (the nine headings), anchoring,
   strictness, verdict. `analysis/`: context pack, signals, risk, secret scan, call sites, CI.
+- `review/checklists/`: language checklists vendored from alibaba/open-code-review (see NOTICE), path matching, `.opencodereview/rule.json`.
 - `github/`: REST client with ETag cache, reader, CI, `posting.py` (the only code that uses the
   write token; builds the exact review that the preview shows). `git/`: mirrors, diff parsing.
 - `llm/`: gateway (masking, caching, cost logging), `claude_code.py`, `tool_server.py` (local

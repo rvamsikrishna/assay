@@ -20,6 +20,7 @@ const REPO: RepoDetail = {
     { ...LEVEL, name: "strict", label: "Strict", description: "Everything." },
     { ...LEVEL, name: "relaxed", label: "Relaxed", description: "Medium and above.", min_severity: "medium" },
   ],
+  checklists: true,
   notes: [note],
 };
 
@@ -114,6 +115,17 @@ describe("Settings", () => {
     expect(within(group).getByRole("radio", { name: /Strict/ })).toBeChecked();
     await user.click(within(group).getByRole("radio", { name: /Relaxed/ }));
     expect(set).toHaveBeenCalledWith(7, "relaxed");
+  });
+
+  it("turns the language checklists off for the repository", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(contextApi, "repo").mockResolvedValue(REPO);
+    const set = vi.spyOn(contextApi, "setChecklists").mockResolvedValue({});
+    render(<RepoSettings repoId={7} version={0} />);
+    const box = await screen.findByRole("checkbox", { name: "Use language checklists" });
+    expect(box).toBeChecked();
+    await user.click(box);
+    expect(set).toHaveBeenCalledWith(7, false);
   });
 });
 

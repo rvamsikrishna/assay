@@ -213,6 +213,30 @@ def save_model_choices(session: Session, choices: dict[str, str | None]) -> dict
     return saved
 
 
+CHECKLISTS_KEY: Final = "checklists"
+
+
+def checklists_enabled(session: Session, repo_id: int) -> bool:
+    """Whether reviews of this repository use the language checklists; on unless turned off."""
+    row = session.get(AppSetting, CHECKLISTS_KEY)
+    off = row.value.get("off_repos", []) if row is not None else []
+    return not (isinstance(off, list) and repo_id in off)
+
+
+def save_checklists_enabled(session: Session, repo_id: int, enabled: bool) -> bool:
+    row = session.get(AppSetting, CHECKLISTS_KEY)
+    current = row.value.get("off_repos", []) if row is not None else []
+    off = sorted({int(r) for r in current if isinstance(r, int)} - {repo_id})
+    if not enabled:
+        off = sorted([*off, repo_id])
+    if row is None:
+        session.add(AppSetting(key=CHECKLISTS_KEY, value={"off_repos": off}))
+    else:
+        row.value = {**row.value, "off_repos": off}
+    session.flush()
+    return enabled
+
+
 PROBING_KEY: Final = "probing"
 DEFAULT_PROBE_BACKEND: Final = "docker"
 
