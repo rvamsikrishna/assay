@@ -22,6 +22,8 @@ from assay.intake import take_in
 from assay.pipeline.analysis import ANALYSE_JOB, run_analysis
 from assay.pipeline.drafts import GENERATE_JOB, generate_drafts
 from assay.pipeline.trial import TRIAL_JOB, run_trial
+from assay.probe.planner import PROBE_INTERPRET_JOB, PROBE_SUGGEST_JOB, interpret, suggest
+from assay.probe.service import PROBE_RUN_JOB, queue_reruns, run_probe
 from assay.services import Services
 from assay.updates import CHECK_JOB, run_check_job
 
@@ -38,12 +40,23 @@ def _check(services: Services, payload: dict[str, Any]) -> None:
         take_in(services)
 
 
+def _analyse(services: Services, payload: dict[str, Any]) -> None:
+    """Analyse; once done, run the PR's probes again at the new head (assay.probe.service)."""
+    run_analysis(services, int(payload["run_id"]))
+    queue_reruns(services, int(payload["run_id"]))
+
+
 DEFAULT_HANDLERS: dict[str, Handler] = {
-    ANALYSE_JOB: lambda services, payload: run_analysis(services, int(payload["run_id"])),
+    ANALYSE_JOB: _analyse,
     GENERATE_JOB: lambda services, payload: generate_drafts(services, int(payload["run_id"])),
     CHAT_JOB: lambda services, payload: answer(services, int(payload["conversation_id"])),
     TRIAL_JOB: lambda services, payload: run_trial(services, int(payload["trial_id"])),
     CHECK_JOB: _check,
+    PROBE_RUN_JOB: lambda services, payload: run_probe(services, int(payload["run_id"])),
+    PROBE_SUGGEST_JOB: lambda services, payload: suggest(services, int(payload["target_id"])),
+    PROBE_INTERPRET_JOB: lambda services, payload: interpret(
+        services, int(payload["target_id"]), str(payload["text"])
+    ),
 }
 
 

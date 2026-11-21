@@ -4,6 +4,7 @@ import { beforeAll, describe, expect, it, vi } from "vitest";
 
 import { anchorLabel, kindLabel, layoutDiagram, NODE_WIDTH, worstSeverity } from "../lib/diagram";
 import { toFlow } from "../lib/flow";
+import { makeProbeResult, makeProbeRun } from "../test-fixtures";
 import type { DiagramEdge, DiagramNode, DiagramView } from "../types";
 import { DiagramTab } from "./DiagramTab";
 
@@ -131,5 +132,41 @@ describe("DiagramTab", () => {
     expect(screen.getByText("No flow to draw: A rename only..")).toBeInTheDocument();
     rerender(<DiagramTab diagram={{ ...DIAGRAM, applicable: false, reason: "", nodes: [] }} onOpen={vi.fn()} />);
     expect(screen.getByText("No flow to draw: nothing to show.")).toBeInTheDocument();
+  });
+
+  it("follows a probe run over the diagram", async () => {
+    const user = userEvent.setup();
+    const onStep = vi.fn();
+    const onBack = vi.fn();
+    const onClose = vi.fn();
+    const steps = [
+      { kind: "call" as const, path: "api.py", line: 4, function: "route", depth: 0, values: { request: "<req>" } },
+      { kind: "call" as const, path: "lib/util.py", line: 1, function: "util", depth: 1, values: {} },
+      { kind: "return" as const, path: "lib/util.py", line: 2, function: "util", depth: 1, values: {}, value: "1" },
+      { kind: "line" as const, path: "api.py", line: 5, function: "route", depth: 0, values: { sort: "'id'" } },
+    ];
+    const run = makeProbeRun({
+      result: makeProbeResult({ trace: { steps, truncated: false, collapsed: [] }, has_trace: true, calls: [{ stub: "table", call: "table.select()" }] }),
+    });
+    render(
+      <DiagramTab diagram={DIAGRAM} onOpen={vi.fn()} replay={{ run, step: 1, onStep, onBack, onClose }} />,
+    );
+    const bar = screen.getByRole("region", { name: "Probe replay" });
+    expect(within(bar).getByText("Step 2 of 4: util()")).toBeInTheDocument();
+    expect(within(bar).getByText("In code outside the diagram")).toBeInTheDocument();
+    expect(within(bar).getByText("Also reached, outside the diagram: util (lib/util.py:1)")).toBeInTheDocument();
+    const route = await screen.findByTestId("flow-node-route");
+    expect(route).toHaveClass("flow-replay-now"); // util runs inside it
+    expect(route).toHaveTextContent("1");
+    expect(screen.getByTestId("flow-node-old")).toHaveClass("flow-replay-idle");
+    expect(screen.getByTestId("flow-node-table")).toHaveTextContent("stubbed: table.select()");
+    await user.click(within(bar).getByRole("button", { name: "Next" }));
+    expect(onStep).toHaveBeenCalledWith(2);
+    await user.click(within(bar).getByRole("button", { name: "Next call" }));
+    expect(onStep).toHaveBeenLastCalledWith(2);
+    await user.click(within(bar).getByRole("button", { name: "Back to the code" }));
+    expect(onBack).toHaveBeenCalled();
+    await user.click(within(bar).getByRole("button", { name: "Stop following" }));
+    expect(onClose).toHaveBeenCalled();
   });
 });

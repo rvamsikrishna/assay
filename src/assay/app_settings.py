@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Collection
 from dataclasses import asdict, dataclass
 from typing import Any, Final
 
@@ -210,3 +211,25 @@ def save_model_choices(session: Session, choices: dict[str, str | None]) -> dict
         row.value = saved
     session.flush()
     return saved
+
+
+PROBING_KEY: Final = "probing"
+DEFAULT_PROBE_BACKEND: Final = "docker"
+
+
+def probing_backend(session: Session) -> str:
+    """The sandbox probes run in (assay.probe.plugins): Docker unless you chose a plugin."""
+    row = session.get(AppSetting, PROBING_KEY)
+    return str(row.value.get("backend", DEFAULT_PROBE_BACKEND)) if row else DEFAULT_PROBE_BACKEND
+
+
+def save_probing_backend(session: Session, backend: str, known: Collection[str]) -> str:
+    if backend not in known:
+        raise SettingsError(f"There is no sandbox named {backend!r}.")
+    row = session.get(AppSetting, PROBING_KEY)
+    if row is None:
+        session.add(AppSetting(key=PROBING_KEY, value={"backend": backend}))
+    else:
+        row.value = {**row.value, "backend": backend}
+    session.flush()
+    return backend

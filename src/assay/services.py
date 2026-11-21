@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import threading
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from sqlalchemy.orm import Session, sessionmaker
@@ -18,6 +18,7 @@ from assay.git.runner import token_auth_env
 from assay.github.rest import EtagCache, GitHubRest
 from assay.llm.claude_code import ClaudeCode
 from assay.llm.gateway import LlmGateway, make_anthropic_client
+from assay.probe.plugins import ProbeRegistry, discover
 
 
 class ChangeFeed:
@@ -70,6 +71,8 @@ class Services:
     events: ChangeFeed
     # Owners with a GitHub token stored (assay.secrets), for automatic intake.
     github_owners: Callable[[], list[str]] = secrets.github_owners
+    # Language adapters and sandboxes for probing: built in, plus installed plugins.
+    probing: ProbeRegistry = field(default_factory=discover)
 
     def model(self, role: str) -> str:
         """The model for a role: the user's choice in the app, else the default from settings.

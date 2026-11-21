@@ -958,3 +958,56 @@ tr.inline-row .annot { margin: var(--sp-2) 0; }
   .key-hint { display: none; }
   .next-up .label { width: auto; }
 }
+
+/* Probing (PLAN.md section 6). */
+.probe-layout { align-items: flex-start; }
+.probe-functions { padding: var(--sp-5); gap: var(--sp-5); position: sticky; top: calc(var(--topbar-h) + var(--tabbar-h) + var(--sp-4)); max-height: calc(100vh - var(--topbar-h) - var(--tabbar-h) - var(--sp-8)); overflow-y: auto; }
+.probe-functions ul { margin: 0; padding: 0; list-style: none; gap: var(--sp-1); }
+.probe-function { display: flex; flex-direction: column; align-items: flex-start; gap: 1px; width: 100%; padding: var(--sp-3) var(--sp-4); border: 1px solid transparent; border-radius: var(--radius); background: transparent; color: var(--text); text-align: left; cursor: pointer; }
+.probe-function:hover:not(:disabled) { background: var(--surface-2); }
+.probe-function.is-selected { border-color: var(--accent); background: var(--accent-weak); }
+.probe-function:disabled { color: var(--text-3); cursor: not-allowed; }
+.probe-name { margin: 0; font-size: var(--fs-16); }
+.probe-callers, .probe-calls, .probe-stack, .probe-steps { margin: 0; padding-left: var(--sp-6); }
+.probe-callers li, .probe-calls li { word-break: break-all; }
+.probe-words .input { min-width: 240px; }
+.probe-card { gap: var(--sp-4); }
+.probe-call { display: block; padding: var(--sp-3) var(--sp-4); border-radius: var(--radius-sm); background: var(--surface-2); word-break: break-all; white-space: pre-wrap; }
+.probe-result { gap: var(--sp-4); padding-top: var(--sp-4); border-top: 1px solid var(--border); }
+.probe-reasons { margin: 0; padding-left: var(--sp-6); color: var(--error); }
+.probe-value { max-height: 240px; white-space: pre-wrap; word-break: break-word; }
+.probe-log { max-height: 320px; overflow-y: auto; white-space: pre-wrap; }
+.probe-editor { gap: var(--sp-5); }
+.probe-editor fieldset { margin: 0; padding: 0; border: 0; gap: var(--sp-3); }
+.probe-stub-row { display: grid; grid-template-columns: minmax(180px, 2fr) auto minmax(140px, 2fr) auto; gap: var(--sp-3); align-items: center; }
+.probe-stub-row .btn { justify-self: start; }
+.probe-replay { gap: var(--sp-5); border-color: var(--accent); }
+.probe-replay-controls input[type="range"] { min-width: 160px; }
+.probe-replay-body { display: grid; grid-template-columns: minmax(0, 3fr) minmax(220px, 1fr); gap: var(--sp-6); align-items: start; }
+.probe-code { margin: 0; padding: var(--sp-3) 0 var(--sp-3) calc(var(--sp-9) + var(--sp-4)); border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); font-size: var(--fs-13); line-height: var(--lh-code); overflow-x: auto; }
+.probe-code li { padding-right: var(--sp-5); white-space: pre; color: var(--text-2); }
+.probe-code li::marker { color: var(--text-3); font-size: var(--fs-12); }
+.probe-code li.is-current { background: var(--diff-selected-bg); color: var(--text); box-shadow: inset 3px 0 0 var(--diff-selected-edge); }
+.probe-code li.step-exception { background: var(--error-weak); box-shadow: inset 3px 0 0 var(--error); }
+.probe-code-note { margin-left: var(--sp-6); padding: 0 var(--sp-3); border-radius: var(--radius-sm); background: var(--surface-2); color: var(--text); font-size: var(--fs-12); white-space: pre; }
+.probe-locals th { padding-right: var(--sp-4); color: var(--text-3); font-weight: 500; text-align: left; vertical-align: top; }
+.probe-locals td { word-break: break-all; }
+.probe-locals tr.is-changed td { color: var(--accent); font-weight: 600; }
+.probe-steps { max-height: 320px; overflow-y: auto; list-style: none; padding-left: 0; }
+.probe-steps .linkbtn.is-current { font-weight: 700; text-decoration: underline; }
+.probing-form .check { align-items: flex-start; }
+.diagram-replay { gap: var(--sp-4); border-color: var(--accent); }
+.flow-card { position: relative; }
+.flow-replay-idle { opacity: .45; }
+.flow-replay-ran { box-shadow: 0 0 0 2px var(--accent-weak); }
+.flow-replay-now { box-shadow: 0 0 0 4px var(--accent); }
+.flow-order { position: absolute; top: -10px; right: -10px; display: inline-flex; align-items: center; justify-content: center; min-width: 22px; height: 22px; padding: 0 6px; border-radius: var(--radius-pill); background: var(--accent); color: var(--on-accent); font: 700 var(--fs-12)/1 var(--font-ui); }
+.flow-stubbed { margin-top: var(--sp-2); color: var(--warn); word-break: break-all; }
+.react-flow__edge.flow-replay-idle { opacity: .35; }
+.react-flow__edge.flow-replay-ran .react-flow__edge-path { stroke: var(--accent); stroke-width: 2px; }
+@media (max-width: 900px) {
+  .probe-replay-body { grid-template-columns: 1fr; }
+  .probe-stub-row { grid-template-columns: 1fr; }
+  .probe-functions { position: static; max-height: none; }
+}
+.probing-repos { margin: 0; padding: 0; list-style: none; }

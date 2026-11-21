@@ -230,6 +230,72 @@ def diagram_graph() -> dict[str, Any]:
     }
 
 
+# A request object the probed list_orders can read its sort parameter from.
+SORT_REQUEST = "__import__('types').SimpleNamespace(args={'sort': 'id'})"
+
+
+def probe_suggestions() -> dict[str, Any]:
+    """The model's suggestions for a function in api.py: fake the db, three cases."""
+    return {
+        "notes": "Reads orders through the db module.",
+        "boundaries": [
+            {"target": "db", "what": "the database", "behaviour": "fake", "value_json": ""},
+            {"target": "", "what": "nothing", "behaviour": "fake", "value_json": ""},
+            {"target": "db.x", "what": "bad", "behaviour": "return", "value_json": "{oops"},
+        ],
+        "cases": [
+            {
+                "label": "sorted by id",
+                "why": "The normal path.",
+                "args_json": json.dumps([{"$expr": SORT_REQUEST}]),
+                "kwargs_json": "{}",
+                "receiver_expr": "",
+                "expect_kind": "any",
+                "expect_value_json": "",
+                "expect_type": "",
+            },
+            {
+                "label": "no sort parameter",
+                "why": "A missing parameter.",
+                "args_json": json.dumps(
+                    [{"$expr": "__import__('types').SimpleNamespace(args={})"}]
+                ),
+                "kwargs_json": "",
+                "receiver_expr": "",
+                "expect_kind": "raises",
+                "expect_value_json": "",
+                "expect_type": "KeyError",
+            },
+            {
+                "label": "unreadable",
+                "why": "Dropped: the arguments are not JSON.",
+                "args_json": "[1,",
+                "kwargs_json": "{}",
+                "receiver_expr": "",
+                "expect_kind": "returns",
+                "expect_value_json": "1",
+                "expect_type": "",
+            },
+        ],
+    }
+
+
+def probe_interpretation() -> dict[str, Any]:
+    return {
+        "understood": True,
+        "problem": "",
+        "label": "sort by name",
+        "args_json": json.dumps(
+            [{"$expr": "__import__('types').SimpleNamespace(args={'sort': 'name'})"}]
+        ),
+        "kwargs_json": "{}",
+        "receiver_expr": "",
+        "expect_kind": "any",
+        "expect_value_json": "",
+        "expect_type": "",
+    }
+
+
 @dataclass
 class Scenario:
     with_secret: bool = True
@@ -257,6 +323,9 @@ class Scenario:
     # Replies for chat turns, used in order; when empty, the default script below runs.
     chat_replies: list[Reply] = field(default_factory=list)
     existing_comments: list[dict[str, Any]] = field(default_factory=list)
+    # Probing: the model's suggested stubs and cases, and its reading of typed words.
+    probe_suggest_reply: Reply | None = None
+    probe_interpret_reply: Reply | None = None
 
 
 class Harness:
@@ -400,6 +469,13 @@ class Harness:
                 {"reason": "A committed token and an injectable sort parameter."},
                 model="claude-haiku-5-5",
             )
+        return self.probe_reply(properties)
+
+    def probe_reply(self, properties: dict[str, Any]) -> Reply:
+        if "cases" in properties:
+            return self.scenario.probe_suggest_reply or Reply.json(probe_suggestions())
+        if "understood" in properties:
+            return self.scenario.probe_interpret_reply or Reply.json(probe_interpretation())
         raise AssertionError(f"unexpected request schema: {list(properties)}")
 
     def recheck(self, body: dict[str, Any]) -> Reply:

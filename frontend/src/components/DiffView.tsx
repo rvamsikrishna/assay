@@ -5,6 +5,7 @@ import { filePath } from "../lib/diff";
 import { errorMessage, inView, SEVERITY_ORDER } from "../lib/format";
 import { useResource } from "../lib/hooks";
 import { useKeys } from "../lib/keys";
+import { probeableFile } from "../lib/probe";
 import type { ChatContext, PrDetail, Severity, Side } from "../types";
 import { SeverityBadge } from "./Badges";
 import { DiffFileView, type DiffMode } from "./DiffFileView";
@@ -23,13 +24,15 @@ interface Props {
   focus: DiffFocus | null;
   onChanged: () => void;
   onAsk?: (context: ChatContext) => void;
+  /** Open the Probe tab at a file's functions. */
+  onProbe?: (path: string) => void;
 }
 
 function scrollToFile(path: string): void {
   document.querySelector(`[data-path="${CSS.escape(path)}"]`)?.scrollIntoView({ block: "start" });
 }
 
-export function DiffView({ detail, focus, onChanged, onAsk }: Props) {
+export function DiffView({ detail, focus, onChanged, onAsk, onProbe }: Props) {
   const prId = detail.pr.id;
   const snapshotId = detail.snapshot?.id ?? 0;
   // "" for all changes, a commit SHA, or "since:<sha>" for changes since an earlier head.
@@ -234,6 +237,13 @@ export function DiffView({ detail, focus, onChanged, onAsk }: Props) {
                 note={readOnly ? "" : (notes.get(path) ?? "")}
                 open={focused}
                 {...(onAsk && !readOnly ? { onAsk } : {})}
+                {...(onProbe && probeableFile(path) && file.status !== "deleted"
+                  ? {
+                      onProbe: () => {
+                        onProbe(path);
+                      },
+                    }
+                  : {})}
                 {...(readOnly
                   ? { readOnly: true }
                   : {

@@ -3,7 +3,16 @@ import { MarkerType, type Edge, type Node } from "@xyflow/react";
 import type { DiagramNode, DiagramView } from "../types";
 import { layoutDiagram } from "./diagram";
 
-export type CardData = { node: DiagramNode } & Record<string, unknown>;
+/** How a node stands in a probe replay: the run is in it now, passed through it, or never reached it. */
+export interface NodeReplay {
+  state: "now" | "ran" | "idle";
+  /** The order it was first reached in (1, 2, ...). */
+  order: number | null;
+  /** Calls to stubs that stood in for it. */
+  stubbed: string[];
+}
+
+export type CardData = { node: DiagramNode; replay?: NodeReplay } & Record<string, unknown>;
 
 /** The diagram as React Flow nodes (laid out left to right) and edges (dashed when inferred). */
 export function toFlow(diagram: DiagramView): { nodes: Node<CardData>[]; edges: Edge[] } {

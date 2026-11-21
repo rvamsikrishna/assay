@@ -173,6 +173,8 @@ class Repo(Base):
     strictness: Mapped[str] = mapped_column(String(32), default="strict")
     # Learned from GitHub when the repository is first read outside a PR (service map reads).
     default_branch: Mapped[str | None] = mapped_column(String(255))
+    # Whether functions from this repository's PRs may be run in the sandbox (assay.probe).
+    probing_enabled: Mapped[bool] = mapped_column(default=False, server_default="0")
     created_at: Mapped[datetime] = mapped_column(default=utcnow)
 
     pull_requests: Mapped[list[PullRequest]] = relationship(back_populates="repo")
@@ -601,6 +603,92 @@ class Diagram(Base):
     graph: Mapped[dict[str, Any]] = mapped_column(default=dict)
     error: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(default=utcnow)
+
+
+class ProbeTarget(Base):
+    """A function in a PR that you probe (assay.probe, PLAN.md section 6)."""
+
+    __tablename__ = "probe_targets"
+    __table_args__ = (UniqueConstraint("pr_id", "path", "qualname"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    pr_id: Mapped[int] = mapped_column(ForeignKey("pull_requests.id"))
+    path: Mapped[str] = mapped_column(String(1000))
+    # "name", or "Class.method".
+    qualname: Mapped[str] = mapped_column(String(300))
+    language: Mapped[str] = mapped_column(String(32))
+    # Stubs a new probe starts with: proposed by the model, kept as you edit them.
+    stubs: Mapped[list[Any]] = mapped_column(default=list)
+    # The model's notes on the function's outside boundaries.
+    notes: Mapped[str] = mapped_column(Text, default="")
+    # Callers in other readable repositories, found when suggesting.
+    callers: Mapped[list[Any]] = mapped_column(default=list)
+    # Suggesting cases: none, working, done or failed.
+    suggest_state: Mapped[str] = mapped_column(String(16), default="none")
+    suggest_error: Mapped[str | None] = mapped_column(Text)
+    # Why the words you typed last could not be turned into a call.
+    typed_error: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(default=utcnow)
+
+    probes: Mapped[list[Probe]] = relationship(
+        back_populates="target", order_by="Probe.id", cascade="all, delete-orphan"
+    )
+
+
+class Probe(Base):
+    """One call to make: arguments, stubs and what you expect."""
+
+    __tablename__ = "probes"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    target_id: Mapped[int] = mapped_column(ForeignKey("probe_targets.id"))
+    label: Mapped[str] = mapped_column(String(300), default="")
+    args: Mapped[list[Any]] = mapped_column(default=list)
+    kwargs: Mapped[dict[str, Any]] = mapped_column(default=dict)
+    # How to build the instance for a method ({"$expr": ...}); None for the default.
+    receiver: Mapped[Any | None] = mapped_column(JSON)
+    stubs: Mapped[list[Any]] = mapped_column(default=list)
+    # {"kind": "any" | "returns" | "raises", ...} (probe.protocol.check_expect).
+    expect: Mapped[dict[str, Any]] = mapped_column(default=dict)
+    # manual, typed (from your words) or suggested (by the model).
+    origin: Mapped[str] = mapped_column(String(16), default="manual")
+    # Why the model suggested it, or the words it was typed from.
+    note: Mapped[str] = mapped_column(Text, default="")
+    trace: Mapped[bool] = mapped_column(default=False)
+    created_at: Mapped[datetime] = mapped_column(default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(default=utcnow, onupdate=utcnow)
+
+    target: Mapped[ProbeTarget] = relationship(back_populates="probes")
+    runs: Mapped[list[ProbeRun]] = relationship(
+        back_populates="probe", order_by="ProbeRun.id", cascade="all, delete-orphan"
+    )
+
+
+class ProbeRun(Base):
+    """A probe run in the sandbox at one commit, and what came back."""
+
+    __tablename__ = "probe_runs"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    probe_id: Mapped[int] = mapped_column(ForeignKey("probes.id"))
+    snapshot_id: Mapped[int] = mapped_column(ForeignKey("pr_snapshots.id"))
+    head_sha: Mapped[str] = mapped_column(String(64))
+    # queued, running, done or failed (failed: the sandbox could not run it at all).
+    status: Mapped[str] = mapped_column(String(16), default="queued")
+    # The protocol's result (probe.protocol.read_result); trace included.
+    result: Mapped[dict[str, Any] | None] = mapped_column(JSON)
+    # pass, fail, or None when nothing was expected.
+    verdict: Mapped[str | None] = mapped_column(String(8))
+    reasons: Mapped[list[Any]] = mapped_column(default=list)
+    # A copy of what was asked for, so the result can be read after the probe changes.
+    request: Mapped[dict[str, Any]] = mapped_column(default=dict)
+    environment: Mapped[str] = mapped_column(Text, default="")
+    error: Mapped[str | None] = mapped_column(Text)
+    log: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(default=utcnow)
+    finished_at: Mapped[datetime | None]
+
+    probe: Mapped[Probe] = relationship(back_populates="runs")
 
 
 class DismissalRule(Base):
