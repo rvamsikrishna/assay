@@ -16,11 +16,13 @@ from assay.analysis.context_pack import (
     build_context_pack,
 )
 from assay.analysis.conventions import read_conventions
+from assay.app_settings import checklists_enabled
 from assay.db.models import AnalysisRun, KnowledgeNote, PrSnapshot, PullRequest, Repo, RunStatus
 from assay.git.diff_parse import DiffFile, DiffSide
 from assay.git.mirror import Mirror
 from assay.github.urls import PrRef
 from assay.review.anchor import split_lines
+from assay.review.checklists import read_project_rules
 from assay.services import Services
 
 
@@ -54,6 +56,8 @@ class SnapshotView:
     ci: dict[str, Any] | None = None
     linked_issues: list[dict[str, Any]] = field(default_factory=list)
     linked_issues_problem: str | None = None
+    # The repository's setting "Use language checklists" (review.checklists).
+    use_checklists: bool = True
 
     @property
     def full_name(self) -> str:
@@ -95,6 +99,7 @@ def load_snapshot_view(session: Session, snapshot_id: int) -> SnapshotView:
         ci=snapshot.signals.get("ci"),
         linked_issues=list(snapshot.signals.get("linked_issues", [])),
         linked_issues_problem=snapshot.signals.get("linked_issues_problem"),
+        use_checklists=checklists_enabled(session, repo.id),
     )
 
 
@@ -135,7 +140,11 @@ def context_pack_for(
     mirror = local_mirror(services, view)
     with services.sessions() as session:
         notes = knowledge_for(session, view.repo_id)
-    conventions = read_conventions(lambda path: mirror.read_file(view.merge_base_sha, path))
+
+    def read_base(path: str) -> bytes | None:
+        return mirror.read_file(view.merge_base_sha, path)
+
+    conventions = read_conventions(read_base)
     return build_context_pack(
         PrDescription(
             title=view.title,
@@ -151,6 +160,8 @@ def context_pack_for(
             repo_instructions=view.instructions,
             knowledge_notes=notes,
             conventions=conventions,
+            project_rules=read_project_rules(read_base),
+            checklists=view.use_checklists,
             call_sites=view.call_sites,
             ci=view.ci,
             linked_issues=view.linked_issues,

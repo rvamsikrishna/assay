@@ -34,6 +34,7 @@ from assay.pipeline.common import latest_run, review_snapshot
 from assay.pipeline.diagram import attach_findings
 from assay.review.agents import REQUIRED_SLUGS
 from assay.review.categories import CATEGORIES
+from assay.review.checklists import label as checklist_label
 from assay.review.strictness import Strictness, strictness
 from assay.review.verdict import FindingFacts, heading_states
 from assay.rules import describe
@@ -450,6 +451,11 @@ def pr_detail(session: Session, pr: PullRequest) -> dict[str, Any]:
             if done
             else [],
             "knowledge_notes": int((done.config or {}).get("knowledge_notes", 0)) if done else 0,
+            "checklists_used": [
+                checklist_label(str(n)) for n in (done.config or {}).get("checklists_used", [])
+            ]
+            if done
+            else [],
         },
         "explanation": explanation_view(session, done),
         "diagram": diagram_view(session, done, findings),

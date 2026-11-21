@@ -82,6 +82,27 @@ each. It is off until you turn it on. At most five PRs are added per check, draf
 they are ready, PRs already in the app are left alone, and each analysis follows the spending
 limits. You can limit it to a list of repositories.
 
+## Language checklists and repository rules
+
+Reviewers get a short checklist for each kind of file in the PR (70 in all: Python, SQL,
+TypeScript/JavaScript, Terraform and more), chosen by file path; documentation and plain
+text get none. The Checks panel lists the checklists an analysis used. Turn them off per
+repository in Settings → Repositories → the repository → Use language checklists.
+
+A repository can add its own rules in `.opencodereview/rule.json`, read from the branch the PR
+targets (so a PR cannot change its own rules):
+
+```json
+{"rules": [{"path": "**/*.sql", "rule": "docs/sql-review.md", "merge_system_rule": false}]}
+```
+
+`path` is a glob; `rule` is the rule's text or a `.md`/`.txt` file in the repository. The first
+matching entry applies to a file. With `merge_system_rule` true (the default) the rule is added
+to the built-in checklist; with false it replaces it for those files. A broken file is ignored
+and noted under "Also used". The checklists and the rule-file format come from
+[alibaba/open-code-review](https://github.com/alibaba/open-code-review) (Apache-2.0; see
+`NOTICE`).
+
 ## Probing: run a function from the PR
 
 The Probe tab calls one changed function in a sandbox, with arguments you choose, words you

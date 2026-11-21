@@ -17,6 +17,7 @@ from sqlalchemy.orm import Session
 from assay.analysis.mechanical import classify as classify_mechanical
 from assay.analysis.paths import is_secret_path, language
 from assay.analysis.related import find_references
+from assay.app_settings import checklists_enabled, save_checklists_enabled
 from assay.chat.conversation import ChatError, ask
 from assay.db.engine import session_scope
 from assay.db.models import (
@@ -609,6 +610,7 @@ def post_chat(
 class RepoBody(BaseModel):
     instructions: str | None = Field(default=None, max_length=20000)
     strictness: str | None = None
+    checklists: bool | None = None
 
 
 class NewNoteBody(BaseModel):
@@ -669,6 +671,7 @@ def repo_detail(repo_id: int, session: SessionDep) -> dict[str, Any]:
         "instructions": repo.instructions,
         "strictness": strictness(repo.strictness).name,
         "strictness_levels": [level.to_json() for level in LEVELS.values()],
+        "checklists": checklists_enabled(session, repo.id),
         "notes": [_note_view(n) for n in notes],
     }
 
@@ -684,12 +687,15 @@ def update_repo(
         repo.strictness = body.strictness
     if body.instructions is not None:
         repo.instructions = body.instructions
+    if body.checklists is not None:
+        save_checklists_enabled(session, repo.id, body.checklists)
     session.commit()
     _changed(services)
     return {
         "id": repo.id,
         "instructions": repo.instructions,
         "strictness": strictness(repo.strictness).name,
+        "checklists": checklists_enabled(session, repo.id),
     }
 
 

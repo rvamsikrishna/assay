@@ -1,0 +1,7 @@
+Assay
+=====
+
+This product includes software from alibaba/open-code-review
+(https://github.com/alibaba/open-code-review), licensed under the Apache License, Version 2.0:
+the language review checklists in src/assay/review/checklists/. See the NOTICE and LICENSE files
+in that folder for the details, the changes made and the license text.

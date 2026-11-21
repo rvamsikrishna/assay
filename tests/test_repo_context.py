@@ -136,6 +136,7 @@ class TestInReview:
         assert detail["context_used"] == {
             "conventions_read": ["CONTRIBUTING.md"],
             "knowledge_notes": 2,
+            "checklists_used": ["Python"],
         }
         assert detail["repo_id"] == repo_id
 

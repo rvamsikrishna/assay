@@ -495,6 +495,7 @@ def stage_review(services: Services, run_id: int) -> None:
             **run.config,
             "conventions_read": full_pack.conventions_read,
             "knowledge_notes": full_pack.notes_used,
+            "checklists_used": full_pack.checklists_used,
         }
     # One group per pack, so each group's first agent writes the cache the others read.
     for jobs, pack in ((full_jobs, full_pack), (scoped_jobs, scoped_pack)):

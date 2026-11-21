@@ -1,0 +1,23 @@
+Language review checklists
+==========================
+
+The Markdown checklists in this folder (all *.md files) and rules.json come from
+alibaba/open-code-review (https://github.com/alibaba/open-code-review), commit
+39515dca6161fb7fd176d87704b2b10e5f7a0c36:
+
+  internal/config/rules/rule_docs/*.md  -> *.md
+  internal/config/rules/system_rules.json -> rules.json
+
+Copyright 2026 alibaba/open-code-review Contributors.
+Licensed under the Apache License, Version 2.0; the full text is in LICENSE in this folder,
+and at http://www.apache.org/licenses/LICENSE-2.0.
+
+Changes made for Assay: the original checklists tell the reviewer to use open-code-review's
+tools (file_read, code_search). Assay's reviewers have no tools, so those clauses were reworded
+to "only when the code shown confirms it" or similar, in these files:
+
+  cuda_hip.md, go.md, java.md, objc.md, php.md, powershell.md, prisma.md, python.md, rust.md,
+  swift.md
+
+system_rules.json was renamed to rules.json; its content is unchanged. All other files are
+unchanged.
