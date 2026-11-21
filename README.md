@@ -123,6 +123,35 @@ uv run assay pr-agent status
 Then enable "PR-Agent baseline" on the Agents page. It reviews the same masked diff as the
 other agents, without access to GitHub, and adds about $0.01–0.02 per PR.
 
+## Benchmark: AACR-Bench
+
+`assay bench` measures the review against [AACR-Bench](https://huggingface.co/datasets/Alibaba-Aone/aacr-bench)
+(Apache-2.0): PRs on public GitHub repositories with review comments that experts checked.
+It reviews each PR with the normal pipeline, pinned to the commits the comments were written
+against, then a judge model decides which reference comments each finding matches, as the
+dataset's own evaluator does (precision, recall and F1, overall, per language and per agent).
+
+It only ever uses a scratch data folder given with `--data`, and refuses your own
+(`%LOCALAPPDATA%\assay`). Nothing is posted to GitHub. It does use your model usage: every PR
+is a full analysis, and every finding one judge call. Repositories are mirrored in full, so the
+default slice skips repositories over 500 MB on GitHub (`--max-repo-mb`).
+
+```powershell
+$scratch = "D:\scratch\assay-bench"
+uv run assay bench fetch --data $scratch            # the pinned dataset (v2 by default)
+uv run assay bench run --data $scratch --slice small-20 `
+  --languages python,typescript,go,java --max-prs 20 --github-owner rvamsikrishna
+uv run assay bench score --data $scratch --slice small-20
+```
+
+`--github-owner` names whose stored read token reads the public repositories. Model calls go to
+your own Claude Code unless `--source api` is given, using the default model per role
+(`--model ROLE=MODEL` changes one). Repositories whose size GitHub does not report are left
+out unless `--allow-unknown-size` is given. `score` leaves out unanchored findings
+(their quote was not found in the code) unless `--include-unanchored` is given. Both `run` and
+`score` resume where they stopped. Results go to `<scratch>\bench\<slice>\results.json` and
+`report.md`.
+
 ## Live checks with the sandbox
 
 `rvamsikrishna/prwb-sandbox` has four fixture PRs (created by `scripts/seed_sandbox.py`):
