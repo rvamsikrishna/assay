@@ -2,7 +2,8 @@ import type { CSSProperties } from "react";
 
 import { capitalise, riskLevel, SEVERITY_ORDER, verdictTone } from "../lib/format";
 import { navigate } from "../lib/hooks";
-import type { Confidence, Severity, Verdict } from "../types";
+import { runSummary } from "../lib/runProgress";
+import type { Confidence, RunProgress, Severity, StageView, Verdict } from "../types";
 import { Icon, type IconName } from "./Icon";
 
 // Severity, confidence and verdict each carry a glyph and a word; colour is the third signal.
@@ -112,28 +113,23 @@ export function SeverityCounts({
   );
 }
 
-// The stage a run records is the last one it finished; show what it is doing now.
-const NEXT_STEP: Record<string, string> = {
-  "": "Fetching the PR",
-  ingest: "Reviewing",
-  review: "Checking findings",
-  anchor: "Deciding the verdict",
-};
-
 interface RunStateProps {
   status: string | undefined;
   stage: string | undefined;
+  /** Stage states and counts, for "Reviewing: 3 of 6 agents done" while it runs. */
+  stages?: StageView[] | undefined;
+  progress?: RunProgress | null | undefined;
   job: string | null;
   queuePosition?: number | null;
 }
 
-export function RunState({ status, stage, job, queuePosition = null }: RunStateProps) {
+export function RunState({ status, stage, stages, progress, job, queuePosition = null }: RunStateProps) {
   if (job === "generate_review") return <span className="run-state state-info">Writing review…</span>;
   if (status === "queued") {
     return <span className="run-state muted">{queuePosition ? `Queued (#${queuePosition})` : "Queued"}</span>;
   }
   if (status === "running") {
-    return <span className="run-state state-info">{NEXT_STEP[stage ?? ""] ?? "Running"}…</span>;
+    return <span className="run-state state-info">{runSummary({ status, stage: stage ?? "", stages, progress })}…</span>;
   }
   if (status === "waiting") return <span className="run-state state-warn">Waiting for your go-ahead</span>;
   if (status === "cancelled") return <span className="run-state muted">Skipped</span>;

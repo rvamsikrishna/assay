@@ -67,6 +67,7 @@ from assay.pipeline.common import (
 from assay.pipeline.diagram import stage_diagram
 from assay.pipeline.incremental import IncrementalPlan, record_changes
 from assay.pipeline.merge import stage_merge
+from assay.pipeline.progress import stage_finished, stage_started, stop_unfinished
 from assay.pipeline.relocate import (
     MAX_RELOCATIONS,
     PAYLOAD_KEY,
@@ -195,7 +196,9 @@ def run_analysis(services: Services, run_id: int) -> None:
     start = STAGES.index(done) + 1 if done in STAGES else 0
     try:
         for stage in STAGES[start:]:
+            stage_started(services, run_id, stage)
             _STAGE_FUNCTIONS[stage](services, run_id)
+            stage_finished(services, run_id, stage)
             with session_scope(services.sessions) as session:
                 _get_run(session, run_id).stage = stage
             services.events.bump()
@@ -208,6 +211,7 @@ def run_analysis(services: Services, run_id: int) -> None:
             run.status = RunStatus.FAILED
             run.error = f"{type(exc).__name__}: {exc}"[:4000]
             run.finished_at = utcnow()
+        stop_unfinished(services, run_id)
         services.events.bump()
         raise
 
@@ -571,12 +575,15 @@ def stage_anchor(services: Services, run_id: int) -> None:
             row = session.get(RawFinding, raw_id)
             if row is not None:
                 row.payload = {**row.payload, PAYLOAD_KEY: {"snippet": snippet}}
+        scanned_at = utcnow()
         session.add(
             AgentRun(
                 run_id=run_id,
                 agent_slug=SECRET_AGENT,
                 required=False,
                 status=AgentRunStatus.DONE,
+                started_at=scanned_at,
+                finished_at=scanned_at,
                 selection_reason="always runs; local pattern scan, no model",
                 selected_by="rule",
                 categories=["security"],

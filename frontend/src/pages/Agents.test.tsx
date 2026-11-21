@@ -119,6 +119,19 @@ describe("Agents list", () => {
     expect(payments).toHaveTextContent("custom");
     expect(payments).toHaveTextContent("disabled");
   });
+
+  it("marks an agent at work in a running analysis, linking to the PR", async () => {
+    const user = userEvent.setup();
+    const go = vi.spyOn(hooks, "navigate").mockImplementation(() => undefined);
+    vi.spyOn(agentsApi, "list").mockResolvedValue({
+      ...LIST,
+      agents: [summary({ running_on: [{ pr_id: 4, run_id: 9, label: "acme/shop#12", title: "Faster search" }] })],
+    });
+    render(<Agents version={0} />);
+    const link = await screen.findByRole("link", { name: "Running now acme/shop#12" });
+    await user.click(link);
+    expect(go).toHaveBeenCalledWith("/prs/4");
+  });
 });
 
 describe("AgentPage", () => {
