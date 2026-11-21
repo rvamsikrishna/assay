@@ -6,6 +6,11 @@ revised severity, and quoted evidence. The quotes are checked against the code t
 anchors are: a decision whose evidence cannot be found counts as plausible, never as confirmed
 or refuted. Refuted findings move to the rejected state; they are kept and shown apart.
 
+Wrongly rejecting a real finding costs more than keeping a weak one, so some subjects (memory
+safety, concurrency, declaration mismatches, behaviour changes, unused parameters) are never
+rejected: the verifier names the subject, and a refutation of one counts as plausible. The code
+holds that rule, not only the prompt.
+
 The most severe findings are verified first, up to a cap; the rest are labelled unverified.
 Each finding's result is written as soon as it exists, so a resumed run only checks the rest.
 """
@@ -51,6 +56,7 @@ from assay.pipeline.specialists import clear_agent_runs, run_in_parallel
 from assay.review.anchor import ReadLines, check_anchor
 from assay.review.prompts import SHARED_PREAMBLE, VERIFIER
 from assay.review.schema import (
+    PROTECTED_SUBJECTS,
     VERIFICATION_SCHEMA,
     EvidenceItem,
     VerificationOutput,
@@ -59,12 +65,22 @@ from assay.review.schema import (
 from assay.services import Services
 
 VERIFIER_SLUG = "verifier"
+# Version 2: reasoning before the decision, the asymmetric-cost rule and protected subjects.
+VERIFIER_VERSION = 2
 SPENDING_REASON = "over the spending cap"
 MAX_ROUNDS = 6
 DECIDED = ("confirmed", "plausible", "refuted", "failed")
 _CORROBORATION = "raised independently by"
 _DETAIL_CHARS = 4000
 _MIN_NOTE_WORDS = 3
+# A protected subject as it reads in "refutations are not accepted for <label> findings".
+SUBJECT_LABELS = {
+    "memory_safety": "memory safety",
+    "concurrency": "concurrency",
+    "declaration_mismatch": "declaration mismatch",
+    "behaviour_change": "behaviour change",
+    "unused_parameter": "unused parameter",
+}
 
 
 @dataclass(frozen=True)
@@ -76,6 +92,7 @@ class Outcome:
     evidence: list[EvidenceItem] = field(default_factory=list)
     notes: str = ""
     error: str | None = None
+    subject: str = "none"  # one of PROTECTED_SUBJECTS, or none
 
 
 def needs_verification(finding: Finding) -> bool:
@@ -226,7 +243,9 @@ def parse_outcome(text: str) -> Outcome:
     # Live runs sometimes fill the field with a placeholder such as "x"; show nothing instead.
     if len(notes.split()) < _MIN_NOTE_WORDS:
         notes = ""
-    return Outcome(output.status, Severity(output.severity), evidence, notes)
+    return Outcome(
+        output.status, Severity(output.severity), evidence, notes, subject=output.protected_subject
+    )
 
 
 def checked_evidence(
@@ -288,12 +307,26 @@ def apply_outcome(
 
     evidence = checked_evidence(outcome.evidence, diff_files, read_lines)
     status = outcome.status
+    severity = outcome.severity
+    subject = outcome.subject if outcome.subject in PROTECTED_SUBJECTS else "none"
+    kept = ""
     if status in ("confirmed", "refuted") and not evidence:
         status = "plausible"
         basis = (
             f"the verifier said {outcome.status}, but none of its quoted evidence was found in "
             "the code, so it counts as unconfirmed"
         )
+    elif status == "refuted" and subject != "none":
+        status = "plausible"
+        label = SUBJECT_LABELS[subject]
+        kept = f"Kept: refutations are not accepted for {label} findings."
+        basis = (
+            f"the verifier said refuted, but refutations are not accepted for {label} findings, "
+            "so it is kept as plausible"
+        )
+        # An overruled refutation does not lower the severity either.
+        if finding.severity.rank > severity.rank:
+            severity = finding.severity
     elif status == "confirmed":
         basis = f"verifier confirmed it and quoted evidence at {_where(evidence)}"
     elif status == "refuted":
@@ -301,14 +334,21 @@ def apply_outcome(
     else:
         basis = "verifier found it plausible; it depends on something the code does not show"
 
-    finding.verification = {
+    verification: dict[str, Any] = {
         "status": status,
         "notes": outcome.notes,
         "evidence": evidence,
         "original_severity": finding.severity.value,
         "model": model,
     }
-    finding.severity = outcome.severity
+    # Records stored before these keys existed simply lack them.
+    if subject != "none":
+        verification["subject"] = subject
+    if kept:
+        verification["verifier_said"] = outcome.status
+        verification["kept"] = kept
+    finding.verification = verification
+    finding.severity = severity
     finding.confidence_basis = basis + suffix
     if status == "confirmed":
         finding.confidence_tier = ConfidenceTier.CONFIRMED
@@ -414,7 +454,7 @@ def _record(services: Services, run_id: int, over_cap: int) -> None:
         agent_run = AgentRun(
             run_id=run_id,
             agent_slug=VERIFIER_SLUG,
-            agent_version=1,
+            agent_version=VERIFIER_VERSION,
             required=False,
             status=AgentRunStatus.PARTIAL if failed or over_cap or stopped else AgentRunStatus.DONE,
             selection_reason=reason,

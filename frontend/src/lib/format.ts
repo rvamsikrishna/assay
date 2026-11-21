@@ -48,6 +48,18 @@ export function errorMessage(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
+/**
+ * The verifier's reason as the card shows it. When the app overruled a refutation (a protected
+ * subject), the rule comes first, so the model's reasoning for "refuted" does not read as the
+ * reason for the shown decision.
+ */
+export function verifierNote(verification: Finding["verification"]): string {
+  const notes = verification.notes ?? "";
+  if (!verification.kept) return notes;
+  const said = `The verifier said ${verification.verifier_said ?? "refuted"}`;
+  return `${verification.kept} ${notes ? `${said}: ${notes}` : `${said}.`}`;
+}
+
 export function capitalise(word: string): string {
   return word.charAt(0).toUpperCase() + word.slice(1);
 }

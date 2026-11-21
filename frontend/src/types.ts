@@ -119,6 +119,11 @@ export interface Finding {
     error?: string | null;
     original_severity?: Severity;
     evidence?: { path: string; version: "head" | "base"; start_line: number; end_line: number; quote: string }[];
+    /** A protected subject the verifier named (memory_safety, concurrency, ...); absent on older records. */
+    subject?: string;
+    /** Set when the app overruled a refutation of a protected subject: what the verifier said, and why it was kept. */
+    verifier_said?: string;
+    kept?: string;
   };
   state: "open" | "dismissed" | "rejected" | "converted" | "fixed" | "outdated" | "suppressed";
   /** The dismissal rule that hid it (suppressed), or matched it but left a confirmed high finding shown. */
