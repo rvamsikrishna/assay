@@ -161,9 +161,9 @@ code (`*.test.ts(x)`); e2e in `frontend/e2e/`.
   before the next step. Verify UI changes visually (screenshots of the e2e test server) as well
   as with tests.
 - Commit when asked, push when asked.
-- Model source: the user's own Claude Code (Anthropic API credit ran out). They stay on Claude
-  Code 2.1.228, which rejects `claude-opus-5-5`: verification runs on `claude-sonnet-5-5`. Never
-  suggest updating Claude Code, and don't re-raise the subscription-policy point.
+- Model source: the user's own Claude Code (Anthropic API credit ran out). Updated on 2026-11-21
+  past 2.1.280 (auto-updates stay off), so every model works, including `claude-opus-5-5` for
+  verification. Don't re-raise the subscription-policy point.
 
 ## Status
 
