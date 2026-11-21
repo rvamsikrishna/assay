@@ -33,7 +33,7 @@ export function PriorityFields({ pr, today, onChanged }: { pr: PrSummary; today:
   return (
     <div className="row wrap priority-fields">
       <label className="row small sub">
-        Priority
+        <span className="meta-label">Priority</span>
         <select
           className={`select select-sm priority priority-${pr.priority}`}
           value={pr.priority}

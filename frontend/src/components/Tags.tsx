@@ -64,44 +64,51 @@ export function TagEditor({ pr, onChanged }: { pr: PrSummary; onChanged: () => v
 
   const offered = (suggestions.data ?? []).filter((s) => !pr.tags.includes(s.tag));
   return (
-    <div className="row wrap tag-editor">
-      <span className="small sub">Tags</span>
-      {pr.tags.map((tag) => (
-        <span key={tag} className="tag-pill" style={hueStyle(tag)}>
-          {tag}
-          <button
-            type="button"
-            className="tag-remove"
-            aria-label={`Remove tag ${tag}`}
-            onClick={() => {
-              save(pr.tags.filter((t) => t !== tag));
-            }}
-          >
-            ×
-          </button>
-        </span>
-      ))}
-      <input
-        className="input input-sm tag-input"
-        aria-label="Add a tag"
-        placeholder={pr.tags.length === 0 ? "add a tag: frontend, back merge…" : "add a tag"}
-        list={listId}
-        value={text}
-        maxLength={MAX_TAG_LENGTH + 10}
-        onChange={(e) => {
-          setText(e.target.value);
-        }}
-        onKeyDown={onKeyDown}
-        onBlur={add}
-      />
-      <datalist id={listId}>
-        {offered.map((s) => (
-          <option key={s.tag} value={s.tag}>
-            {`${s.tag} (${s.count} PR${s.count === 1 ? "" : "s"})`}
-          </option>
-        ))}
-      </datalist>
-      {error && <span className="error small">{error}</span>}
+    <div className="stack tag-editor">
+      <div className="row wrap tag-entry">
+        <span className="meta-label small sub">Tags</span>
+        <input
+          className="input input-sm tag-input"
+          aria-label="Add a tag"
+          placeholder={pr.tags.length === 0 ? "add a tag: frontend, back merge…" : "add a tag"}
+          list={listId}
+          value={text}
+          maxLength={MAX_TAG_LENGTH + 10}
+          onChange={(e) => {
+            setText(e.target.value);
+          }}
+          onKeyDown={onKeyDown}
+          onBlur={add}
+        />
+        <datalist id={listId}>
+          {offered.map((s) => (
+            <option key={s.tag} value={s.tag}>
+              {`${s.tag} (${s.count} PR${s.count === 1 ? "" : "s"})`}
+            </option>
+          ))}
+        </datalist>
+        {error && <span className="error small">{error}</span>}
+      </div>
+      {/* The chips sit on their own line under the field, so the field stays put as tags come and go. */}
+      {pr.tags.length > 0 && (
+        <div className="row wrap tag-list">
+          {pr.tags.map((tag) => (
+            <span key={tag} className="tag-pill" style={hueStyle(tag)}>
+              {tag}
+              <button
+                type="button"
+                className="tag-remove"
+                aria-label={`Remove tag ${tag}`}
+                onClick={() => {
+                  save(pr.tags.filter((t) => t !== tag));
+                }}
+              >
+                ×
+              </button>
+            </span>
+          ))}
+        </div>
+      )}
     </div>
   );
 }

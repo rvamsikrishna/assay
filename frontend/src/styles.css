@@ -441,8 +441,11 @@ details > summary::-webkit-details-marker { display: none; }
 .tag-remove { display: inline-flex; align-items: center; justify-content: center; min-height: 0; width: 16px; height: 16px; margin-right: -4px; padding: 0; border: 0; border-radius: 50%; background: transparent; color: inherit; font-size: 14px; line-height: 1; cursor: pointer; }
 .tag-remove:hover { background: hsl(var(--tag-hue) 60% var(--tag-fg-l) / .15); }
 .tag-row { gap: var(--sp-2); }
-.tag-editor { gap: var(--sp-3); }
-.tag-input { width: 220px; }
+.tag-editor { gap: var(--sp-2); }
+.tag-entry { gap: var(--sp-3); }
+.tag-entry .tag-input { width: 260px; }
+/* Under the field, lined up with it rather than with the label. */
+.tag-list { gap: var(--sp-2); margin-left: calc(var(--meta-label-w) + var(--sp-3)); }
 
 /* Settings > Credentials (components/Credentials.tsx). */
 .credentials { gap: var(--sp-5); }
@@ -468,6 +471,9 @@ details > summary::-webkit-details-marker { display: none; }
 .priority-badge.priority-low { background: var(--surface-2); color: var(--text-3); font-weight: 500; }
 .priority-fields { gap: var(--sp-5); }
 .priority-fields label { gap: var(--sp-3); }
+/* "Priority" and "Tags" share a width so the controls beside them start on one line. */
+.meta-label, .tag-list { --meta-label-w: 56px; }
+.meta-label { flex: none; width: var(--meta-label-w); }
 .priority.priority-urgent { border-color: var(--error); color: var(--error); font-weight: 600; }
 .priority.priority-high { border-color: var(--warn); color: var(--warn); font-weight: 600; }
 .input-sm { width: auto; min-height: 28px; padding: 0 var(--sp-3); font-size: var(--fs-13); }
