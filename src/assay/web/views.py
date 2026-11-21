@@ -416,7 +416,7 @@ def explanation_view(session: Session, run: AnalysisRun | None) -> dict[str, Any
     }
 
 
-_FIXED_NAMES = {SECRET_AGENT: "Secret scan"}
+_FIXED_NAMES = {SECRET_AGENT: "Secret scan", VERIFIER_SLUG: "Verifier"}
 
 
 def linked_findings(session: Session, pr_id: int) -> list[dict[str, Any]]:
