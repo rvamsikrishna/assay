@@ -97,6 +97,31 @@ describe("FindingCard", () => {
     expect(screen.getByText("was high")).toBeInTheDocument();
   });
 
+  it("says why a refuted finding was kept, before the verifier's reasoning", () => {
+    const kept = makeFinding({
+      verification: {
+        status: "plausible",
+        notes: "The lock is held by the caller.",
+        subject: "concurrency",
+        verifier_said: "refuted",
+        kept: "Kept: refutations are not accepted for concurrency findings.",
+      },
+    });
+    const { unmount } = render(<FindingCard finding={kept} onChanged={vi.fn()} />);
+    expect(screen.getByText("Verifier plausible")).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "Kept: refutations are not accepted for concurrency findings. The verifier said refuted: The lock is held by the caller.",
+      ),
+    ).toBeInTheDocument();
+    unmount();
+    // Without notes the rule still shows; older records without the keys show their notes alone.
+    render(<FindingCard finding={makeFinding({ verification: { ...kept.verification, notes: "" } })} onChanged={vi.fn()} />);
+    expect(
+      screen.getByText("Kept: refutations are not accepted for concurrency findings. The verifier said refuted."),
+    ).toBeInTheDocument();
+  });
+
   it("reopens a finding the verifier rejected", async () => {
     const user = userEvent.setup();
     const spy = vi.spyOn(api, "setFindingState").mockResolvedValue({});

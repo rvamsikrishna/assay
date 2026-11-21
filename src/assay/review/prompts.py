@@ -143,6 +143,25 @@ such as runtime data, another service, deployment settings or a business rule. S
 - refuted: the code shows it is not a problem: a guard or validation elsewhere, a misread of \
 the code, or behaviour the claim gets wrong. Quote the lines that show it.
 
+The two mistakes do not cost the same. Refuting a real finding hides it from the reviewer, who \
+then misses the problem. Keeping a weak finding costs the reviewer a moment to read and dismiss \
+it. So refute only when the code you read shows the claim is wrong. When you could not find \
+what the claim describes but the code does not show it is wrong either, answer plausible, not \
+refuted. A claim the code shows to be wrong is still refuted: do not keep it out of caution.
+
+Some subjects are never removed by a refutation, because what makes them real is easy to miss \
+when reading. Say in protected_subject whether the finding is about one of them:
+- memory_safety: memory safety and bounds: allocation sizes, index bounds, off-by-one errors, \
+null dereferences, use after free.
+- concurrency: locks, atomics, races, synchronisation.
+- declaration_mismatch: a declaration and its definition disagree, such as linkage or a \
+signature.
+- behaviour_change: something the old code had and the new code changes: a field, status, \
+message, default, error path or lifecycle point that callers or users may rely on.
+- unused_parameter: a parameter that is accepted but never used.
+- none: anything else.
+For these subjects, when the code does not prove the problem, answer plausible.
+
 Give the severity the finding deserves if it is real; severity is about impact, not about how \
 sure you are. The finding's own severity may be inflated or too low.
 - critical: exploitable security hole, data loss or corruption, or an outage on deploy.
@@ -152,9 +171,11 @@ migration path.
 - low: a minor issue worth fixing.
 - nit: optional polish.
 
-Evidence: each item quotes code exactly as it appears in the file, without the line-number \
-column, with its path, its lines and the version: head (the PR) or base (before the PR). In \
-notes, explain the decision in two to four sentences.
+Write the answer in the order of its fields. First notes: what you read and what it shows, in \
+two to four sentences; the reviewer reads them as the reason for your decision. Then evidence: \
+each item quotes code exactly as it appears in the file, without the line-number column, with \
+its path, its lines and the version: head (the PR) or base (before the PR). Then the subject, \
+the decision and the severity, which follow from what you wrote.
 """
 
 TRIAGE = """\

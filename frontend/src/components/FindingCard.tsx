@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 
 import { api } from "../api";
-import { capitalise, errorMessage, locationLabel } from "../lib/format";
+import { capitalise, errorMessage, locationLabel, verifierNote } from "../lib/format";
 import { navigate } from "../lib/hooks";
 import type { Finding, RelatedSide } from "../types";
 import { ConfidenceBadge, SeverityBadge } from "./Badges";
@@ -93,7 +93,8 @@ export function FindingCard({ finding, onChanged, onShowInDiff, compact = false,
   if (current) classes.push("is-current");
   const location = locationLabel(finding.path, finding.start_line, finding.end_line);
   const evidence = verification.evidence ?? [];
-  const showVerifier = decided && Boolean(verification.notes);
+  const verifierText = verifierNote(verification);
+  const showVerifier = decided && Boolean(verifierText);
 
   return (
     <article ref={card} className={classes.join(" ")} data-testid={`finding-${finding.id}`}>
@@ -189,7 +190,7 @@ export function FindingCard({ finding, onChanged, onShowInDiff, compact = false,
                         className={verification.status === "confirmed" ? "state-ok" : verification.status === "refuted" ? "state-error" : ""}
                       />
                       <b>Verifier {verification.status}</b>
-                      <span className="sub">{verification.notes}</span>
+                      <span className="sub">{verifierText}</span>
                     </div>
                     {evidence.map((e) => (
                       <div key={`${e.path}:${e.start_line}`} className="evidence-quote">
