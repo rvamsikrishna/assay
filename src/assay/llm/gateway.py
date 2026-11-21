@@ -109,6 +109,7 @@ class ToolTurnRequest:
     # When set, the final text answer must match this JSON schema.
     schema: dict[str, Any] | None = None
     on_stream_start: Callable[[], None] | None = None
+    agent_run_id: int | None = None
 
 
 @dataclass(frozen=True)
@@ -137,6 +138,7 @@ class ToolTask:
     schema: dict[str, Any] | None = None
     effort: str | None = None
     run_id: int | None = None
+    agent_run_id: int | None = None
 
 
 @dataclass(frozen=True)
@@ -356,7 +358,7 @@ class LlmGateway:
 
     def complete_tools(self, request: ToolTurnRequest) -> ToolTurnResult:
         """One model turn that may ask for tools. The caller runs them and calls again."""
-        meta = _CallMeta(request.purpose, request.model, request.run_id, None)
+        meta = _CallMeta(request.purpose, request.model, request.run_id, request.agent_run_id)
         response = self._call(build_tool_params(request), meta, request.on_stream_start)
         message = response.message
         refused = response.stop_reason == "refusal"
@@ -485,7 +487,7 @@ class LlmGateway:
 
         Tool output is masked by the tools themselves (chat.tools), as with the API.
         """
-        meta = _CallMeta(task.purpose, task.model, task.run_id, None)
+        meta = _CallMeta(task.purpose, task.model, task.run_id, task.agent_run_id)
         with ToolServer(task.tools, run_tool) as server:
             call = ClaudeCodeCall(
                 model=task.model,

@@ -67,11 +67,18 @@ class RunStatus(StrEnum):
 
 
 class AgentRunStatus(StrEnum):
+    # Planned by triage, not started yet.
+    QUEUED = "queued"
+    RUNNING = "running"
     DONE = "done"
     SKIPPED = "skipped"
     FAILED = "failed"
     REFUSED = "refused"
     PARTIAL = "partial"
+
+    @property
+    def finished(self) -> bool:
+        return self not in (AgentRunStatus.QUEUED, AgentRunStatus.RUNNING)
 
 
 class Verdict(StrEnum):
@@ -406,6 +413,11 @@ class AgentRun(Base):
     error: Mapped[str | None] = mapped_column(Text)
     cost_usd: Mapped[float] = mapped_column(default=0.0)
     created_at: Mapped[datetime] = mapped_column(default=utcnow)
+    # Set while the run is live, so the PR page can show what each agent is doing.
+    started_at: Mapped[datetime | None]
+    finished_at: Mapped[datetime | None]
+    # The latest steps, oldest first: [{"at": iso time, "text": one line}].
+    activity: Mapped[list[Any]] = mapped_column(default=list, server_default="[]")
 
 
 class Explanation(Base):

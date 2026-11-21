@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import threading
+import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -24,10 +25,14 @@ from assay.probe.plugins import ProbeRegistry, discover
 class ChangeFeed:
     """A version counter that waiters can block on; drives server-sent events."""
 
-    def __init__(self) -> None:
+    def __init__(self, clock: Callable[[], float] = time.monotonic) -> None:
         self._version = 0
         self._closed = False
         self._condition = threading.Condition()
+        self._clock = clock
+        # Throttled bumps: when each key last bumped, and the keys with a bump scheduled.
+        self._last: dict[object, float] = {}
+        self._pending: set[object] = set()
 
     @property
     def version(self) -> int:
@@ -41,6 +46,35 @@ class ChangeFeed:
 
     def bump(self) -> None:
         with self._condition:
+            self._version += 1
+            self._condition.notify_all()
+
+    def bump_soon(self, key: object, interval: float = 1.0, *, final: bool = False) -> None:
+        """Bump at most once per `interval` for `key`, such as a running analysis.
+
+        Live progress changes many times a second; every bump makes open pages refetch. A bump
+        that comes too soon is held and sent once the interval has passed, so the last change
+        always shows. `final` bumps now whatever the interval.
+        """
+        with self._condition:
+            now = self._clock()
+            wait = interval - (now - self._last.get(key, -interval))
+            if final or wait <= 0:
+                self._last[key] = now
+                self._version += 1
+                self._condition.notify_all()
+                return
+            if key in self._pending:
+                return
+            self._pending.add(key)
+        timer = threading.Timer(wait, self._held_bump, args=(key,))
+        timer.daemon = True
+        timer.start()
+
+    def _held_bump(self, key: object) -> None:
+        with self._condition:
+            self._pending.discard(key)
+            self._last[key] = self._clock()
             self._version += 1
             self._condition.notify_all()
 

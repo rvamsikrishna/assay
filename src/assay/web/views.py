@@ -5,14 +5,16 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import select
-from sqlalchemy.orm import Session
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session, object_session
 
 from assay.agent_registry import agent_names
 from assay.analysis.risk import risk_parts
 from assay.chat.conversation import chat_job_active, latest_conversation
 from assay.db.models import (
+    Agent,
     AgentRun,
+    AgentRunStatus,
     AnalysisRun,
     Diagram,
     DraftComment,
@@ -22,16 +24,20 @@ from assay.db.models import (
     FindingState,
     Job,
     JobStatus,
+    LlmCall,
     PostedReview,
     PrSnapshot,
     PrThread,
     PullRequest,
+    RunStatus,
 )
+from assay.db.types import utcnow
 from assay.groups import group_members
 from assay.outcomes import comment_view
-from assay.pipeline.analysis import SECRET_AGENT, agent_facts
+from assay.pipeline.analysis import SECRET_AGENT, STAGES, agent_facts
 from assay.pipeline.common import latest_run, review_snapshot
 from assay.pipeline.diagram import attach_findings
+from assay.pipeline.verify import DECIDED, SPENDING_REASON, VERIFIER_SLUG
 from assay.review.agents import REQUIRED_SLUGS
 from assay.review.categories import CATEGORIES
 from assay.review.strictness import Strictness, strictness
@@ -75,9 +81,78 @@ def tracking_view(tracking: dict[str, Any] | None) -> dict[str, int] | None:
     return {key: int(tracking.get(key, 0)) for key in ("new", "still_open", "fixed", "rechecked")}
 
 
+_ACTIVE = (RunStatus.QUEUED, RunStatus.RUNNING, RunStatus.WAITING)
+
+
+def stages_view(run: AnalysisRun) -> list[dict[str, Any]]:
+    """Each stage of the run: done, running, pending, failed or skipped, with its times.
+
+    `run.stage` is the last stage that finished; runs from before stage times have none.
+    """
+    stamps: dict[str, Any] = (run.config or {}).get("stages", {})
+    last = STAGES.index(run.stage) if run.stage in STAGES else -1
+    active = run.status in _ACTIVE
+    views: list[dict[str, Any]] = []
+    for index, name in enumerate(STAGES):
+        stamp = stamps.get(name) or {}
+        started = bool(stamp.get("started_at"))
+        if index <= last:
+            state = "done"
+        elif started and run.status is RunStatus.RUNNING:
+            state = "running"
+        elif active:
+            state = "pending"
+        elif started and run.status is RunStatus.FAILED:
+            state = "failed"
+        else:
+            state = "skipped"
+        views.append(
+            {
+                "name": name,
+                "state": state,
+                "started_at": stamp.get("started_at"),
+                "finished_at": stamp.get("finished_at") if state == "done" else None,
+            }
+        )
+    return views
+
+
+def run_progress(session: Session, run: AnalysisRun) -> dict[str, int]:
+    """Counts for the summary line of a running analysis: agents and verifications done."""
+    planned = set((run.config or {}).get("agents", {}))
+    rows = session.execute(
+        select(AgentRun.agent_slug, AgentRun.status).where(AgentRun.run_id == run.id)
+    ).all()
+    agents_done = sum(1 for slug, status in rows if slug in planned and status.finished)
+    verifications = session.scalars(select(Finding.verification).where(Finding.run_id == run.id))
+    verify_done = sum(
+        1 for v in verifications if v.get("status") in DECIDED or v.get("reason") == SPENDING_REASON
+    )
+    return {
+        "agents_done": agents_done,
+        "agents_total": len(planned),
+        "verify_done": verify_done,
+        "verify_total": int((run.config or {}).get("verify_total", 0)),
+    }
+
+
+def live_cost(session: Session, run_id: int) -> float:
+    """What the run's model calls have cost so far."""
+    total = session.scalar(
+        select(func.coalesce(func.sum(LlmCall.cost_usd), 0.0)).where(LlmCall.run_id == run_id)
+    )
+    return float(total or 0.0)
+
+
 def run_view(run: AnalysisRun | None) -> dict[str, Any] | None:
     if run is None:
         return None
+    session = object_session(run)
+    # The total is written when the run finishes; until then it is the sum of calls so far.
+    cost = run.cost_usd
+    if run.status is not RunStatus.DONE and session is not None:
+        cost = live_cost(session, run.id)
+    running = run.status is RunStatus.RUNNING and session is not None
     return {
         "id": run.id,
         "status": run.status.value,
@@ -86,7 +161,9 @@ def run_view(run: AnalysisRun | None) -> dict[str, Any] | None:
         "verdict": run.verdict.value if run.verdict else None,
         "verdict_reason": run.verdict_reason,
         "summary": run.summary,
-        "cost_usd": round(run.cost_usd, 4),
+        "cost_usd": round(cost, 4),
+        "stages": stages_view(run),
+        "progress": run_progress(session, run) if running and session is not None else None,
         "estimate": (run.config or {}).get("estimate"),
         "cost_cap": (run.config or {}).get("cost_cap"),
         "cap_reached": bool((run.config or {}).get("cap_reached")),
@@ -385,6 +462,78 @@ def agent_view(agent: AgentRun, names: dict[str, str]) -> dict[str, Any]:
     }
 
 
+def _elapsed(agent: AgentRun, now: datetime) -> float | None:
+    if agent.started_at is None:
+        return None
+    end = agent.finished_at or now
+    return round(max(0.0, (end - agent.started_at).total_seconds()), 1)
+
+
+def live_agents(session: Session, run: AnalysisRun | None) -> list[dict[str, Any]]:
+    """The latest run's agents as they stand, queued and running ones too, with times,
+    models, cost and tokens so far, and their latest steps."""
+    if run is None:
+        return []
+    names = agent_names(session)
+    overrides: dict[str, str | None] = dict(
+        session.execute(select(Agent.slug, Agent.model_override)).all()
+    )
+    models = (run.config or {}).get("models", {})
+    spent: dict[int, dict[str, Any]] = {}
+    calls = session.execute(
+        select(
+            LlmCall.agent_run_id,
+            LlmCall.model,
+            LlmCall.cost_usd,
+            LlmCall.input_tokens,
+            LlmCall.output_tokens,
+            LlmCall.cache_read_tokens,
+            LlmCall.cache_write_tokens,
+        )
+        .where(LlmCall.run_id == run.id)
+        .order_by(LlmCall.id)
+    )
+    for agent_run_id, model, cost, tokens_in, tokens_out, cache_read, cache_write in calls:
+        if agent_run_id is None:
+            continue
+        entry = spent.setdefault(
+            agent_run_id, {"model": None, "cost": 0.0, "input": 0, "output": 0}
+        )
+        entry["model"] = model
+        entry["cost"] += float(cost or 0.0)
+        entry["input"] += int(tokens_in or 0) + int(cache_read or 0) + int(cache_write or 0)
+        entry["output"] += int(tokens_out or 0)
+    now = utcnow()
+    views: list[dict[str, Any]] = []
+    for agent in run.agent_runs:
+        entry = spent.get(agent.id, {})
+        if agent.agent_slug == VERIFIER_SLUG:
+            planned_model = models.get("verifier")
+        elif agent.agent_slug == SECRET_AGENT or agent.status is AgentRunStatus.SKIPPED:
+            planned_model = None
+        else:
+            planned_model = overrides.get(agent.agent_slug) or models.get("review")
+        activity = [dict(line) for line in agent.activity or []]
+        views.append(
+            {
+                **agent_view(agent, names),
+                # The row's cost is written when the agent finishes; until then, calls so far.
+                "cost_usd": round(
+                    agent.cost_usd if agent.status.finished else entry.get("cost", 0.0), 4
+                ),
+                "started_at": _time(agent.started_at),
+                "finished_at": _time(agent.finished_at),
+                "elapsed_seconds": _elapsed(agent, now),
+                "model": entry.get("model") or planned_model,
+                "input_tokens": entry.get("input", 0),
+                "output_tokens": entry.get("output", 0),
+                "activity": activity,
+                "latest_activity": activity[-1]["text"] if activity else None,
+            }
+        )
+    return views
+
+
 def previous_head(session: Session, run: AnalysisRun | None) -> str | None:
     changes = (run.config or {}).get("changes") if run is not None else None
     if not changes:
@@ -485,6 +634,8 @@ def pr_detail(session: Session, pr: PullRequest) -> dict[str, Any]:
             for slug, label in CATEGORIES.items()
         ],
         "agents": [agent_view(a, names) for a in agents],
+        # The latest run's agents, live while it runs; the same as `agents` once it is done.
+        "live_agents": live_agents(session, run),
         "merge": (done.config or {}).get("merge") if done else None,
         "findings": [finding_view(f, level) for f in findings],
         "linked_findings": linked_findings(session, pr.id),

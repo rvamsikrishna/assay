@@ -2,8 +2,9 @@
 
 Triage records a plan in the run's config: for every registered agent, whether it runs, who
 decided (rule, triage, settings) and why. The review stage runs the planned agents on the shared
-context pack. Each agent writes its own result as it finishes, so a resumed run only re-runs the
-agents that had not finished.
+context pack. Each planned agent has a row from triage on, queued, then running, then its
+result, so the PR page can follow it and a resumed run only re-runs the agents that had not
+finished.
 """
 
 from __future__ import annotations
@@ -36,6 +37,7 @@ from assay.db.models import (
     PullRequest,
     RawFinding,
 )
+from assay.db.types import utcnow
 from assay.git.diff_parse import DiffFile
 from assay.git.mirror import Mirror
 from assay.groups import analysed_members, chat_scope
@@ -49,6 +51,7 @@ from assay.pipeline.common import (
     local_mirror,
 )
 from assay.pipeline.incremental import Carry, IncrementalPlan, carry_for, earlier_results
+from assay.pipeline.progress import add_activity, notify, requeue, start_agent, with_line
 from assay.pragent import PR_AGENT_SLUG
 from assay.review.agents import (
     CONTRACT_SPEC,
@@ -356,19 +359,20 @@ def stage_triage(services: Services, run_id: int) -> None:
             "selection": [s.to_json() for s in plan],
             "agents": {s.slug: s.version for s in plan if s.run},
         }
-        for skipped in (s for s in plan if not s.run):
+        for selection in plan:
             session.add(
                 AgentRun(
                     run_id=run_id,
-                    agent_slug=skipped.slug,
-                    agent_version=skipped.version,
-                    required=False,
-                    status=AgentRunStatus.SKIPPED,
-                    selection_reason=skipped.reason,
-                    selected_by=skipped.selected_by,
-                    categories=list(names[skipped.slug].categories),
+                    agent_slug=selection.slug,
+                    agent_version=selection.version,
+                    required=selection.required if selection.run else False,
+                    status=AgentRunStatus.QUEUED if selection.run else AgentRunStatus.SKIPPED,
+                    selection_reason=selection.reason,
+                    selected_by=selection.selected_by,
+                    categories=list(names[selection.slug].categories),
                 )
             )
+    notify(services, run_id, final=True)
 
 
 # --- stage 4: the specialists ---------------------------------------------------------------
@@ -382,6 +386,8 @@ class _AgentJob:
     view: SnapshotView
     # Set on a re-analysis when the agent builds on its earlier result.
     carry: Carry | None = None
+    # The agent's row, queued until it starts.
+    agent_run_id: int | None = None
 
 
 def database_context(mirror: Mirror, view: SnapshotView, signals: dict[str, Any]) -> str | None:
@@ -442,14 +448,20 @@ def stage_review(services: Services, run_id: int) -> None:
         view = load_snapshot_view(session, run.snapshot_id)
         signals = _signals(session, run.snapshot_id)
         plan = [Selection.from_json(s) for s in run.config.get("selection", [])]
-        finished = set(
-            session.scalars(select(AgentRun.agent_slug).where(AgentRun.run_id == run_id))
-        )
+        rows = {
+            a.agent_slug: a
+            for a in session.scalars(select(AgentRun).where(AgentRun.run_id == run_id))
+        }
+        finished = {slug for slug, row in rows.items() if row.status.finished}
         todo: list[tuple[Selection, AgentConfig | None]] = [
             (s, agent_at_version(session, s.slug, s.version))
             for s in plan
             if s.run and s.slug not in finished
         ]
+        row_ids = {
+            selection.slug: _queued_row(session, run_id, selection, agent, rows).id
+            for selection, agent in todo
+        }
         incremental = IncrementalPlan.from_json(run.config.get("incremental"))
         earlier = earlier_results(session, incremental.baseline_run_id) if incremental else {}
     if not todo:
@@ -477,7 +489,9 @@ def stage_review(services: Services, run_id: int) -> None:
             _record(services, run_id, selection, None, pack, error="the agent no longer exists")
         elif carry is None:
             extra = extra_context_for(services, agent, mirror, view, signals)
-            full_jobs.append(_AgentJob(selection, agent, extra, view))
+            full_jobs.append(
+                _AgentJob(selection, agent, extra, view, agent_run_id=row_ids[selection.slug])
+            )
         elif not pack.files_included:
             _record_carried(services, run_id, selection, agent, pack, carry)
         else:
@@ -487,7 +501,7 @@ def stage_review(services: Services, run_id: int) -> None:
                 f"kept results for {len(carry.files)} unchanged"
             )
             scoped = dataclasses.replace(selection, reason=reason)
-            scoped_jobs.append(_AgentJob(scoped, agent, extra, view, carry))
+            scoped_jobs.append(_AgentJob(scoped, agent, extra, view, carry, row_ids[scoped.slug]))
 
     with session_scope(services.sessions) as session:
         run = _get_run(session, run_id)
@@ -500,6 +514,34 @@ def stage_review(services: Services, run_id: int) -> None:
     for jobs, pack in ((full_jobs, full_pack), (scoped_jobs, scoped_pack)):
         if jobs and pack is not None:
             run_in_parallel([partial(_run_agent, services, run_id, job, pack) for job in jobs])
+
+
+def _queued_row(
+    session: Session,
+    run_id: int,
+    selection: Selection,
+    agent: AgentConfig | None,
+    rows: dict[str, AgentRun],
+) -> AgentRun:
+    """The agent's row, waiting to run: triage's, or one left unfinished by an interrupted
+    attempt, or a new one for a run planned before triage wrote rows for every agent."""
+    row = rows.get(selection.slug)
+    if row is not None:
+        requeue(session, row)
+        return row
+    row = AgentRun(
+        run_id=run_id,
+        agent_slug=selection.slug,
+        agent_version=selection.version,
+        required=selection.required,
+        status=AgentRunStatus.QUEUED,
+        selection_reason=selection.reason,
+        selected_by=selection.selected_by,
+        categories=list(agent.categories) if agent else [],
+    )
+    session.add(row)
+    session.flush()
+    return row
 
 
 def _record_carried(
@@ -651,7 +693,21 @@ def _run_agent(
         on_start()  # it shares no cache, so the others need not wait for it
         _run_pr_agent(services, run_id, job, pack)
         return
-    request = agent_request(services, agent, pack, job.extra, run_id=run_id, on_start=on_start)
+    row_id = job.agent_run_id
+    if row_id is not None:
+        start_agent(services, row_id, "waiting for the model")
+
+    def streaming() -> None:
+        if row_id is not None:
+            add_activity(services, row_id, "writing findings")
+        on_start()
+
+    # Claude Code does not stream: it calls back before it starts, which says nothing here.
+    started = on_start if services.llm.uses_claude_code() else streaming
+    request = dataclasses.replace(
+        agent_request(services, agent, pack, job.extra, run_id=run_id, on_start=started),
+        agent_run_id=row_id,
+    )
     output: ReviewOutput | None = None
     error: str | None = None
     status = AgentRunStatus.DONE
@@ -726,6 +782,8 @@ def run_pr_agent(
 def _run_pr_agent(services: Services, run_id: int, job: _AgentJob, pack: ContextPack) -> None:
     agent = job.agent
     started = time.monotonic()
+    if job.agent_run_id is not None:
+        start_agent(services, job.agent_run_id, "PR-Agent started")
     try:
         result, cost, model = run_pr_agent(services, agent, job.view, pack.files_included)
     except pragent.PrAgentError as exc:
@@ -734,6 +792,7 @@ def _run_pr_agent(services: Services, run_id: int, job: _AgentJob, pack: Context
     with session_scope(services.sessions) as session:
         call = LlmCall(
             run_id=run_id,
+            agent_run_id=job.agent_run_id,
             purpose=f"review:{agent.slug}",
             model=model,
             input_tokens=result.prompt_tokens,
@@ -784,8 +843,9 @@ def _record(  # noqa: PLR0913 - one agent run row
     cost: float = 0.0,
     carried: Carry | None = None,
 ) -> None:
-    """Write one agent's result. A carry adds the earlier findings and files it builds on,
-    whatever happened to this call: they are still valid for the files that did not change."""
+    """Write one agent's result over its queued or running row. A carry adds the earlier
+    findings and files it builds on, whatever happened to this call: they are still valid for
+    the files that did not change."""
     categories = list(agent.categories) if agent else []
     checked = None
     if output is not None:
@@ -793,33 +853,55 @@ def _record(  # noqa: PLR0913 - one agent run row
     examined = list(pack.files_included) if output is not None else []
     if carried is not None:
         examined += [f for f in carried.files if f not in examined]
+    payloads = list(output.findings) if output is not None else []
+    if carried is not None:
+        payloads += carried.payloads
     with session_scope(services.sessions) as session:
-        clear_agent_runs(session, run_id, [selection.slug])
-        agent_run = AgentRun(
-            run_id=run_id,
-            agent_slug=selection.slug,
-            agent_version=selection.version,
-            required=selection.required,
-            status=status,
-            selection_reason=selection.reason,
-            selected_by=selection.selected_by,
-            categories=categories,
-            categories_checked=checked,
-            files_examined=examined,
-            files_skipped=[{"path": p, "reason": r} for p, r in sorted(pack.files_skipped.items())],
-            error=error,
-            cost_usd=cost,
-            carried_from_run_id=carried.run_id if carried else None,
-            files_carried=list(carried.files) if carried else [],
+        agent_run = session.scalar(
+            select(AgentRun).where(AgentRun.run_id == run_id, AgentRun.agent_slug == selection.slug)
         )
-        session.add(agent_run)
+        if agent_run is None:
+            agent_run = AgentRun(
+                run_id=run_id, agent_slug=selection.slug, status=status, activity=[]
+            )
+            session.add(agent_run)
+        else:
+            session.execute(delete(RawFinding).where(RawFinding.agent_run_id == agent_run.id))
+        now = utcnow()
+        agent_run.agent_version = selection.version
+        agent_run.required = selection.required
+        agent_run.status = status
+        agent_run.selection_reason = selection.reason
+        agent_run.selected_by = selection.selected_by
+        agent_run.categories = categories
+        agent_run.categories_checked = checked
+        agent_run.files_examined = examined
+        agent_run.files_skipped = [
+            {"path": p, "reason": r} for p, r in sorted(pack.files_skipped.items())
+        ]
+        agent_run.error = error
+        agent_run.cost_usd = cost
+        agent_run.carried_from_run_id = carried.run_id if carried else None
+        agent_run.files_carried = list(carried.files) if carried else []
+        agent_run.started_at = agent_run.started_at or now
+        agent_run.finished_at = now
+        agent_run.activity = with_line(
+            list(agent_run.activity or []), _final_line(status, error, len(payloads))
+        )
         session.flush()
         if call_id is not None:
             call = session.get(LlmCall, call_id)
             if call is not None:
                 call.agent_run_id = agent_run.id
-        payloads = list(output.findings) if output is not None else []
-        if carried is not None:
-            payloads += carried.payloads
         for item in payloads:
             session.add(RawFinding(agent_run_id=agent_run.id, payload=item))
+    notify(services, run_id, final=True)
+
+
+def _final_line(status: AgentRunStatus, error: str | None, findings: int) -> str:
+    if status is AgentRunStatus.SKIPPED:
+        return f"not run: {OVER_CAP}"
+    if status in (AgentRunStatus.FAILED, AgentRunStatus.REFUSED):
+        return f"failed: {error}" if error else "failed"
+    found = f"found {findings} finding" + ("" if findings == 1 else "s")
+    return f"{found}; {error}" if error else found

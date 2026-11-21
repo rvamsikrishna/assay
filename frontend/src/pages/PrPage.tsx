@@ -15,6 +15,7 @@ import { ProbeTab, type ProbeFocus } from "../components/ProbeTab";
 import { TagEditor } from "../components/Tags";
 import { Related } from "../components/Related";
 import { ReviewPanel } from "../components/ReviewPanel";
+import { RunProgress } from "../components/RunProgress";
 import { UpdateNotice } from "../components/UpdateNotice";
 import { inView, SEVERITY_ORDER, verdictTone } from "../lib/format";
 import { navigate, useResource } from "../lib/hooks";
@@ -226,7 +227,7 @@ export function PrPage({ prId, version }: { prId: number; version: number }) {
                     {CI_LABEL[pr.ci_status] ?? `CI ${pr.ci_status}`}
                   </span>
                 )}
-                <RunState status={latest?.status} stage={latest?.stage} job={pr.job} />
+                <RunState status={latest?.status} stage={latest?.stage} stages={latest?.stages} progress={latest?.progress} job={pr.job} />
                 {data.done_run && <span className="mono xs muted">${data.done_run.cost_usd.toFixed(3)}</span>}
               </div>
               {pr.body && (
@@ -389,6 +390,10 @@ export function PrPage({ prId, version }: { prId: number; version: number }) {
             }}
             related={<Related prId={prId} repo={pr.repo} version={version} />}
           />
+        )}
+        {latest && working && <RunProgress run={latest} agents={data.live_agents ?? []} />}
+        {latest && (latest.status === "done" || latest.status === "failed") && tab === "assessment" && (
+          <RunProgress run={latest} agents={data.live_agents ?? []} />
         )}
         {tab === "assessment" && (
           <Assessment detail={data} onChanged={detail.reload} onShowInDiff={showInDiff} jumpTo={jumpTo} />

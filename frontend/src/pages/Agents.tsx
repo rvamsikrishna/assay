@@ -75,6 +75,20 @@ export function Agents({ version }: { version: number }) {
                   </a>
                   {!agent.built_in && <span className="badge">custom</span>}
                   {!agent.enabled && <span className="badge">disabled</span>}
+                  {(agent.running_on ?? []).map((where) => (
+                    <a
+                      key={where.run_id}
+                      className="running-now xs"
+                      href={`/prs/${String(where.pr_id)}`}
+                      title={where.title}
+                      onClick={(e) => {
+                        e.preventDefault();
+                        navigate(`/prs/${String(where.pr_id)}`);
+                      }}
+                    >
+                      <span className="status-chip status-running">Running now</span> {where.label}
+                    </a>
+                  ))}
                 </td>
                 <td className="small">{headingNames(agent.categories, data.categories)}</td>
                 <td className="small">

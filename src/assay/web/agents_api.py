@@ -26,7 +26,16 @@ from assay.agent_registry import (
     update_agent,
 )
 from assay.agent_stats import AgentStats, Report, build_report
-from assay.db.models import Agent, AgentTrial, AgentVersion, PullRequest
+from assay.db.models import (
+    Agent,
+    AgentRun,
+    AgentRunStatus,
+    AgentTrial,
+    AgentVersion,
+    AnalysisRun,
+    PullRequest,
+    RunStatus,
+)
 from assay.pipeline.common import latest_run
 from assay.pipeline.trial import TrialError, start_trial
 from assay.review.agents import AGENT_TEMPLATE, REQUIRED_SLUGS, describe_rule
@@ -73,12 +82,45 @@ class OverridesBody(BaseModel):
     remove: list[str] = Field(default_factory=list, max_length=50)
 
 
-def agent_summary(session: Session, agent: Agent, report: Report | None = None) -> dict[str, Any]:
+def running_now(session: Session) -> dict[str, list[dict[str, Any]]]:
+    """By agent, the PRs whose running analysis has that agent at work now."""
+    rows = session.execute(
+        select(AgentRun.agent_slug, AnalysisRun.id, PullRequest)
+        .join(AnalysisRun, AnalysisRun.id == AgentRun.run_id)
+        .join(PullRequest, PullRequest.id == AnalysisRun.pr_id)
+        .where(
+            AgentRun.status == AgentRunStatus.RUNNING,
+            AnalysisRun.status == RunStatus.RUNNING,
+        )
+        .order_by(AgentRun.id)
+    )
+    running: dict[str, list[dict[str, Any]]] = {}
+    for slug, run_id, pr in rows:
+        running.setdefault(slug, []).append(
+            {
+                "pr_id": pr.id,
+                "run_id": run_id,
+                "label": f"{pr.repo.full_name}#{pr.number}",
+                "title": pr.title,
+            }
+        )
+    return running
+
+
+def agent_summary(
+    session: Session,
+    agent: Agent,
+    report: Report | None = None,
+    running: dict[str, list[dict[str, Any]]] | None = None,
+) -> dict[str, Any]:
     shipped = default_prompt(agent)
     report = report if report is not None else build_report(session)
     stats = report.agents.get(agent.slug, AgentStats())
+    running = running if running is not None else running_now(session)
     return {
         "stats": stats.to_json(),
+        # Running analyses where this agent is at work now.
+        "running_on": running.get(agent.slug, []),
         # Hand-written comments under this agent's headings that no finding covered.
         "misses": {c: report.misses[c] for c in agent.categories if report.misses[c]},
         "slug": agent.slug,
@@ -134,8 +176,9 @@ def agents(session: SessionDep, services: ServicesDep) -> dict[str, Any]:
     sync_builtin_agents(session)
     rows = session.scalars(select(Agent).order_by(Agent.built_in.desc(), Agent.id))
     report = build_report(session)
+    running = running_now(session)
     return {
-        "agents": [agent_summary(session, a, report) for a in rows],
+        "agents": [agent_summary(session, a, report, running) for a in rows],
         "misses": dict(report.misses),
         "template": AGENT_TEMPLATE,
         "models": list(KNOWN_MODELS),

@@ -8,6 +8,8 @@ or refuted. Refuted findings move to the rejected state; they are kept and shown
 
 The most severe findings are verified first, up to a cap; the rest are labelled unverified.
 Each finding's result is written as soon as it exists, so a resumed run only checks the rest.
+The verifier's row in the checks table is running from the start, and logs each finding it
+takes up and each piece of code it reads, so the PR page can follow it.
 """
 
 from __future__ import annotations
@@ -20,8 +22,9 @@ from typing import Any
 
 from pydantic import ValidationError
 from sqlalchemy import func, select, update
+from sqlalchemy.orm import Session
 
-from assay.chat.tools import TOOL_DEFINITIONS, ChatTools
+from assay.chat.tools import TOOL_DEFINITIONS, ChatTools, ToolOutcome
 from assay.db.engine import session_scope
 from assay.db.models import (
     AgentRun,
@@ -34,6 +37,7 @@ from assay.db.models import (
     LlmCall,
     Severity,
 )
+from assay.db.types import utcnow
 from assay.git.diff_parse import DiffFile, DiffSide
 from assay.groups import chat_scope
 from assay.llm.gateway import LlmError, SystemBlock, ToolTask, ToolTurnRequest
@@ -47,6 +51,7 @@ from assay.pipeline.common import (
     load_snapshot_view,
     local_mirror,
 )
+from assay.pipeline.progress import add_activity, notify, with_line
 from assay.pipeline.specialists import clear_agent_runs, run_in_parallel
 from assay.review.anchor import ReadLines, check_anchor
 from assay.review.prompts import SHARED_PREAMBLE, VERIFIER
@@ -65,6 +70,9 @@ DECIDED = ("confirmed", "plausible", "refuted", "failed")
 _CORROBORATION = "raised independently by"
 _DETAIL_CHARS = 4000
 _MIN_NOTE_WORDS = 3
+VERIFIER_REASON = "checks findings of medium severity or above"
+
+RunTool = Callable[[str, dict[str, Any]], ToolOutcome]
 
 
 @dataclass(frozen=True)
@@ -136,13 +144,16 @@ def ask_verifier(
     services: Services,
     run_id: int,
     system: list[SystemBlock],
-    tools: ChatTools,
+    run_tool: RunTool,
     brief: str,
     on_start: Callable[[], None],
+    agent_run_id: int | None = None,
 ) -> Outcome:
     """One tool-using conversation about one finding."""
     if services.llm.uses_claude_code():
-        return _ask_through_claude_code(services, run_id, system, tools, brief, on_start)
+        return _ask_through_claude_code(
+            services, run_id, system, run_tool, brief, on_start, agent_run_id
+        )
     messages: list[dict[str, Any]] = [{"role": "user", "content": brief}]
     for round_number in range(MAX_ROUNDS):
         request = ToolTurnRequest(
@@ -158,6 +169,7 @@ def ask_verifier(
             run_id=run_id,
             schema=VERIFICATION_SCHEMA,
             on_stream_start=on_start if round_number == 0 else None,
+            agent_run_id=agent_run_id,
         )
         try:
             result = services.llm.complete_tools(request)
@@ -173,7 +185,7 @@ def ask_verifier(
         if result.stop_reason == "tool_use" and calls:
             results: list[dict[str, Any]] = []
             for call in calls:
-                ran = tools.run(str(call.get("name")), dict(call.get("input") or {}))
+                ran = run_tool(str(call.get("name")), dict(call.get("input") or {}))
                 results.append(
                     {
                         "type": "tool_result",
@@ -192,9 +204,10 @@ def _ask_through_claude_code(
     services: Services,
     run_id: int,
     system: list[SystemBlock],
-    tools: ChatTools,
+    run_tool: RunTool,
     brief: str,
     on_start: Callable[[], None],
+    agent_run_id: int | None,
 ) -> Outcome:
     """The same check as one Claude Code run, which reads code through the app's tools."""
     on_start()
@@ -208,9 +221,10 @@ def _ask_through_claude_code(
         schema=VERIFICATION_SCHEMA,
         effort=services.settings.verify_effort,
         run_id=run_id,
+        agent_run_id=agent_run_id,
     )
     try:
-        result = services.llm.run_tool_task(task, tools.run)
+        result = services.llm.run_tool_task(task, run_tool)
     except LlmError as exc:
         return Outcome("failed", error=str(exc))
     return parse_outcome(json.dumps(result.data))
@@ -327,12 +341,33 @@ class _Context:
     view: SnapshotView
     system: list[SystemBlock]
     tools_for: Callable[[], ChatTools]
+    # The verifier's row, which logs what it does; and how many findings it checks.
+    agent_run_id: int
+    total: int
+
+    def tool_logger(self) -> RunTool:
+        """Fresh tools for one verification, logging each call to the verifier's row."""
+        tools = self.tools_for()
+
+        def run(name: str, tool_input: dict[str, Any]) -> ToolOutcome:
+            outcome = tools.run(name, tool_input)
+            add_activity(self.services, self.agent_run_id, outcome.summary)
+            return outcome
+
+        return run
+
+
+@dataclass(frozen=True)
+class _Brief:
+    finding_id: int
+    title: str
+    text: str
 
 
 def _verify_and_store(
-    ctx: _Context, finding_id: int, brief: str, on_start: Callable[[], None]
+    ctx: _Context, index: int, brief: _Brief, on_start: Callable[[], None]
 ) -> None:
-    services, view = ctx.services, ctx.view
+    services, view, finding_id = ctx.services, ctx.view, brief.finding_id
     if spending_cap_reached(services, ctx.run_id):
         on_start()
         with session_scope(services.sessions) as session:
@@ -341,7 +376,10 @@ def _verify_and_store(
                 finding.verification = {"status": "not_run", "reason": SPENDING_REASON}
                 finding.confidence_basis += f"; not verified: {OVER_CAP}"
         return
-    outcome = ask_verifier(services, ctx.run_id, ctx.system, ctx.tools_for(), brief, on_start)
+    add_activity(services, ctx.agent_run_id, f"checking {index} of {ctx.total}: {brief.title}")
+    outcome = ask_verifier(
+        services, ctx.run_id, ctx.system, ctx.tool_logger(), brief.text, on_start, ctx.agent_run_id
+    )
     read_lines = LineReader(local_mirror(services, view), view)
     with session_scope(services.sessions) as session:
         finding = session.get(Finding, finding_id)
@@ -366,10 +404,16 @@ def stage_verify(services: Services, run_id: int) -> None:
                 finding.confidence_basis += (
                     f"; not verified: only the {cap} most severe findings are verified"
                 )
-        briefs = [(f.id, finding_brief(f)) for f in chosen]
+        briefs = [_Brief(f.id, f.title, finding_brief(f)) for f in chosen]
         scope = chat_scope(session, services, view.pr_id)
+        # Findings an interrupted attempt already decided count as checked.
+        decided = sum(1 for f in findings if f.verification.get("status") in DECIDED)
+        run.config = {**run.config, "verify_total": decided + len(briefs)}
+        agent_run_id = _start_row(session, run_id, len(briefs)) if briefs else None
+    if agent_run_id is not None:
+        notify(services, run_id, final=True)
 
-    if briefs:
+    if briefs and agent_run_id is not None:
         pack = context_pack_for(services, view)
         system = [
             SystemBlock(SHARED_PREAMBLE + "\n" + pack.text, cache=True),
@@ -380,9 +424,34 @@ def stage_verify(services: Services, run_id: int) -> None:
         def tools_for() -> ChatTools:
             return ChatTools(mirror, view.head_sha, view.merge_base_sha, others=scope.others)
 
-        ctx = _Context(services, run_id, view, system, tools_for)
-        run_in_parallel([partial(_verify_and_store, ctx, fid, brief) for fid, brief in briefs])
+        ctx = _Context(services, run_id, view, system, tools_for, agent_run_id, len(briefs))
+        run_in_parallel(
+            [
+                partial(_verify_and_store, ctx, index, brief)
+                for index, brief in enumerate(briefs, start=1)
+            ]
+        )
     _record(services, run_id, len(over_cap))
+
+
+def _start_row(session: Session, run_id: int, total: int) -> int:
+    """The verifier's row, running from now; replaces one left by an interrupted attempt."""
+    clear_agent_runs(session, run_id, [VERIFIER_SLUG])
+    agent_run = AgentRun(
+        run_id=run_id,
+        agent_slug=VERIFIER_SLUG,
+        agent_version=1,
+        required=False,
+        status=AgentRunStatus.RUNNING,
+        selection_reason=VERIFIER_REASON,
+        selected_by="rule",
+        categories=[],
+        started_at=utcnow(),
+        activity=with_line([], f"{total} finding{'' if total == 1 else 's'} to check"),
+    )
+    session.add(agent_run)
+    session.flush()
+    return agent_run.id
 
 
 def _record(services: Services, run_id: int, over_cap: int) -> None:
@@ -394,14 +463,14 @@ def _record(services: Services, run_id: int, over_cap: int) -> None:
         decided = [s for s in statuses if s in DECIDED and s != "failed"]
         failed = statuses.count("failed")
         if not decided and not failed and not over_cap and not stopped:
+            clear_agent_runs(session, run_id, [VERIFIER_SLUG])
             return
-        clear_agent_runs(session, run_id, [VERIFIER_SLUG])
         counts = ", ".join(
             f"{statuses.count(s)} {s}"
             for s in ("confirmed", "plausible", "refuted")
             if s in statuses
         )
-        reason = f"checks findings of medium severity or above: {counts or 'none decided'}"
+        reason = f"{VERIFIER_REASON}: {counts or 'none decided'}"
         if over_cap:
             reason += f"; {over_cap} over the cap"
         if stopped:
@@ -411,19 +480,27 @@ def _record(services: Services, run_id: int, over_cap: int) -> None:
                 LlmCall.run_id == run_id, LlmCall.purpose == "verify"
             )
         )
-        agent_run = AgentRun(
-            run_id=run_id,
-            agent_slug=VERIFIER_SLUG,
-            agent_version=1,
-            required=False,
-            status=AgentRunStatus.PARTIAL if failed or over_cap or stopped else AgentRunStatus.DONE,
-            selection_reason=reason,
-            selected_by="rule",
-            categories=[],
-            error=f"{failed} finding(s) could not be verified" if failed else None,
-            cost_usd=float(cost or 0.0),
+        status = AgentRunStatus.PARTIAL if failed or over_cap or stopped else AgentRunStatus.DONE
+        agent_run = session.scalar(
+            select(AgentRun).where(AgentRun.run_id == run_id, AgentRun.agent_slug == VERIFIER_SLUG)
         )
-        session.add(agent_run)
+        if agent_run is None:
+            agent_run = AgentRun(
+                run_id=run_id, agent_slug=VERIFIER_SLUG, status=status, activity=[]
+            )
+            session.add(agent_run)
+        now = utcnow()
+        agent_run.agent_version = 1
+        agent_run.required = False
+        agent_run.status = status
+        agent_run.selection_reason = reason
+        agent_run.selected_by = "rule"
+        agent_run.categories = []
+        agent_run.error = f"{failed} finding(s) could not be verified" if failed else None
+        agent_run.cost_usd = float(cost or 0.0)
+        agent_run.started_at = agent_run.started_at or now
+        agent_run.finished_at = now
+        agent_run.activity = with_line(list(agent_run.activity or []), f"done: {counts or reason}")
         session.flush()
         session.execute(
             update(LlmCall)
