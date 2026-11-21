@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 
 import { contextApi, relatedApi, spendingApi } from "../api";
 import { Credentials } from "../components/Credentials";
@@ -11,6 +11,8 @@ import { ServiceLinkList } from "../components/Related";
 import { ThemeSwitch } from "../components/ThemeSwitch";
 import { errorMessage } from "../lib/format";
 import { navigate, useResource } from "../lib/hooks";
+import { parseSettingsTab, SETTINGS_TABS, settingsPath, type SettingsTab } from "../lib/settingsTabs";
+import type { RepoSummary } from "../types";
 
 function AddServiceLink({ onAdded }: { onAdded: () => void }) {
   const [from, setFrom] = useState("");
@@ -119,81 +121,159 @@ function SpendingForm({ version }: { version: number }) {
   );
 }
 
+/** Follows the URL hash, so links such as /settings#reviews, Back and Forward pick the tab. */
+function useSettingsTab(): [SettingsTab, (tab: SettingsTab) => void] {
+  const [tab, setTab] = useState(() => parseSettingsTab(window.location.hash));
+  useEffect(() => {
+    const sync = (): void => {
+      setTab(parseSettingsTab(window.location.hash));
+    };
+    window.addEventListener("hashchange", sync);
+    window.addEventListener("popstate", sync);
+    return () => {
+      window.removeEventListener("hashchange", sync);
+      window.removeEventListener("popstate", sync);
+    };
+  }, []);
+  const choose = (next: SettingsTab): void => {
+    setTab(next);
+    // Replaced rather than pushed: switching tabs should not fill the Back button.
+    window.history.replaceState(null, "", settingsPath(next));
+  };
+  return [tab, choose];
+}
+
 export function Settings({ version }: { version: number }) {
   const notes = useResource(() => contextApi.workspaceNotes(), String(version));
   const repos = useResource(() => contextApi.repos(), String(version));
   const links = useResource(() => relatedApi.serviceLinks(), String(version));
+  const [tab, setTab] = useSettingsTab();
+
+  // Every panel stays mounted and only the chosen one shows, so unsaved edits survive a tab switch.
+  const panel = (key: SettingsTab, children: ReactNode) => (
+    <div role="tabpanel" id={`settings-panel-${key}`} aria-labelledby={`settings-tab-${key}`} hidden={tab !== key}>
+      {children}
+    </div>
+  );
 
   return (
     <main className="page settings">
       <h1>Settings</h1>
-      <section>
-        <h2>Appearance</h2>
-        <p className="muted small">System follows your operating system, switching live. Kept in this browser.</p>
-        <ThemeSwitch showLabels />
-      </section>
-      <section>
-        <h2>Model</h2>
-        <ModelSourceForm version={version} />
-        <ModelsForm version={version} />
-      </section>
-      <section>
-        <h2>Credentials</h2>
-        <Credentials version={version} />
-      </section>
-      <section>
-        <h2>Review requests</h2>
-        <IntakeForm version={version} />
-      </section>
-      <section>
-        <h2>Probing</h2>
-        <ProbingForm version={version} />
-      </section>
-      <section>
-        <h2>Workspace notes</h2>
-        <p className="muted small">
-          Facts and business rules the code does not state. Every review and chat, in every repository, reads them.
-        </p>
-        {notes.error && <p className="error">{notes.error}</p>}
-        <NotesEditor notes={notes.data ?? []} repoId={null} onChanged={notes.reload} />
-      </section>
-      <section>
-        <h2>Spending</h2>
-        <SpendingForm version={version} />
-      </section>
-      <section>
-        <h2>Service map</h2>
-        <p className="muted small">
-          Which repository another one reaches, and through what: a URL setting, a queue topic or a shared library. Chat
-          reads across these links.
-        </p>
-        <ServiceLinkList links={links.data ?? []} onChanged={links.reload} />
-        <AddServiceLink onAdded={links.reload} />
-      </section>
-      <section>
-        <h2>Repositories</h2>
-        {repos.data?.length === 0 && <p className="muted">Repositories appear here once you add a PR from them.</p>}
-        <ul className="repo-list">
-          {(repos.data ?? []).map((repo) => (
-            <li key={repo.id}>
-              <a
-                href={`/repos/${repo.id}`}
-                onClick={(e) => {
-                  e.preventDefault();
-                  navigate(`/repos/${repo.id}`);
-                }}
-              >
-                {repo.full_name}
-              </a>{" "}
-              <span className="muted small">
-                {repo.pr_count} PR{repo.pr_count === 1 ? "" : "s"} · {repo.note_count} note{repo.note_count === 1 ? "" : "s"}
-                {repo.has_instructions ? " · has instructions" : ""}
-              </span>
-            </li>
-          ))}
-        </ul>
-      </section>
+      <div className="tabs settings-tabs" role="tablist" aria-label="Settings sections">
+        {SETTINGS_TABS.map(([key, label]) => (
+          <button
+            key={key}
+            type="button"
+            role="tab"
+            id={`settings-tab-${key}`}
+            className="tab"
+            aria-selected={tab === key}
+            aria-controls={`settings-panel-${key}`}
+            onClick={() => {
+              setTab(key);
+            }}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+      {panel(
+        "general",
+        <>
+          <section>
+            <h2>Appearance</h2>
+            <p className="muted small">System follows your operating system, switching live. Kept in this browser.</p>
+            <ThemeSwitch showLabels />
+          </section>
+          <section>
+            <h2>Spending</h2>
+            <SpendingForm version={version} />
+          </section>
+        </>,
+      )}
+      {panel(
+        "model",
+        <section>
+          <h2>Model</h2>
+          <ModelSourceForm version={version} />
+          <ModelsForm version={version} />
+        </section>,
+      )}
+      {panel(
+        "credentials",
+        <section>
+          <h2>Credentials</h2>
+          <Credentials version={version} />
+        </section>,
+      )}
+      {panel(
+        "reviews",
+        <>
+          <section>
+            <h2>Review requests</h2>
+            <IntakeForm version={version} />
+          </section>
+          <section>
+            <h2>Workspace notes</h2>
+            <p className="muted small">
+              Facts and business rules the code does not state. Every review and chat, in every repository, reads them.
+            </p>
+            {notes.error && <p className="error">{notes.error}</p>}
+            <NotesEditor notes={notes.data ?? []} repoId={null} onChanged={notes.reload} />
+          </section>
+        </>,
+      )}
+      {panel(
+        "repositories",
+        <>
+          <RepositoryList repos={repos.data} />
+          <section>
+            <h2>Service map</h2>
+            <p className="muted small">
+              Which repository another one reaches, and through what: a URL setting, a queue topic or a shared library.
+              Chat reads across these links.
+            </p>
+            <ServiceLinkList links={links.data ?? []} onChanged={links.reload} />
+            <AddServiceLink onAdded={links.reload} />
+          </section>
+        </>,
+      )}
+      {panel(
+        "probing",
+        <section>
+          <h2>Probing</h2>
+          <ProbingForm version={version} />
+        </section>,
+      )}
     </main>
+  );
+}
+
+function RepositoryList({ repos }: { repos: RepoSummary[] | null }) {
+  return (
+    <section>
+      <h2>Repositories</h2>
+      {repos?.length === 0 && <p className="muted">Repositories appear here once you add a PR from them.</p>}
+      <ul className="repo-list">
+        {(repos ?? []).map((repo) => (
+          <li key={repo.id}>
+            <a
+              href={`/repos/${repo.id}`}
+              onClick={(e) => {
+                e.preventDefault();
+                navigate(`/repos/${repo.id}`);
+              }}
+            >
+              {repo.full_name}
+            </a>{" "}
+            <span className="muted small">
+              {repo.pr_count} PR{repo.pr_count === 1 ? "" : "s"} · {repo.note_count} note{repo.note_count === 1 ? "" : "s"}
+              {repo.has_instructions ? " · has instructions" : ""}
+            </span>
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }
 
@@ -225,10 +305,10 @@ export function RepoSettings({ repoId, version }: { repoId: number; version: num
     <main className="page settings">
       <nav className="crumbs">
         <a
-          href="/settings"
+          href={settingsPath("repositories")}
           onClick={(e) => {
             e.preventDefault();
-            navigate("/settings");
+            navigate(settingsPath("repositories"));
           }}
         >
           ← Settings

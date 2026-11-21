@@ -884,6 +884,7 @@ tr.inline-row .annot { margin: var(--sp-2) 0; }
 .settings section > h2, .settings section > h3, .agent-page section > h3 { margin-bottom: var(--sp-4); }
 .settings section > p, .agent-page section > p { margin-bottom: var(--sp-4); }
 .settings .crumbs, .agent-page .crumbs { margin-bottom: var(--sp-6); }
+.settings-tabs { max-width: 960px; margin-bottom: var(--sp-7); }
 .form-grid { display: grid; gap: var(--sp-5); max-width: 50rem; }
 .form-grid label, .agent-page > label { display: flex; flex-direction: column; gap: var(--sp-3); font-size: var(--fs-13); font-weight: 600; }
 .checkbox-list { display: flex; flex-wrap: wrap; gap: var(--sp-3) var(--sp-6); }

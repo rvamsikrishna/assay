@@ -8,6 +8,7 @@ import { TagPill } from "../components/Tags";
 import { errorMessage, SEVERITY_ORDER } from "../lib/format";
 import { navigate, useResource } from "../lib/hooks";
 import { useKeys } from "../lib/keys";
+import { settingsPath } from "../lib/settingsTabs";
 import { allTags } from "../lib/tags";
 import { updateLabel } from "../lib/updates";
 import {
@@ -341,10 +342,10 @@ export function Dashboard({ version }: { version: number }) {
           <p className="xs muted">
             Or let it add PRs where your review is requested:{" "}
             <a
-              href="/settings"
+              href={settingsPath("reviews")}
               onClick={(e) => {
                 e.preventDefault();
-                navigate("/settings");
+                navigate(settingsPath("reviews"));
               }}
             >
               Settings › Review requests

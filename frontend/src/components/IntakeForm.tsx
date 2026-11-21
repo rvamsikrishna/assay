@@ -34,20 +34,20 @@ export function IntakeForm({ version }: { version: number }) {
   };
 
   return (
-    <div className="intake-form">
+    <div className="stack intake-form">
       <p className="muted small">
         At each check for new commits (set on the dashboard), look for open PRs where your review is requested and
         analyse the ones not here yet. Each analysis follows your spending limits, and at most five are added per check.
         Drafts wait until they are ready; PRs you already have, or set aside, are left alone.
       </p>
-      <label>
+      <label className="check">
         <input
           type="checkbox"
           checked={data.enabled}
           onChange={(e) => {
             save(e.target.checked);
           }}
-        />{" "}
+        />
         Add and analyse PRs where my review is requested
       </label>
       <label className="intake-repos">

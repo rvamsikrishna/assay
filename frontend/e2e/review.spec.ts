@@ -257,11 +257,14 @@ test.describe.serial("review a pull request end to end", () => {
     await page.getByRole("button", { name: "Save instructions" }).click();
     await expect(page.getByText("Saved. The next analysis uses it.")).toBeVisible();
 
-    await page.getByRole("link", { name: "Settings", exact: true }).click();
+    // Back to the Repositories tab the page came from.
+    await page.getByRole("link", { name: "← Settings" }).click();
+    await expect(page.getByRole("tab", { name: "Repositories" })).toHaveAttribute("aria-selected", "true");
+    await expect(page.getByText("1 PR · 1 note · has instructions")).toBeVisible();
+    await page.getByRole("tab", { name: "Reviews" }).click();
     await page.getByLabel("New note").fill("All money is in cents.");
     await page.getByRole("button", { name: "Add note" }).click();
     await expect(page.getByText("All money is in cents.")).toBeVisible();
-    await expect(page.getByText("1 PR · 1 note · has instructions")).toBeVisible();
   });
 
   test("links a PR in another service from a suggestion", async ({ page }) => {
@@ -561,7 +564,7 @@ test.describe.serial("review a pull request end to end", () => {
     await expect(missing.getByText(/Drafted on api\.py:5/)).toBeVisible();
 
     // Settings list the sandbox and the repository allowed to run code.
-    await page.goto("/settings");
+    await page.goto("/settings#probing");
     const probing = page.locator("section", { has: page.getByRole("heading", { name: "Probing" }) });
     await expect(probing.getByRole("radio", { name: /This machine \(tests only\)/ })).toBeChecked();
     await expect(probing.getByRole("checkbox", { name: "acme/shop" })).toBeChecked();
@@ -606,6 +609,7 @@ test.describe.serial("review a pull request end to end", () => {
 
   test("shows the stored credentials masked and saves a new one", async ({ page }) => {
     await page.goto("/settings");
+    await page.getByRole("tab", { name: "Credentials" }).click();
     // Already in the credential store (seeded by the test server): shown, not asked for again.
     const acme = page.getByRole("region", { name: "GitHub tokens for acme" });
     await expect(acme).toContainText("github_pat_****1234");

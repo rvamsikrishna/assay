@@ -35,8 +35,11 @@ describe("Settings", () => {
     const remove = vi.spyOn(contextApi, "deleteNote").mockResolvedValue({});
     render(<Settings version={0} />);
 
-    expect(await screen.findByText("Orders are archived, never deleted.")).toBeInTheDocument();
-    expect(screen.getByText("2 PRs · 1 note · has instructions")).toBeInTheDocument();
+    await user.click(screen.getByRole("tab", { name: "Repositories" }));
+    expect(await screen.findByText("2 PRs · 1 note · has instructions")).toBeVisible();
+
+    await user.click(screen.getByRole("tab", { name: "Reviews" }));
+    expect(await screen.findByText("Orders are archived, never deleted.")).toBeVisible();
 
     await user.type(screen.getByLabelText("New note"), "All money is in cents.");
     await user.click(screen.getByRole("button", { name: "Add note" }));
@@ -50,6 +53,25 @@ describe("Settings", () => {
 
     await user.click(await screen.findByRole("button", { name: "Delete" }));
     expect(remove).toHaveBeenCalledWith(4);
+  });
+
+  it("opens the tab the URL names and keeps the choice in the URL", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(contextApi, "workspaceNotes").mockResolvedValue([]);
+    vi.spyOn(contextApi, "repos").mockResolvedValue([]);
+    window.history.replaceState(null, "", "/settings#probing");
+    render(<Settings version={0} />);
+    expect(screen.getByRole("tab", { name: "Probing" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("heading", { name: "Probing" })).toBeVisible();
+    expect(screen.queryByRole("heading", { name: "Appearance" })).toBeNull();
+
+    await user.click(screen.getByRole("tab", { name: "Credentials" }));
+    expect(window.location.hash).toBe("#credentials");
+    expect(screen.getByRole("tabpanel", { name: "Credentials" })).toBeVisible();
+
+    await user.click(screen.getByRole("tab", { name: "General" }));
+    expect(window.location.hash).toBe("");
+    window.history.replaceState(null, "", "/");
   });
 
   it("saves the spending limits", async () => {

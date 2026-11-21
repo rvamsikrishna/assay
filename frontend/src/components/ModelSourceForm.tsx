@@ -31,7 +31,7 @@ const CHOICES: readonly Choice[] = [
     status: (data) =>
       data.api_key_set
         ? { ok: true, text: "Key set" }
-        : { ok: false, text: "Not set: add it under Credentials below" },
+        : { ok: false, text: "Not set: add it in the Credentials tab" },
   },
 ];
 

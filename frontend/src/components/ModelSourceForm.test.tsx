@@ -17,7 +17,7 @@ describe("ModelSourceForm", () => {
       models: [{ model: "claude-haiku-5-5", ok: true, error: null }],
     });
     render(<ModelSourceForm version={0} />);
-    expect(await screen.findByText("Not set: add it under Credentials below")).toBeInTheDocument();
+    expect(await screen.findByText("Not set: add it in the Credentials tab")).toBeInTheDocument();
     expect(screen.getByText("Found")).toBeInTheDocument();
     await user.click(screen.getByRole("radio", { name: /My Claude Code/ }));
     expect(save).toHaveBeenCalledWith("claude_code");
