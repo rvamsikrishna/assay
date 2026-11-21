@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 from collections import Counter
 from collections.abc import Callable
+from dataclasses import replace
 from typing import Any
 
 from sqlalchemy import delete, func, select
@@ -46,7 +47,7 @@ from assay.db.models import (
 )
 from assay.db.types import utcnow
 from assay.git.diff_parse import DiffFile, DiffSide, LineKind
-from assay.git.mirror import GrepHit, Mirror
+from assay.git.mirror import GrepHit, Mirror, check_sha
 from assay.github.reader import GitHubReader, PullInfo
 from assay.github.urls import PrRef
 from assay.groups import analysed_members
@@ -258,6 +259,18 @@ def _snapshot_id(services: Services, run_id: int) -> int:
 # --- stage 1: ingest ------------------------------------------------------------------------
 
 
+def run_pin(config: dict[str, Any]) -> tuple[str, str] | None:
+    """The (base, head) commits a run is pinned to, or None to review the PR as it is now.
+
+    Only the benchmark (assay.bench) pins runs: it reviews each PR at the commits its dataset
+    was labelled against, which are usually not the PR's current head.
+    """
+    pin = config.get("pin")
+    if not isinstance(pin, dict):
+        return None
+    return check_sha(str(pin.get("base_sha", ""))), check_sha(str(pin.get("head_sha", "")))
+
+
 def stage_ingest(services: Services, run_id: int) -> None:
     with session_scope(services.sessions) as session:
         run = _get_run(session, run_id)
@@ -267,26 +280,22 @@ def stage_ingest(services: Services, run_id: int) -> None:
         repo = pr.repo
         ref = PrRef(repo.owner, repo.name, pr.number)
         remote_url, seed = repo.remote_url, mirror_seed(repo)
+        pin = run_pin(run.config)
 
     with services.github(ref.owner) as rest:
         reader = GitHubReader(rest)
-        info = reader.pull(ref)
         mirror = services.mirror(ref.owner, ref.repo, remote_url, network=True)
         mirror.ensure(seed_from=seed)
-        mirror.fetch_pull(ref.number, info.base_ref)
-        if not mirror.has_commit(info.head_sha):
-            # The PR moved between the API read and the fetch: read again once.
-            info = reader.pull(ref)
-            mirror.fetch_pull(ref.number, info.base_ref)
-            if not mirror.has_commit(info.head_sha):
-                raise PipelineError(f"head commit {info.head_sha[:12]} not found after fetching")
+        info = fetch_head(reader, mirror, ref, pin)
         if not mirror.has_commit(info.base_sha):
             raise PipelineError(f"base commit {info.base_sha[:12]} not found after fetching")
         merge_base = mirror.merge_base(info.base_sha, info.head_sha)
         files = mirror.diff(merge_base, info.head_sha)
         mirror.pin(info.head_sha)
         call_sites = call_sites_at_head(mirror, files, info.head_sha)
-        comments = reader.review_comments(ref)
+        # A pinned run reviews a past commit: the PR's threads were written later, and for the
+        # benchmark they are the answers, so they are left out.
+        comments = reader.review_comments(ref) if pin is None else []
         ci_status, context = read_ci_and_issues(reader, ref, info)
 
     signals = compute_signals(files, ci_status)
@@ -339,6 +348,28 @@ def stage_ingest(services: Services, run_id: int) -> None:
                     created_at_github=comment.created_at,
                 )
             )
+
+
+def fetch_head(
+    reader: GitHubReader, mirror: Mirror, ref: PrRef, pin: tuple[str, str] | None
+) -> PullInfo:
+    """The PR as GitHub has it, with its head (or the pinned commits) fetched into the mirror."""
+    info = reader.pull(ref)
+    if pin is not None:
+        # The title and description still come from GitHub; the code is the pinned pair.
+        info = replace(info, base_sha=pin[0], head_sha=pin[1])
+        mirror.fetch_commits([sha for sha in pin if not mirror.has_commit(sha)])
+        if not mirror.has_commit(info.head_sha):
+            raise PipelineError(f"pinned head {info.head_sha[:12]} not found after fetching")
+        return info
+    mirror.fetch_pull(ref.number, info.base_ref)
+    if not mirror.has_commit(info.head_sha):
+        # The PR moved between the API read and the fetch: read again once.
+        info = reader.pull(ref)
+        mirror.fetch_pull(ref.number, info.base_ref)
+        if not mirror.has_commit(info.head_sha):
+            raise PipelineError(f"head commit {info.head_sha[:12]} not found after fetching")
+    return info
 
 
 def read_ci_and_issues(

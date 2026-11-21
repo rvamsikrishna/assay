@@ -7,6 +7,7 @@ import getpass
 import socket
 import sys
 from collections.abc import Callable, Sequence
+from pathlib import Path
 
 import keyring.errors
 
@@ -94,6 +95,8 @@ def _build_parser() -> argparse.ArgumentParser:
     probe_check.add_argument("--adapter", help="only this language adapter")
     probe_check.set_defaults(handler=_cmd_probe_check)
 
+    _add_bench_parser(commands)
+
     serve = commands.add_parser("serve", help="start the local web app")
     serve.add_argument("--port", type=int, default=8765)
     serve.add_argument("--no-browser", action="store_true", help="do not open a browser tab")
@@ -105,6 +108,181 @@ def _build_parser() -> argparse.ArgumentParser:
     serve.set_defaults(handler=_cmd_serve)
 
     return parser
+
+
+def _add_bench_parser(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+    bench = commands.add_parser(
+        "bench", help="measure the review against the AACR-Bench dataset (scratch folder only)"
+    )
+    bench_commands = bench.add_subparsers(required=True, metavar="ACTION")
+    data_help = "a scratch data folder for the benchmark; never your own Assay data"
+
+    fetch = bench_commands.add_parser("fetch", help="download the pinned dataset")
+    fetch.add_argument("--data", type=Path, required=True, help=data_help)
+    fetch.add_argument("--version", default="v2", choices=["v1", "v2"])
+    fetch.set_defaults(handler=_cmd_bench_fetch)
+
+    run = bench_commands.add_parser(
+        "run", help="review a slice of the dataset's PRs, pinned to their labelled commits"
+    )
+    run.add_argument("--data", type=Path, required=True, help=data_help)
+    run.add_argument("--slice", required=True, help="a name for this slice, such as small-20")
+    run.add_argument("--languages", default="python,typescript,go,java")
+    run.add_argument("--max-prs", type=int, default=20)
+    run.add_argument("--max-lines", type=int, help="skip PRs with more changed lines")
+    run.add_argument(
+        "--max-repo-mb",
+        type=int,
+        default=500,
+        help="skip repositories larger than this on GitHub (0 for no limit)",
+    )
+    run.add_argument(
+        "--allow-unknown-size",
+        action="store_true",
+        help="also run repositories whose size GitHub did not report (they may be huge)",
+    )
+    run.add_argument(
+        "--github-owner",
+        help="whose stored read token reads the public repositories (default: the only one)",
+    )
+    _add_model_options(run)
+    run.add_argument("--cap-usd", type=float, default=10.0, help="spending cap per PR (default 10)")
+    run.set_defaults(handler=_cmd_bench_run)
+
+    score = bench_commands.add_parser("score", help="judge a slice's findings and report")
+    score.add_argument("--data", type=Path, required=True, help=data_help)
+    score.add_argument("--slice", required=True)
+    _add_model_options(score)
+    score.add_argument("--workers", type=int, default=4, help="judge calls at once")
+    score.add_argument(
+        "--include-unanchored",
+        action="store_true",
+        help="also count findings whose quote was not found in the code (left out by default)",
+    )
+    score.set_defaults(handler=_cmd_bench_score)
+
+
+def _add_model_options(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--source",
+        choices=["api", "claude_code"],
+        help="where model calls go; kept in the scratch folder (default: as set there, "
+        "else your Claude Code)",
+    )
+    parser.add_argument(
+        "--model",
+        action="append",
+        default=[],
+        metavar="ROLE=MODEL",
+        help="a model per role (small, specialist, verifier), such as verifier=claude-sonnet-5-5",
+    )
+
+
+def _bench_token_owner(chosen: str | None) -> str:
+    if chosen:
+        return chosen
+    owners = secrets.github_owners()
+    if len(owners) != 1:
+        raise ValueError(
+            "choose whose read token to use with --github-owner "
+            f"(stored: {', '.join(owners) or 'none'})"
+        )
+    return owners[0]
+
+
+def _cmd_bench_fetch(args: argparse.Namespace) -> int:
+    from assay.bench import dataset  # noqa: PLC0415 - only this command needs it
+    from assay.bench.guard import BenchError, check_scratch  # noqa: PLC0415
+
+    try:
+        manifest = dataset.fetch(check_scratch(args.data), args.version)
+    except BenchError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    print(
+        f"AACR-Bench {manifest['version']} at revision {manifest['revision'][:12]}: "
+        f"{manifest['references']} reference comments on {manifest['prs']} PRs."
+    )
+    return 0
+
+
+def _cmd_bench_run(args: argparse.Namespace) -> int:
+    from assay.bench import dataset, runner  # noqa: PLC0415 - only this command needs it
+    from assay.bench.guard import BenchError, check_scratch  # noqa: PLC0415
+    from assay.bench.slicing import SliceSpec, parse_languages  # noqa: PLC0415
+
+    try:
+        data_dir = check_scratch(args.data)
+        manifest, prs = dataset.load(data_dir)
+        spec = SliceSpec(
+            name=args.slice,
+            languages=parse_languages(args.languages),
+            max_prs=args.max_prs,
+            max_lines=args.max_lines,
+            max_repo_mb=args.max_repo_mb or None,
+            allow_unknown_size=args.allow_unknown_size,
+        )
+        owner = _bench_token_owner(args.github_owner)
+        services = runner.bench_services(Settings(data_dir=data_dir), owner)
+        runner.configure(
+            services,
+            source=args.source,
+            models=runner.parse_models(args.model),
+            cap_usd=args.cap_usd,
+        )
+        chosen, unknown = runner.prepare_slice(
+            data_dir, spec, manifest, prs, runner.size_lookup(services, owner)
+        )
+        if unknown:
+            print(
+                f"Left out {len(unknown)} repositor{'y' if len(unknown) == 1 else 'ies'} whose "
+                f"size GitHub did not report ({', '.join(unknown)}); "
+                "--allow-unknown-size runs them."
+            )
+        print(f"Slice {spec.name}: {len(chosen)} PR(s). Nothing is posted to GitHub.")
+        counts = runner.run_slice(services, data_dir, spec.name, chosen, print)
+    except (BenchError, secrets.SecretError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    print(
+        f"{counts['done']} done, {counts['failed']} failed, {counts['skipped']} already done. "
+        f"Next: uv run assay bench score --data {args.data} --slice {spec.name}"
+    )
+    return 1 if counts["failed"] else 0
+
+
+def _cmd_bench_score(args: argparse.Namespace) -> int:
+    from assay.bench import dataset, runner, scoring  # noqa: PLC0415 - only this command needs it
+    from assay.bench.guard import BenchError, check_scratch  # noqa: PLC0415
+    from assay.services import build_services  # noqa: PLC0415
+
+    try:
+        data_dir = check_scratch(args.data)
+        _manifest, prs = dataset.load(data_dir)
+        services = runner.lock_down(build_services(Settings(data_dir=data_dir)))
+        runner.configure_models(
+            services, source=args.source, models=runner.parse_models(args.model)
+        )
+        results = scoring.score_slice(
+            services,
+            data_dir,
+            args.slice,
+            prs,
+            print,
+            workers=args.workers,
+            include_unanchored=args.include_unanchored,
+        )
+    except BenchError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    overall = results["overall"]
+    print(
+        f"{results['evaluated']} PR(s) scored, {len(results['missing'])} missing: "
+        f"precision {overall['precision']:.3f}, recall {overall['recall']:.3f}, "
+        f"F1 {overall['f1']:.3f}. Report: "
+        f"{runner.slice_dir(data_dir, args.slice) / scoring.REPORT}"
+    )
+    return 0
 
 
 def port_is_free(host: str, port: int) -> bool:

@@ -1,7 +1,19 @@
 Assay
 =====
 
-This product includes software from alibaba/open-code-review
-(https://github.com/alibaba/open-code-review), licensed under the Apache License, Version 2.0:
-the language review checklists in src/assay/review/checklists/. See the NOTICE and LICENSE files
+Third-party material included in this repository:
+
+alibaba/open-code-review (https://github.com/alibaba/open-code-review)
+Licensed under the Apache License, Version 2.0: http://www.apache.org/licenses/LICENSE-2.0
+The language review checklists in src/assay/review/checklists/. See the NOTICE and LICENSE files
 in that folder for the details, the changes made and the license text.
+
+AACR-Bench (https://github.com/alibaba/aacr-bench)
+Copyright the AACR-Bench authors (Alibaba).
+Licensed under the Apache License, Version 2.0: http://www.apache.org/licenses/LICENSE-2.0
+src/assay/bench/judge.py adapts the file-level judge prompt and src/assay/bench/scoring.py the
+file-level semantic coverage metric from evaluation/judge.py at commit
+c99d126f17ada739d2b4d51d814b6c62a2aa4ab9. The judge answers through a JSON schema instead of
+free text; the changes are described in judge.py. The dataset itself is downloaded at run time
+(Hugging Face Alibaba-Aone/aacr-bench, revision 86705ac25e4da6d8fdf178ef12c07bf28de3f491) and
+is not included here.

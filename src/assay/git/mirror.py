@@ -155,6 +155,21 @@ class Mirror:
             env=self.env,
         )
 
+    def fetch_commits(self, shas: list[str]) -> None:
+        """Fetch commits by SHA, kept under refs/assay/pinned/ so gc cannot drop them.
+
+        GitHub serves any commit it still holds by SHA, including PR commits that a later
+        force-push left unreachable, which a branch or refs/pull fetch would miss.
+        """
+        if not shas:
+            return
+        refspecs = [f"+{check_sha(sha)}:refs/assay/pinned/{sha}" for sha in shas]
+        run_git(
+            ["fetch", "--no-tags", "--quiet", "origin", *refspecs],
+            git_dir=self.path,
+            env=self.env,
+        )
+
     def has_commit(self, sha: str) -> bool:
         result = run_git(
             ["cat-file", "-e", f"{check_sha(sha)}^{{commit}}"],

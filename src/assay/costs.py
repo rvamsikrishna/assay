@@ -42,6 +42,7 @@ _PURPOSES = {
     "write_review": "Review drafts",
     "chat": "Chat",
     "trial": "Prompt trials",
+    "bench_judge": "Benchmark judging",
 }
 
 
