@@ -21,6 +21,12 @@ const REPO: RepoDetail = {
     { ...LEVEL, name: "relaxed", label: "Relaxed", description: "Medium and above.", min_severity: "medium" },
   ],
   checklists: true,
+  effort: "medium",
+  effort_levels: [
+    { name: "low", label: "Low", description: "One pass per reviewer, no plan." },
+    { name: "medium", label: "Medium", description: "Security and correctness look twice." },
+    { name: "high", label: "High", description: "Every reviewer looks twice. Costs the most." },
+  ],
   notes: [note],
 };
 
@@ -126,6 +132,19 @@ describe("Settings", () => {
     expect(box).toBeChecked();
     await user.click(box);
     expect(set).toHaveBeenCalledWith(7, false);
+  });
+
+  it("sets the review effort for the repository", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(contextApi, "repo").mockResolvedValue(REPO);
+    const set = vi.spyOn(contextApi, "setEffort").mockResolvedValue({});
+    render(<RepoSettings repoId={7} version={0} />);
+    const group = await screen.findByRole("radiogroup", { name: "Review effort" });
+    expect(within(group).getByRole("radio", { name: /Medium/ })).toBeChecked();
+    expect(within(group).getByText("Every reviewer looks twice. Costs the most.")).toBeVisible();
+    expect(screen.getByText(/Higher effort finds more on large PRs and costs more/)).toBeVisible();
+    await user.click(within(group).getByRole("radio", { name: /High/ }));
+    expect(set).toHaveBeenCalledWith(7, "high");
   });
 });
 

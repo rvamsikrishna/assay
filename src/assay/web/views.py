@@ -85,6 +85,31 @@ def tracking_view(tracking: dict[str, Any] | None) -> dict[str, int] | None:
 _ACTIVE = (RunStatus.QUEUED, RunStatus.RUNNING, RunStatus.WAITING)
 
 
+def review_plan_view(run: AnalysisRun | None) -> dict[str, Any] | None:
+    """The run's review plan (pipeline.planning): its summary and risk points, or why it has
+    none. None for runs from before plans. The summary and risks are model text."""
+    plan = (run.config or {}).get("review_plan") if run is not None else None
+    if not isinstance(plan, dict):
+        return None
+    written = bool(plan.get("written"))
+    risks = plan.get("risks") if written else []
+    return {
+        "written": written,
+        "level": str(plan.get("level") or ""),
+        "reason": str(plan.get("reason") or ""),
+        "summary": str(plan.get("summary") or "") if written else "",
+        "risks": [
+            {
+                "path": str(r.get("path", "")),
+                "risk": str(r.get("risk", "")),
+                "severity": str(r.get("severity", "medium")),
+            }
+            for r in (risks if isinstance(risks, list) else [])
+            if isinstance(r, dict)
+        ],
+    }
+
+
 def stages_view(run: AnalysisRun) -> list[dict[str, Any]]:
     """Each stage of the run: done, running, pending, failed or skipped, with its times.
 
@@ -606,6 +631,7 @@ def pr_detail(session: Session, pr: PullRequest) -> dict[str, Any]:
             if done
             else [],
         },
+        "review_plan": review_plan_view(done),
         "explanation": explanation_view(session, done),
         "diagram": diagram_view(session, done, findings),
         "risk": [

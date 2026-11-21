@@ -33,6 +33,10 @@ _SMALL_INPUT_TOKENS = 6_000
 _SMALL_OUTPUT_TOKENS = 3_000
 _RELOCATE_INPUT_TOKENS = 4_000
 _RELOCATE_OUTPUT_TOKENS = 200
+# The plan (review.effort), and the findings listed again in a second round.
+_PLAN_INPUT_TOKENS = 400
+_PLAN_OUTPUT_TOKENS = 1_500
+_ROUND_TWO_INPUT_TOKENS = 1_000
 _CHARS_PER_TOKEN = 3.5
 
 OVER_CAP = "the spending cap for this analysis was reached"
@@ -71,12 +75,15 @@ class Estimate:
     pack_tokens: int
     agents: int
     verifications: int
+    # The review effort's extra calls: a plan, and second rounds for this many agents.
+    plan: bool = False
+    second_rounds: int = 0
 
     def to_json(self) -> dict[str, Any]:
         return asdict(self)
 
 
-def estimate(
+def estimate(  # noqa: PLR0913 - every part of an analysis that costs
     pack_chars: int,
     agents: int,
     *,
@@ -85,18 +92,40 @@ def estimate(
     small_model: str,
     max_verifications: int,
     max_relocations: int = 0,
+    plan: bool = False,
+    second_rounds: int = 0,
 ) -> Estimate:
-    """An upper-end guess: every agent that could run does, and each yields one finding."""
+    """An upper-end guess: every agent that could run does, and each yields one finding.
+
+    `plan` and `second_rounds` are the review effort's extra calls (review.effort).
+    """
     pack = int(pack_chars / _CHARS_PER_TOKEN)
     total = 0.0
+    if plan:
+        # The plan goes first and writes the pack's cache entry the agents then read.
+        total += cost_usd(
+            specialist_model,
+            input_tokens=_PLAN_INPUT_TOKENS,
+            output_tokens=_PLAN_OUTPUT_TOKENS,
+            cache_read=0,
+            cache_write=pack,
+        )
     for index in range(agents):
+        writes = index == 0 and not plan
         total += cost_usd(
             specialist_model,
             input_tokens=_AGENT_PROMPT_TOKENS,
             output_tokens=_AGENT_OUTPUT_TOKENS,
-            cache_read=pack if index else 0,
-            cache_write=0 if index else pack,
+            cache_read=0 if writes else pack,
+            cache_write=pack if writes else 0,
         )
+    total += second_rounds * cost_usd(
+        specialist_model,
+        input_tokens=_AGENT_PROMPT_TOKENS + _ROUND_TWO_INPUT_TOKENS,
+        output_tokens=_AGENT_OUTPUT_TOKENS,
+        cache_read=pack,
+        cache_write=0,
+    )
     total += cost_usd(
         specialist_model,
         input_tokens=300,
@@ -135,4 +164,4 @@ def estimate(
         cache_read=0,
         cache_write=0,
     )
-    return Estimate(round(total, 2), pack, agents, verifications)
+    return Estimate(round(total, 2), pack, agents, verifications, plan, second_rounds)

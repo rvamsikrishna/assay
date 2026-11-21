@@ -63,6 +63,32 @@ assess it.
 
 REVIEW_TASK = "Review this pull request."
 
+# A second round for the same reviewer (review.effort): its first findings, as already raised.
+ROUND_TWO_TASK = """\
+Review this pull request again. Your first pass already raised the findings in \
+<already_raised>. Do not repeat them or restate them in other words: look only for problems \
+you missed. Return an empty findings list if there is nothing new.
+
+<already_raised>
+{raised}
+</already_raised>"""
+
+PLANNER = """\
+Before several specialist reviewers read this pull request, write a short plan for them: the \
+places most likely to hold a real problem, so they look there with care.
+
+- risks: for the changed files that deserve it, one or two risk points each, such as "the new \
+retry loop has no upper bound" or "the migration drops a column the old code still reads". \
+Name what could go wrong, not what the code does. severity is how bad it would be if the \
+risk is real. Leave out files with nothing notable.
+- summary: two or three sentences on where the risk in this change is concentrated.
+
+Use file paths exactly as they appear in <changed_files>. This is a guide for the reviewers, \
+not a review: do not decide whether a problem is real.
+"""
+
+PLAN_TASK = "Plan the review of this pull request."
+
 EXPLAINER = """\
 Explain this pull request to an engineer who is about to review it and has not seen it.
 

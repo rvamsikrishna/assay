@@ -296,6 +296,20 @@ def probe_interpretation() -> dict[str, Any]:
     }
 
 
+def agent_slug(body: dict[str, Any]) -> str | None:
+    """The specialist agent a request is for, from its role block, or None."""
+    for block in body.get("system", [])[1:]:
+        if match := _AGENT_RE.search(block["text"]):
+            return match.group(1)
+    return None
+
+
+def request_round(body: dict[str, Any]) -> int:
+    """1 for an agent's first request, 2 for a later round (review.effort)."""
+    content = body["messages"][0]["content"] if body.get("messages") else ""
+    return 2 if isinstance(content, str) and "<already_raised>" in content else 1
+
+
 @dataclass
 class Scenario:
     with_secret: bool = True
@@ -330,6 +344,12 @@ class Scenario:
     # Probing: the model's suggested stubs and cases, and its reading of typed words.
     probe_suggest_reply: Reply | None = None
     probe_interpret_reply: Reply | None = None
+    # The review effort of repositories nobody set one for (review.effort). Low, one round and
+    # no plan, unless a test is about the extra calls.
+    effort: str = "low"
+    # Later rounds (review.effort), by agent; otherwise the agent repeats its first answer.
+    round_two_replies: dict[str, Reply] = field(default_factory=dict)
+    plan_reply: Reply | None = None
 
 
 class Harness:
@@ -366,7 +386,11 @@ class Harness:
         self.pull.comments = list(self.scenario.existing_comments)
         self.anthropic = FakeAnthropic(responder=self.respond)
 
-        settings = Settings(data_dir=tmp_path / "data", max_concurrent_llm_calls=2)
+        settings = Settings(
+            data_dir=tmp_path / "data",
+            max_concurrent_llm_calls=2,
+            default_repo_effort=self.scenario.effort,
+        )
         settings.ensure_dirs()
         engine = make_engine(settings.db_path)
         migrate(engine)
@@ -408,6 +432,8 @@ class Harness:
             return self.scenario.triage_reply or self.triage(body)
         if "groups" in properties:
             return self.scenario.merge_reply or self.merge(body)
+        if "risks" in properties:
+            return self.scenario.plan_reply or self.plan(body)
         if "comments" in properties:
             if self.scenario.writer_reply is not None:
                 return self.scenario.writer_reply
@@ -507,19 +533,33 @@ class Harness:
         )
         return Reply.json({"snippet": snippet}, model="claude-haiku-5-5")
 
-    def agent_requests(self) -> dict[str, dict[str, Any]]:
-        """The first request each specialist agent was sent, by slug."""
+    def plan(self, body: dict[str, Any]) -> Reply:
+        """Risk points for the files in the pack, and one for a file the PR does not touch."""
+        pack = body["system"][0]["text"]
+        risks = [
+            {"path": path, "risk": f"check the change in {path}", "severity": "medium"}
+            for path in ("api.py", "config.py")
+            if f"### {path}" in pack
+        ]
+        risks.append({"path": "invented.py", "risk": "not in the PR", "severity": "high"})
+        return Reply.json(
+            {"summary": "The risk is in the query.", "risks": risks}, cache_write=5000
+        )
+
+    def agent_requests(self, round_number: int = 1) -> dict[str, dict[str, Any]]:
+        """The first request each specialist agent was sent in a round, by slug."""
         found: dict[str, dict[str, Any]] = {}
         for request in self.anthropic.requests:
-            system = request.get("system", [])
-            if len(system) > 1 and (match := _AGENT_RE.search(system[1]["text"])):
-                found.setdefault(match.group(1), request)
+            slug = agent_slug(request)
+            if slug is not None and request_round(request) == round_number:
+                found.setdefault(slug, request)
         return found
 
     def agent_reply(self, body: dict[str, Any]) -> Reply:
-        match = _AGENT_RE.search(body["system"][1]["text"])
-        assert match is not None, "agent request without an agent role"
-        slug = match.group(1)
+        slug = agent_slug(body)
+        assert slug is not None, "agent request without an agent role"
+        if request_round(body) > 1 and slug in self.scenario.round_two_replies:
+            return self.scenario.round_two_replies[slug]
         if slug in self.scenario.agent_replies:
             return self.scenario.agent_replies[slug]
         if self.scenario.review_reply is not None:

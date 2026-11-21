@@ -27,6 +27,7 @@ from assay.db.engine import session_scope
 from assay.db.models import LlmCall
 from assay.llm.claude_code import ClaudeCodeCall, ClaudeCodeError, ClaudeCodeResult
 from assay.llm.claude_code import Runner as ClaudeCodeRunner
+from assay.llm.json_repair import repair_object
 from assay.llm.pricing import cost_usd
 from assay.llm.tool_server import SERVER_NAME, RunTool, ToolCall, ToolServer
 from assay.secrets import SecretError
@@ -69,6 +70,9 @@ class LlmRequest:
     agent_run_id: int | None = None
     # Called once, when the response starts streaming: from then on its cache entry is readable.
     on_stream_start: Callable[[], None] | None = None
+    # Repair an answer that is not valid JSON, or is cut off, before giving up (json_repair).
+    # Only for answers made of a list of whole items, such as a reviewer's findings.
+    repair: bool = False
 
 
 @dataclass(frozen=True)
@@ -90,6 +94,8 @@ class LlmResult:
     request_id: str | None = None
     refusal_category: str | None = None
     call_id: int | None = None
+    # What json_repair fixed in the answer, or None when it parsed as it was.
+    repaired: str | None = None
 
 
 @dataclass(frozen=True)
@@ -389,16 +395,27 @@ class LlmGateway:
             return LlmResult(
                 None, True, stop, served_by, counted, cost, request_id, category, call_id=call_id
             )
-        if stop == "max_tokens":
-            raise LlmError(f"{request.purpose}: output was cut off at max_tokens")
         text = _final_text(list(message.content))
-        try:
-            data = json.loads(text)
-        except json.JSONDecodeError as exc:
-            raise LlmError(f"{request.purpose}: response was not valid JSON") from exc
+        note = None
+        if stop == "max_tokens":
+            # A cut-off findings list keeps its complete items; anything else is an error.
+            repaired = repair_object(text) if request.repair else None
+            if repaired is None:
+                raise LlmError(f"{request.purpose}: output was cut off at max_tokens")
+            data, note = repaired.value, repaired.note
+        else:
+            try:
+                data = json.loads(text)
+            except json.JSONDecodeError as exc:
+                repaired = repair_object(text) if request.repair else None
+                if repaired is None:
+                    raise LlmError(f"{request.purpose}: response was not valid JSON") from exc
+                data, note = repaired.value, repaired.note
         if not isinstance(data, dict):
             raise LlmError(f"{request.purpose}: expected a JSON object")
-        return LlmResult(data, False, stop, served_by, counted, cost, request_id, call_id=call_id)
+        return LlmResult(
+            data, False, stop, served_by, counted, cost, request_id, call_id=call_id, repaired=note
+        )
 
     # --- through the user's Claude Code ---------------------------------------------------
 
@@ -469,10 +486,15 @@ class LlmGateway:
                 result.session_id,
                 call_id=call_id,
             )
-        if result.structured is None:
-            raise LlmError(f"{request.purpose}: Claude Code gave no structured answer")
+        data, note = result.structured, None
+        if data is None:
+            # Without a structured answer the JSON may still be in the text, broken.
+            repaired = repair_object(result.text) if request.repair else None
+            if repaired is None:
+                raise LlmError(f"{request.purpose}: Claude Code gave no structured answer")
+            data, note = repaired.value, repaired.note
         return LlmResult(
-            result.structured,
+            data,
             False,
             result.stop_reason,
             result.model,
@@ -480,6 +502,7 @@ class LlmGateway:
             result.cost_usd,
             result.session_id,
             call_id=call_id,
+            repaired=note,
         )
 
     def run_tool_task(self, task: ToolTask, run_tool: RunTool) -> ToolTaskResult:

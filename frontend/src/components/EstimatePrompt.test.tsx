@@ -23,6 +23,14 @@ const RUN: RunView = {
 };
 
 describe("EstimatePrompt", () => {
+  it("says what the review effort adds", () => {
+    const estimate = { usd: 2.4, pack_tokens: 96_000, agents: 9, verifications: 9, plan: true, second_rounds: 2 };
+    render(<EstimatePrompt prId={4} run={{ ...RUN, estimate }} onDecided={vi.fn()} />);
+    expect(screen.getByText(/About 96k tokens/)).toHaveTextContent(
+      "Includes a review plan and a second round for 2 agents (review effort). It stops at its cap of $3.00",
+    );
+  });
+
   it.each([
     ["Run everything", "all"],
     ["Security and correctness only", "required"],

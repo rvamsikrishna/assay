@@ -1,0 +1,58 @@
+import { render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { describe, expect, it } from "vitest";
+
+import { ReviewPlan } from "./ReviewPlan";
+
+describe("ReviewPlan", () => {
+  it("shows the summary and the risks per file, collapsed until opened", async () => {
+    const user = userEvent.setup();
+    render(
+      <ReviewPlan
+        plan={{
+          written: true,
+          level: "high",
+          reason: "review effort is high, which plans every PR",
+          summary: "The risk is in the <b>query</b>.",
+          risks: [
+            { path: "api.py", risk: "sort reaches the SQL", severity: "high" },
+            { path: "config.py", risk: "a token is committed", severity: "medium" },
+          ],
+        }}
+      />,
+    );
+    const summary = screen.getByText("Review plan (2 risks)");
+    expect(screen.getByText("The risk is in the <b>query</b>.")).not.toBeVisible();
+    await user.click(summary);
+    // Model text stays plain text: the markup is shown, not rendered.
+    expect(screen.getByText("The risk is in the <b>query</b>.")).toBeVisible();
+    const items = within(screen.getByRole("list", { name: "Risks by file" })).getAllByRole("listitem");
+    expect(items.map((item) => item.textContent)).toEqual([
+      "High api.py: sort reaches the SQL",
+      "Medium config.py: a token is committed",
+    ]);
+  });
+
+  it("says why there is no plan", async () => {
+    const user = userEvent.setup();
+    render(
+      <ReviewPlan
+        plan={{
+          written: false,
+          level: "medium",
+          reason: "the change is below the size threshold for a plan",
+          summary: "",
+          risks: [],
+        }}
+      />,
+    );
+    await user.click(screen.getByText("Review plan: none"));
+    expect(screen.getByText("No plan was written: the change is below the size threshold for a plan.")).toBeVisible();
+    expect(screen.queryByRole("list")).toBeNull();
+  });
+
+  it("shows nothing for runs from before plans", () => {
+    const { container } = render(<ReviewPlan plan={null} />);
+    expect(container).toBeEmptyDOMElement();
+  });
+});

@@ -122,6 +122,22 @@ WRITER_SCHEMA = _strict_object(
 
 VERDICT_REASON_SCHEMA = _strict_object({"reason": _STRING})
 
+PLAN_SCHEMA = _strict_object(
+    {
+        "summary": _STRING,
+        "risks": {
+            "type": "array",
+            "items": _strict_object(
+                {
+                    "path": _STRING,
+                    "risk": _STRING,
+                    "severity": {"type": "string", "enum": ["high", "medium", "low"]},
+                }
+            ),
+        },
+    }
+)
+
 NODE_KINDS = (
     "entry_point",
     "function",
@@ -382,6 +398,18 @@ class VerificationOutput(_Model):
     protected_subject: SubjectName = "none"
     status: Literal["confirmed", "plausible", "refuted"]
     severity: SeverityName
+
+
+class PlanRisk(_Model):
+    path: str = Field(min_length=1)
+    risk: str = Field(min_length=1)
+    severity: Literal["high", "medium", "low"] = "medium"
+    _text = field_validator("path", "risk", mode="before")(_strip)
+
+
+class PlanOutput(_Model):
+    summary: str = ""
+    risks: list[dict[str, Any]] = Field(default_factory=list)
 
 
 class TriageDecision(_Model):

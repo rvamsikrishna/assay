@@ -1,6 +1,7 @@
 import { useState } from "react";
 
 import { spendingApi } from "../api";
+import { effortExtras } from "../lib/estimate";
 import { errorMessage } from "../lib/format";
 import type { RunView } from "../types";
 import { Icon } from "./Icon";
@@ -43,7 +44,8 @@ export function EstimatePrompt({ prId, run, onDecided }: Props) {
         {estimate && (
           <span className="small sub">
             About {Math.round(estimate.pack_tokens / 1000)}k tokens of context for up to {estimate.agents} agents, and up to{" "}
-            {estimate.verifications} verifications. It stops at its cap of ${(run.cost_cap ?? 0).toFixed(2)} either way.
+            {estimate.verifications} verifications.{effortExtras(estimate)} It stops at its cap of $
+            {(run.cost_cap ?? 0).toFixed(2)} either way.
           </span>
         )}
       </p>

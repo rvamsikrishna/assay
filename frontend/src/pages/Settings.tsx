@@ -361,6 +361,30 @@ export function RepoSettings({ repoId, version }: { repoId: number; version: num
         </div>
       </section>
       <section>
+        <h3>Review effort</h3>
+        <p className="muted small">
+          How hard the reviewers look. Higher effort finds more on large PRs and costs more; the cost estimate counts
+          it.
+        </p>
+        <div className="strictness-options" role="radiogroup" aria-label="Review effort">
+          {data.effort_levels.map((level) => (
+            <label key={level.name}>
+              <input
+                type="radio"
+                name="effort"
+                checked={data.effort === level.name}
+                onChange={() => {
+                  contextApi.setEffort(repoId, level.name).then(repo.reload, (err: unknown) => {
+                    setStatus(errorMessage(err));
+                  });
+                }}
+              />{" "}
+              <strong>{level.label}</strong> <span className="muted small">{level.description}</span>
+            </label>
+          ))}
+        </div>
+      </section>
+      <section>
         <h3>Language checklists</h3>
         <label>
           <input

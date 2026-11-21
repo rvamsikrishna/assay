@@ -22,7 +22,7 @@ from assay.analysis.context_pack import OVER_BUDGET
 from assay.analysis.risk import risk_score
 from assay.analysis.secret_scan import mask_secrets
 from assay.analysis.signals import compute_signals
-from assay.app_settings import spending
+from assay.app_settings import review_effort, spending
 from assay.db.engine import session_scope
 from assay.db.models import (
     AgentRun,
@@ -63,10 +63,12 @@ from assay.pipeline.common import (
     load_snapshot_view,
     local_mirror,
     mirror_seed,
+    run_effort,
 )
 from assay.pipeline.diagram import stage_diagram
 from assay.pipeline.incremental import IncrementalPlan, record_changes
 from assay.pipeline.merge import stage_merge
+from assay.pipeline.planning import stage_plan
 from assay.pipeline.progress import stage_finished, stage_started, stop_unfinished
 from assay.pipeline.relocate import (
     MAX_RELOCATIONS,
@@ -85,7 +87,9 @@ from assay.pipeline.specialists import (
 )
 from assay.pipeline.tracking import stage_track
 from assay.pipeline.verify import stage_verify
+from assay.pragent import PR_AGENT_SLUG
 from assay.review.anchor import Anchor, check_anchor, fingerprint, split_lines
+from assay.review.effort import plan_decision, rounds_for
 from assay.review.prompts import EXPLAIN_TASK, EXPLAINER, SHARED_PREAMBLE, VERDICT_REASON
 from assay.review.schema import (
     EXPLANATION_SCHEMA,
@@ -103,6 +107,7 @@ SECRET_AGENT = "secret-scan"  # noqa: S105 - an agent name, not a credential
 STAGES = (
     "ingest",
     "triage",
+    "plan",
     "review",
     "explain",
     "diagram",
@@ -171,6 +176,7 @@ def queue_analysis(
                 "verifier": services.model("verifier"),
             },
             "effort": settings.review_effort,
+            "review_effort": review_effort(session, pr.repo_id, settings.default_repo_effort),
             "mode": "full" if full else "incremental",
         },
     )
@@ -231,20 +237,27 @@ def _waits_for_approval(services: Services, run_id: int) -> bool:
         agents = load_agents(session)
         linked = len(analysed_members(session, run.pr_id))
         incremental = run.config.get("incremental")
+        level = run_effort(session, services, run)
     decided, candidates = plan_selection(
         agents, view.repo_id, reviewable_files(view.files), signals, overrides, linked
     )
     plan = IncrementalPlan.from_json(incremental)
     pack = context_pack_for(services, view, plan.review_only if plan else None)
     settings = services.settings
+    slugs = [d.slug for d in decided if d.run] + [a.slug for a in candidates]
+    under_review = [
+        f for f in reviewable_files(view.files) if plan is None or f.path in plan.review_only
+    ]
     guess = estimate(
         len(pack.text),
-        sum(1 for d in decided if d.run) + len(candidates),
+        len(slugs),
         specialist_model=services.model("specialist"),
         verifier_model=services.model("verifier"),
         small_model=services.model("small"),
         max_verifications=settings.max_verifications,
         max_relocations=MAX_RELOCATIONS,
+        plan=plan_decision(level, under_review)[0],
+        second_rounds=sum(rounds_for(level, s) - 1 for s in slugs if s != PR_AGENT_SLUG),
     )
     waits = ask_above is not None and guess.usd > float(ask_above)
     with session_scope(services.sessions) as session:
@@ -594,7 +607,10 @@ def stage_anchor(services: Services, run_id: int) -> None:
         for agent_run_id, count in dropped.items():
             agent_run = session.get(AgentRun, agent_run_id)
             if agent_run is not None and count:
-                agent_run.error = f"{count} malformed finding(s) dropped"
+                dropped_note = f"{count} malformed finding(s) dropped"
+                if dropped_note not in (agent_run.error or ""):
+                    # After any note the review stage left, such as a repaired answer.
+                    agent_run.error = "; ".join(filter(None, [agent_run.error, dropped_note]))
         for finding in findings:
             finding.run_id = run_id
             finding.pr_id = view.pr_id
@@ -954,6 +970,7 @@ def _fallback_sentence(verdict: Verdict, reasons: list[str]) -> str:
 _STAGE_FUNCTIONS: dict[str, Callable[[Services, int], None]] = {
     "ingest": stage_ingest,
     "triage": stage_triage,
+    "plan": stage_plan,
     "review": stage_review,
     "explain": stage_explain,
     "diagram": stage_diagram,

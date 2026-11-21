@@ -41,7 +41,8 @@ describe("runningStage", () => {
   });
 
   it("falls back to the stage after the last finished one", () => {
-    expect(runningStage({ stage: "triage" })).toBe("review");
+    expect(runningStage({ stage: "triage" })).toBe("plan");
+    expect(runningStage({ stage: "plan" })).toBe("review");
     expect(runningStage({ stage: "" })).toBe("ingest");
     expect(runningStage({ stage: "verdict" })).toBeNull();
   });

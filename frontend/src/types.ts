@@ -18,7 +18,15 @@ export interface RunView {
   summary: string | null;
   cost_usd: number;
   /** Estimated before any model call; null for runs from before estimates. */
-  estimate?: { usd: number; pack_tokens: number; agents: number; verifications: number } | null;
+  estimate?: {
+    usd: number;
+    pack_tokens: number;
+    agents: number;
+    verifications: number;
+    /** The review effort's extra calls: a plan, and second rounds for this many agents. */
+    plan?: boolean;
+    second_rounds?: number;
+  } | null;
   cost_cap?: number | null;
   /** The run stopped calling models because it reached its cap. */
   cap_reached?: boolean;
@@ -562,6 +570,15 @@ export interface LiveAgentView extends AgentView {
   latest_activity: string | null;
 }
 
+export interface ReviewPlanView {
+  written: boolean;
+  level: string;
+  reason: string;
+  /** Model text: shown as plain text. */
+  summary: string;
+  risks: { path: string; risk: string; severity: "high" | "medium" | "low" }[];
+}
+
 export interface PrDetail {
   pr: PrSummary & {
     body: string;
@@ -579,6 +596,8 @@ export interface PrDetail {
   repo_id: number;
   /** Context the finished review had beyond the PR itself. */
   context_used: { conventions_read: string[]; knowledge_notes: number; checklists_used: string[] };
+  /** The plan written before the reviewers started, or why there was none; null for older runs. */
+  review_plan: ReviewPlanView | null;
   /** The flow diagram of the latest analysis; null before one was drawn. */
   diagram?: DiagramView | null;
   explanation: {
@@ -726,6 +745,13 @@ export interface RepoSummary {
   pr_count: number;
 }
 
+/** How much work a review does (src/assay/review/effort.py). */
+export interface EffortLevel {
+  name: "low" | "medium" | "high";
+  label: string;
+  description: string;
+}
+
 export interface StrictnessLevel {
   name: "strict" | "standard" | "relaxed";
   label: string;
@@ -742,6 +768,8 @@ export interface RepoDetail {
   strictness: StrictnessLevel["name"];
   strictness_levels: StrictnessLevel[];
   checklists: boolean;
+  effort: EffortLevel["name"];
+  effort_levels: EffortLevel[];
   notes: Note[];
 }
 

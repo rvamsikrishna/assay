@@ -6,6 +6,7 @@ import type { AgentView, LiveAgentView, RunProgress, StageState, StageView } fro
 export const STAGES = [
   "ingest",
   "triage",
+  "plan",
   "review",
   "explain",
   "diagram",
@@ -20,6 +21,7 @@ export const STAGES = [
 const STAGE_LABELS: Record<string, string> = {
   ingest: "Fetch",
   triage: "Choose checks",
+  plan: "Plan",
   review: "Review",
   explain: "Explain",
   diagram: "Diagram",
@@ -35,6 +37,7 @@ const STAGE_LABELS: Record<string, string> = {
 const STAGE_ACTIONS: Record<string, string> = {
   ingest: "Fetching the PR",
   triage: "Choosing checks",
+  plan: "Planning the review",
   review: "Reviewing",
   explain: "Explaining the change",
   diagram: "Drawing the diagram",

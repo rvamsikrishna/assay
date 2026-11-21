@@ -16,7 +16,7 @@ from assay.analysis.context_pack import (
     build_context_pack,
 )
 from assay.analysis.conventions import read_conventions
-from assay.app_settings import checklists_enabled
+from assay.app_settings import checklists_enabled, review_effort
 from assay.db.models import AnalysisRun, KnowledgeNote, PrSnapshot, PullRequest, Repo, RunStatus
 from assay.git.diff_parse import DiffFile, DiffSide
 from assay.git.mirror import Mirror
@@ -170,6 +170,17 @@ def context_pack_for(
         max_chars=services.settings.max_context_chars,
         review_only=review_only,
     )
+
+
+def run_effort(session: Session, services: Services, run: AnalysisRun) -> str:
+    """The review effort a run uses (review.effort): chosen when it was queued, so a resumed
+    run and its cost estimate agree; else the repository's setting now."""
+    level = run.config.get("review_effort")
+    if isinstance(level, str):
+        return level
+    pr = session.get(PullRequest, run.pr_id)
+    default = services.settings.default_repo_effort
+    return review_effort(session, pr.repo_id, default) if pr is not None else default
 
 
 def mirror_seed(repo: Repo) -> Path | None:

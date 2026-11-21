@@ -42,6 +42,21 @@ describe("Assessment", () => {
     expect(screen.queryByTestId("checklists-used")).toBeNull();
   });
 
+  it("shows the review plan when the run has one", () => {
+    const detail = makeDetail();
+    const { rerender } = render(<Assessment detail={detail} onChanged={vi.fn()} onShowInDiff={vi.fn()} />);
+    expect(screen.queryByTestId("review-plan")).toBeNull();
+    const plan = {
+      written: true,
+      level: "high",
+      reason: "review effort is high, which plans every PR",
+      summary: "The risk is in the query.",
+      risks: [{ path: "api.py", risk: "sort reaches the SQL", severity: "high" as const }],
+    };
+    rerender(<Assessment detail={{ ...detail, review_plan: plan }} onChanged={vi.fn()} onShowInDiff={vi.fn()} />);
+    expect(screen.getByText("Review plan (1 risk)")).toBeInTheDocument();
+  });
+
   it("lists findings hidden by your rules apart", async () => {
     const user = userEvent.setup();
     const detail = makeDetail({

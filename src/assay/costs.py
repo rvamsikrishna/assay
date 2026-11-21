@@ -31,6 +31,7 @@ PRS_SHOWN = 50
 # Purposes as a person reads them; review:<agent> and trial:<agent> are grouped.
 _PURPOSES = {
     "triage": "Triage",
+    "plan": "Review plans",
     "review": "Specialist reviews",
     "explain": "Explanations",
     "diagram": "Flow diagrams",

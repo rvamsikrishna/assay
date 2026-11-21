@@ -8,6 +8,7 @@ import { errorMessage, firstOfSeverity, isSetAside, SEVERITY_ORDER } from "../li
 import { SeverityBadge } from "./Badges";
 import { FindingCard } from "./FindingCard";
 import { Icon } from "./Icon";
+import { ReviewPlan } from "./ReviewPlan";
 
 function AdjustButton({
   agent,
@@ -356,6 +357,8 @@ export function Assessment({ detail, onChanged, onShowInDiff, jumpTo = null }: P
         <SetAside testId="fixed-list" label="Fixed since the last analysis" findings={fixed} onChanged={onChanged} />
         <SetAside testId="rejected-list" label="Rejected by verification" findings={rejected} onChanged={onChanged} />
         <SetAside label="Dismissed" findings={dismissed} onChanged={onChanged} />
+
+        <ReviewPlan plan={detail.review_plan} />
 
         <details className="card checks" open={pending || undefined}>
           <summary>

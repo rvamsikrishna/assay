@@ -17,7 +17,13 @@ from sqlalchemy.orm import Session
 from assay.analysis.mechanical import classify as classify_mechanical
 from assay.analysis.paths import is_secret_path, language
 from assay.analysis.related import find_references
-from assay.app_settings import checklists_enabled, save_checklists_enabled
+from assay.app_settings import (
+    SettingsError,
+    checklists_enabled,
+    review_effort,
+    save_checklists_enabled,
+    save_review_effort,
+)
 from assay.chat.conversation import ChatError, ask
 from assay.db.engine import session_scope
 from assay.db.models import (
@@ -65,6 +71,7 @@ from assay.pipeline.common import (
 from assay.pipeline.drafts import GENERATE_JOB
 from assay.review.anchor import split_lines
 from assay.review.categories import CATEGORY_SLUGS
+from assay.review.effort import PRESETS as EFFORT_PRESETS
 from assay.review.strictness import LEVELS, strictness
 from assay.secrets import SecretMissingError
 from assay.services import Services
@@ -611,6 +618,7 @@ class RepoBody(BaseModel):
     instructions: str | None = Field(default=None, max_length=20000)
     strictness: str | None = None
     checklists: bool | None = None
+    effort: str | None = None
 
 
 class NewNoteBody(BaseModel):
@@ -660,7 +668,7 @@ def repos(session: SessionDep) -> list[dict[str, Any]]:
 
 
 @router.get("/repos/{repo_id}")
-def repo_detail(repo_id: int, session: SessionDep) -> dict[str, Any]:
+def repo_detail(repo_id: int, session: SessionDep, services: ServicesDep) -> dict[str, Any]:
     repo = _get_repo(session, repo_id)
     notes = session.scalars(
         select(KnowledgeNote).where(KnowledgeNote.repo_id == repo_id).order_by(KnowledgeNote.id)
@@ -672,6 +680,8 @@ def repo_detail(repo_id: int, session: SessionDep) -> dict[str, Any]:
         "strictness": strictness(repo.strictness).name,
         "strictness_levels": [level.to_json() for level in LEVELS.values()],
         "checklists": checklists_enabled(session, repo.id),
+        "effort": review_effort(session, repo.id, services.settings.default_repo_effort),
+        "effort_levels": [level.to_json() for level in EFFORT_PRESETS.values()],
         "notes": [_note_view(n) for n in notes],
     }
 
@@ -689,6 +699,11 @@ def update_repo(
         repo.instructions = body.instructions
     if body.checklists is not None:
         save_checklists_enabled(session, repo.id, body.checklists)
+    if body.effort is not None:
+        try:
+            save_review_effort(session, repo.id, body.effort)
+        except SettingsError as exc:
+            raise HTTPException(422, str(exc)) from exc
     session.commit()
     _changed(services)
     return {
@@ -696,6 +711,7 @@ def update_repo(
         "instructions": repo.instructions,
         "strictness": strictness(repo.strictness).name,
         "checklists": checklists_enabled(session, repo.id),
+        "effort": review_effort(session, repo.id, services.settings.default_repo_effort),
     }
 
 

@@ -306,7 +306,7 @@ class TestStagesAndCost:
         with session_scope(h.sessions) as session:
             run = session.get(AnalysisRun, run_id)
             assert run is not None
-            run.status, run.stage = RunStatus.FAILED, "triage"
+            run.status, run.stage = RunStatus.FAILED, "plan"
             run.config = {
                 **run.config,
                 "stages": {"review": {"started_at": "2026-11-21T10:00:00+00:00"}},
@@ -315,7 +315,7 @@ class TestStagesAndCost:
             run = session.get(AnalysisRun, run_id)
             assert run is not None
             states = [s["state"] for s in stages_view(run)]
-        assert states[:4] == ["done", "done", "failed", "skipped"]
+        assert states[:5] == ["done", "done", "done", "failed", "skipped"]
 
     def test_pr_detail_has_live_agents(self, h: Harness) -> None:
         run_id = _queue(h)
