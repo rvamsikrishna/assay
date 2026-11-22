@@ -384,6 +384,18 @@ Stubs travel in the protocol as data (where to patch, the behaviour, the value);
 
 *At the end:* you can call a changed Python or TypeScript function with your own or suggested inputs, with its outside services stubbed, see whether it behaves as expected, and step through the run in the diff and on the diagram.
 
+**Review quality (between Phases 5 and 6).** Ideas taken from alibaba/open-code-review (Apache-2.0, attributed in NOTICE), measured with AACR-Bench. Built in seven steps, each through the full gate, on the branch `review-quality`:
+
+1. Live run view: each agent's state, time, cost and current activity while a run is going, a stage strip, and "Running now" on the Agents page (migration 0025).
+2. Benchmark harness: `assay bench fetch|run|score` runs Assay on AACR-Bench PRs pinned to the dataset's commits, in a scratch data folder, and scores findings against the human comments with a file-level judge (precision, recall, F1).
+3. Language checklists: the 70 open-code-review checklists, matched to each file by glob and added to the context pack; a repository's own `.opencodereview/rule.json` is read from the base commit; off per repository in Settings.
+4. Anchor recovery: a quote that does not match is looked for on the other side of the file, then in other changed files (a unique hit only), then by a small-model call, capped at 10 per run.
+5. Verifier: the reasoning and evidence come before the decision, and a finding on a protected subject (memory safety, concurrency, declaration mismatch, behaviour change, unused parameter) that the verifier refutes is kept as plausible instead of dropped.
+6. Review effort, per repository (low, medium as the default, high): a plan of each file's risk points before the reviewers start, for large changes (one file over 50 changed lines, or 100 lines over at least two files) or always; a second round for the required agents or all of them, told what they already found, which ends early when it adds nothing. Cut-off or malformed answers are repaired, and the complete findings kept.
+7. Grouped review: a PR too big for one context pack is reviewed in groups of at most 10 related files (tests with their source, then by folder; a small-model call only when the rules mix unrelated folders), each with its own plan, resumable per group (migration 0026). Files are no longer skipped for size.
+
+*At the end:* large PRs are reviewed in full, you can see what each agent is doing while it runs, and a change to the review can be measured on the benchmark before and after.
+
 **Phase 6: review style.** Local history sync, statistics, the editable profile, the writer step, ranking weights, learning from your edits. Outcome signals feed each agent's stats. Optional pending-review mode. Retention setting.
 *At the end:* drafts read like your comments, and agent stats reflect which comments led to a code change.
 

@@ -170,10 +170,11 @@ code (`*.test.ts(x)`); e2e in `frontend/e2e/`.
 
 ## Status
 
-Phases 0–4 of PLAN.md are built, plus the rename to Assay, the visual design, and a round of
-fixes. Phase 5, probing (PLAN.md section 6), is built on the branch `phase-5-probing`, in a PR
-to `main` waiting for the user's review: the Docker sandbox, the plugin interfaces and
-conformance kit, Python and TypeScript adapters with stubs, the Probe tab, model suggestions and
-typed words, replay in the code (Python and TypeScript) and on the diagram, drafts and tests
-from runs. Next is Phase 6, review style (style profile, writer step, learning from edits,
-outcome stats, pending-review mode, retention): propose the step breakdown first.
+Phases 0–5 of PLAN.md are built and merged into `main` (probing, PR #1, merged 2026-11-21),
+plus the rename to Assay, the visual design and a round of fixes. The branch `review-quality`
+holds the review-quality work (PLAN.md section 7, between Phases 5 and 6): live run view,
+`assay bench` on AACR-Bench, language checklists, anchor recovery, verifier changes, review
+effort with plan and second round, and grouped review for large PRs; not yet merged to `main`.
+A before-and-after bench run is still to do. Next is Phase 6, review style (style profile,
+writer step, learning from edits, outcome stats, pending-review mode, retention): propose the
+step breakdown first.
