@@ -15,6 +15,7 @@ import {
   DEFAULT_FILTERS,
   loadListView,
   localToday,
+  ownerCounts,
   saveListView,
   visiblePrs,
   type ListFilters,
@@ -284,6 +285,7 @@ export function Dashboard({ version }: { version: number }) {
   const all = prs.data ?? [];
   const today = localToday();
   const tags = allTags(all.map((pr) => pr.tags));
+  const owners = ownerCounts(all, filters);
   const rows = visiblePrs(all, filters, sort);
   const nextUp = visiblePrs(all, { ...DEFAULT_FILTERS }, "risk").find(
     (pr) => pr.risk_score !== null && pr.run?.status === "done",
@@ -416,6 +418,26 @@ export function Dashboard({ version }: { version: number }) {
           <option value="safe">Safe to approve</option>
           <option value="none">Not assessed</option>
         </select>
+        {(owners.length > 1 || filters.owner) && (
+          <select
+            className="select"
+            aria-label="Owner"
+            value={filters.owner}
+            onChange={(e) => {
+              update({ owner: e.target.value });
+            }}
+          >
+            <option value="">Any owner</option>
+            {owners.map(({ owner, count }) => (
+              <option key={owner} value={owner}>
+                {`${owner} (${count})`}
+              </option>
+            ))}
+            {filters.owner && !owners.some((o) => o.owner === filters.owner) && (
+              <option value={filters.owner}>{`${filters.owner} (0)`}</option>
+            )}
+          </select>
+        )}
         {(tags.length > 0 || filters.tag) && (
           <select
             className="select"

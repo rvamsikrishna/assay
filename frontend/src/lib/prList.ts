@@ -13,9 +13,11 @@ export interface ListFilters {
   openOnly: boolean;
   /** One of your tags, or "" for any. */
   tag: string;
+  /** The org or user that owns the repository, or "" for any. */
+  owner: string;
 }
 
-export const DEFAULT_FILTERS: ListFilters = { text: "", verdict: "all", status: "todo", openOnly: true, tag: "" };
+export const DEFAULT_FILTERS: ListFilters = { text: "", verdict: "all", status: "todo", openOnly: true, tag: "", owner: "" };
 
 /** Statuses meaning your review is out the door. */
 const REVIEWED = new Set(["posted", "approved", "changes_requested"]);
@@ -36,6 +38,7 @@ export function matches(pr: PrSummary, filters: ListFilters): boolean {
   }
   if (filters.openOnly && pr.state !== "open") return false;
   if (filters.tag && !pr.tags.includes(filters.tag)) return false;
+  if (filters.owner && repoOwner(pr.repo) !== filters.owner) return false;
   switch (filters.status) {
     case "todo":
       return pr.my_status !== "ignored" && !REVIEWED.has(pr.my_status);
@@ -46,6 +49,27 @@ export function matches(pr: PrSummary, filters: ListFilters): boolean {
     case "all":
       return true;
   }
+}
+
+/** The org or user part of "owner/name". */
+export function repoOwner(repo: string): string {
+  return repo.split("/", 1)[0] ?? repo;
+}
+
+/**
+ * Every owner in the list, alphabetically, with how many of its PRs pass the other filters,
+ * so the counts say what picking that owner would show.
+ */
+export function ownerCounts(prs: readonly PrSummary[], filters: ListFilters): { owner: string; count: number }[] {
+  const counts = new Map<string, number>();
+  const rest = { ...filters, owner: "" };
+  for (const pr of prs) {
+    const owner = repoOwner(pr.repo);
+    counts.set(owner, (counts.get(owner) ?? 0) + (matches(pr, rest) ? 1 : 0));
+  }
+  return [...counts]
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([owner, count]) => ({ owner, count }));
 }
 
 export const PRIORITY_ORDER: readonly Priority[] = ["urgent", "high", "normal", "low"];
@@ -108,6 +132,7 @@ export function parseListView(raw: string | null): ListView {
       status: pick(f.status, STATUSES, DEFAULT_FILTERS.status),
       openOnly: typeof f.openOnly === "boolean" ? f.openOnly : DEFAULT_FILTERS.openOnly,
       tag: typeof f.tag === "string" ? f.tag : DEFAULT_FILTERS.tag,
+      owner: typeof f.owner === "string" ? f.owner : DEFAULT_FILTERS.owner,
     },
     sort: pick(sort, SORTS, DEFAULT_VIEW.sort),
   };

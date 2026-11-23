@@ -196,6 +196,38 @@ describe("Dashboard", () => {
     expect(await titles()).toHaveLength(3);
   });
 
+  it("filters by repository owner once there is more than one", async () => {
+    const user = userEvent.setup();
+    const list = vi.spyOn(api, "listPrs").mockResolvedValue([row({ id: 1, title: "Only", repo: "acme/shop" })]);
+    const { unmount } = render(<Dashboard version={0} />);
+    await screen.findByRole("table", { name: "Pull requests" });
+    expect(screen.queryByLabelText("Owner")).not.toBeInTheDocument();
+    unmount();
+
+    list.mockResolvedValue([
+      row({ id: 1, title: "Shop", repo: "acme/shop" }),
+      row({ id: 2, title: "Site", repo: "acme/site", verdict: "safe" }),
+      row({ id: 3, title: "Tools", repo: "rvamsikrishna/tools" }),
+    ]);
+    render(<Dashboard version={0} />);
+    const table = await screen.findByRole("table", { name: "Pull requests" });
+    const filter = screen.getByLabelText("Owner");
+    expect([...filter.querySelectorAll("option")].map((o) => o.textContent)).toEqual([
+      "Any owner",
+      "acme (2)",
+      "rvamsikrishna (1)",
+    ]);
+    await user.selectOptions(filter, "acme");
+    expect(within(table).queryByText("Tools")).not.toBeInTheDocument();
+    expect(within(table).getByText("Shop")).toBeInTheDocument();
+    await user.selectOptions(screen.getByLabelText("Verdict"), "safe");
+    expect([...filter.querySelectorAll("option")].map((o) => o.textContent)).toEqual([
+      "Any owner",
+      "acme (1)",
+      "rvamsikrishna (0)",
+    ]);
+  });
+
   it("explains an empty list caused by filters", async () => {
     vi.spyOn(api, "listPrs").mockResolvedValue([row({ my_status: "ignored" })]);
     render(<Dashboard version={0} />);

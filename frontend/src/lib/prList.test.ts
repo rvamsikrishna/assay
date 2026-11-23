@@ -2,7 +2,18 @@ import { describe, expect, it } from "vitest";
 
 import { makeDetail } from "../test-fixtures";
 import type { PrSummary } from "../types";
-import { DEFAULT_FILTERS, DEFAULT_VIEW, dueLabel, dueState, localToday, matches, parseListView, visiblePrs } from "./prList";
+import {
+  DEFAULT_FILTERS,
+  DEFAULT_VIEW,
+  dueLabel,
+  dueState,
+  localToday,
+  matches,
+  ownerCounts,
+  parseListView,
+  repoOwner,
+  visiblePrs,
+} from "./prList";
 
 function pr(overrides: Partial<PrSummary>): PrSummary {
   return { ...makeDetail().pr, ...overrides };
@@ -40,6 +51,13 @@ describe("matches", () => {
     expect(matches(pr({ tags: ["frontend", "backend"] }), backend)).toBe(true);
     expect(matches(pr({ tags: ["frontend"] }), backend)).toBe(false);
     expect(matches(pr({ tags: [] }), DEFAULT_FILTERS)).toBe(true);
+  });
+
+  it("filters by the repository's owner, not a name that merely contains it", () => {
+    const acme = { ...DEFAULT_FILTERS, owner: "acme" };
+    expect(matches(pr({ repo: "acme/web" }), acme)).toBe(true);
+    expect(matches(pr({ repo: "acme-labs/web" }), acme)).toBe(false);
+    expect(matches(pr({ repo: "bob/acme" }), acme)).toBe(false);
   });
 
   it("matches text in title, repo, author or repo#number", () => {
@@ -87,9 +105,42 @@ describe("visiblePrs", () => {
   });
 });
 
+describe("repoOwner", () => {
+  it("takes the part before the slash", () => {
+    expect(repoOwner("acme/web")).toBe("acme");
+    expect(repoOwner("solo")).toBe("solo");
+  });
+});
+
+describe("ownerCounts", () => {
+  const items = [
+    pr({ repo: "zed/app" }),
+    pr({ repo: "acme/web" }),
+    pr({ repo: "acme/api", verdict: "safe" }),
+    pr({ repo: "acme/web", state: "merged" }),
+    pr({ repo: "bob/tools", state: "closed" }),
+  ];
+
+  it("lists every owner alphabetically with the PRs the other filters let through", () => {
+    expect(ownerCounts(items, DEFAULT_FILTERS)).toEqual([
+      { owner: "acme", count: 2 },
+      { owner: "bob", count: 0 },
+      { owner: "zed", count: 1 },
+    ]);
+  });
+
+  it("ignores its own filter, so the other owners keep their counts", () => {
+    const filters = { ...DEFAULT_FILTERS, owner: "zed", verdict: "safe" as const };
+    expect(ownerCounts(items, filters).map((o) => o.count)).toEqual([1, 0, 0]);
+  });
+});
+
 describe("parseListView", () => {
   it("reads back a saved view", () => {
-    const view = { filters: { text: "shop", verdict: "safe", status: "all", openOnly: false, tag: "backend" }, sort: "repo" };
+    const view = {
+      filters: { text: "shop", verdict: "safe", status: "all", openOnly: false, tag: "backend", owner: "acme" },
+      sort: "repo",
+    };
     expect(parseListView(JSON.stringify(view))).toEqual(view);
   });
 
