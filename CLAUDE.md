@@ -171,10 +171,11 @@ code (`*.test.ts(x)`); e2e in `frontend/e2e/`.
 ## Status
 
 Phases 0–5 of PLAN.md are built and merged into `main` (probing, PR #1, merged 2026-11-21),
-plus the rename to Assay, the visual design and a round of fixes. The branch `review-quality`
-holds the review-quality work (PLAN.md section 7, between Phases 5 and 6): live run view,
+plus the rename to Assay, the visual design and a round of fixes. The review-quality work
+(PLAN.md section 7, between Phases 5 and 6) is merged into `main` (2026-11-23): live run view,
 `assay bench` on AACR-Bench, language checklists, anchor recovery, verifier changes, review
-effort with plan and second round, and grouped review for large PRs; not yet merged to `main`.
-A before-and-after bench run is still to do. Next is Phase 6, review style (style profile,
-writer step, learning from edits, outcome stats, pending-review mode, retention): propose the
-step breakdown first.
+effort with plan and second round, and grouped review for large PRs. Its before-and-after bench
+run (24 PRs, scratch folders under `D:/workspace/Personal/assay-bench`) came out flat: F1
+0.332 before, 0.333 after, at about 20% more cost; precision is the weak spot. Next is
+Phase 6, review style (style profile, writer step, learning from edits, outcome stats,
+pending-review mode, retention): propose the step breakdown first.
