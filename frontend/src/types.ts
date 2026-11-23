@@ -247,12 +247,11 @@ export interface AgentSummary {
   name: string;
   built_in: boolean;
   enabled: boolean;
-  /** Security and correctness: always run, cannot be disabled or scoped. */
+  /** Security and correctness: always run, cannot be disabled. */
   required: boolean;
   always_run: boolean;
   categories: string[];
   when_relevant: string;
-  repo_ids: number[];
   /** Model override; null means the default specialist model. */
   model: string | null;
   version: number;
@@ -509,7 +508,6 @@ export interface AgentChanges {
   enabled?: boolean;
   always_run?: boolean;
   categories?: string[];
-  repo_ids?: number[];
   path_rules?: string[];
   /** Empty string: back to the default model. */
   model?: string;
@@ -521,7 +519,6 @@ export interface NewAgent {
   categories: string[];
   prompt: string;
   path_rules: string[];
-  repo_ids: number[];
   always_run: boolean;
 }
 

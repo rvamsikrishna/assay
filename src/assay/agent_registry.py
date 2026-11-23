@@ -10,7 +10,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from assay.config import DEFAULT_MODELS
-from assay.db.models import Agent, AgentVersion, Repo
+from assay.db.models import Agent, AgentVersion
 from assay.review.agents import DEFAULT_AGENTS, DEFAULTS_BY_SLUG, REQUIRED_SLUGS
 from assay.review.categories import CATEGORY_SLUGS
 
@@ -31,7 +31,6 @@ class AgentConfig:
     rules: tuple[dict[str, Any], ...]
     extra_context: tuple[str, ...]
     enabled: bool
-    repo_ids: tuple[int, ...]
     model_override: str | None
     version: int
     prompt: str
@@ -39,9 +38,6 @@ class AgentConfig:
     @property
     def required_by_code(self) -> bool:
         return self.slug in REQUIRED_SLUGS
-
-    def in_scope(self, repo_id: int) -> bool:
-        return not self.repo_ids or repo_id in self.repo_ids
 
 
 def sync_builtin_agents(session: Session) -> int:
@@ -85,7 +81,6 @@ def _config(agent: Agent, version: AgentVersion) -> AgentConfig:
         rules=tuple(agent.rules),
         extra_context=tuple(agent.extra_context),
         enabled=agent.enabled,
-        repo_ids=tuple(int(r) for r in agent.repo_ids),
         model_override=agent.model_override,
         version=version.version,
         prompt=version.prompt,
@@ -148,7 +143,6 @@ class AgentSettings:
     enabled: bool | None = None
     always_run: bool | None = None
     categories: list[str] | None = None
-    repo_ids: list[int] | None = None
     path_rules: list[str] | None = None
     model_override: str | None = None
     clear_model_override: bool = False
@@ -218,14 +212,6 @@ def _check_path_rules(patterns: list[str]) -> list[dict[str, Any]]:
     return [{"path": p} for p in cleaned]
 
 
-def _check_repo_ids(session: Session, repo_ids: list[int]) -> list[int]:
-    known = set(session.scalars(select(Repo.id)))
-    missing = [r for r in repo_ids if r not in known]
-    if missing:
-        raise AgentError(f"Unknown repository id: {', '.join(map(str, missing))}.")
-    return sorted(set(repo_ids))
-
-
 def _check_model(model: str) -> str:
     if model not in KNOWN_MODELS:
         raise AgentError(f"Unknown model {model!r}. Choose one of: {', '.join(KNOWN_MODELS)}.")
@@ -258,8 +244,6 @@ def _check_allowed(agent: Agent, changes: AgentSettings) -> None:
     required = agent.slug in REQUIRED_SLUGS
     if changes.enabled is False and required:
         raise AgentError(f"{agent.name} runs on every PR and cannot be disabled.")
-    if changes.repo_ids and required:
-        raise AgentError(f"{agent.name} runs on every PR and cannot be limited to repositories.")
     if agent.built_in and (
         changes.categories is not None
         or changes.path_rules is not None
@@ -285,8 +269,6 @@ def update_agent(session: Session, agent: Agent, changes: AgentSettings) -> None
         agent.always_run = changes.always_run
     if changes.categories is not None:
         agent.categories = _check_categories(changes.categories)
-    if changes.repo_ids is not None:
-        agent.repo_ids = _check_repo_ids(session, changes.repo_ids)
     if changes.path_rules is not None:
         agent.rules = _check_path_rules(changes.path_rules)
     if changes.clear_model_override:
@@ -311,7 +293,6 @@ def create_agent(
         rules=[],
         extra_context=[],
         built_in=False,
-        repo_ids=[],
         current_version=1,
     )
     text = check_prompt(prompt)

@@ -52,7 +52,6 @@ class AgentPatchBody(BaseModel):
     enabled: bool | None = None
     always_run: bool | None = None
     categories: list[str] | None = None
-    repo_ids: list[int] | None = None
     path_rules: list[str] | None = None
     # A model name; an empty string goes back to the default model.
     model: str | None = None
@@ -64,7 +63,6 @@ class NewAgentBody(BaseModel):
     categories: list[str] = Field(min_length=1)
     prompt: str = Field(max_length=MAX_PROMPT_CHARS * 2)
     path_rules: list[str] = Field(default_factory=list)
-    repo_ids: list[int] = Field(default_factory=list)
     always_run: bool = False
 
 
@@ -131,7 +129,6 @@ def agent_summary(
         "always_run": agent.always_run,
         "categories": list(agent.categories),
         "when_relevant": agent.when_relevant,
-        "repo_ids": list(agent.repo_ids),
         "model": agent.model_override,
         "version": agent.current_version,
         "modified": shipped is not None and current_prompt(session, agent).strip() != shipped,
@@ -209,7 +206,6 @@ def patch_agent(
         enabled=body.enabled,
         always_run=body.always_run,
         categories=body.categories,
-        repo_ids=body.repo_ids,
         path_rules=body.path_rules,
         model_override=body.model or None,
         clear_model_override=body.model == "",
@@ -260,7 +256,6 @@ def new_agent(body: NewAgentBody, session: SessionDep, services: ServicesDep) ->
             AgentSettings(
                 when_relevant=body.when_relevant,
                 path_rules=body.path_rules,
-                repo_ids=body.repo_ids,
                 always_run=body.always_run,
             ),
         )

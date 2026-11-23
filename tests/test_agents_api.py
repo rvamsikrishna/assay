@@ -9,8 +9,7 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 
-from assay.db.engine import session_scope
-from assay.db.models import AgentRun, Finding, Repo
+from assay.db.models import AgentRun, Finding
 from assay.jobs import DEFAULT_HANDLERS, claim_next, run_job
 from assay.review.agents import AGENT_TEMPLATE, DEFAULTS_BY_SLUG
 from assay.web.app import create_app
@@ -117,24 +116,15 @@ class TestPrompts:
 
 
 class TestSettings:
-    def test_disable_and_scope(self, client: TestClient, h: Harness) -> None:
-        with session_scope(h.sessions) as session:
-            session.add(Repo(owner="acme", name="other", remote_url="x", mirror_path="y"))
-        repo_id = client.get("/api/repos").json()[0]["id"]
-        patched = client.patch("/api/agents/design", json={"enabled": False, "repo_ids": [repo_id]})
-        assert (patched.json()["enabled"], patched.json()["repo_ids"]) == (False, [repo_id])
-        bad = client.patch("/api/agents/design", json={"repo_ids": [999]})
-        assert (bad.status_code, bad.json()["detail"]) == (422, "Unknown repository id: 999.")
+    def test_disable(self, client: TestClient) -> None:
+        patched = client.patch("/api/agents/design", json={"enabled": False})
+        assert patched.json()["enabled"] is False
+        assert "repo_ids" not in patched.json()
 
     @pytest.mark.parametrize(
         ("slug", "body", "message"),
         [
             ("security", {"enabled": False}, "Security runs on every PR and cannot be disabled."),
-            (
-                "correctness",
-                {"repo_ids": [1]},
-                "Correctness runs on every PR and cannot be limited to repositories.",
-            ),
             (
                 "design",
                 {"categories": ["tests"]},

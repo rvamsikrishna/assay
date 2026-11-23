@@ -152,7 +152,6 @@ def reviewable_files(files: list[DiffFile]) -> list[DiffFile]:
 
 def plan_selection(
     agents: list[AgentConfig],
-    repo_id: int,
     files: list[DiffFile],
     signals: dict[str, Any],
     overrides: dict[str, Any] | None = None,
@@ -176,8 +175,6 @@ def plan_selection(
             decision = (True, "user", "added by you for this PR", True)
         elif not agent.enabled:
             decision = (False, "settings", "disabled in settings", False)
-        elif not agent.in_scope(repo_id):
-            decision = (False, "settings", "not enabled for this repository", False)
         else:
             decision = _by_rule(agent, files, signals, linked)
         if decision is None:
@@ -343,7 +340,7 @@ def stage_triage(services: Services, run_id: int) -> None:
         )
 
     decided, candidates = plan_selection(
-        agents, view.repo_id, reviewable_files(view.files), signals, overrides, linked
+        agents, reviewable_files(view.files), signals, overrides, linked
     )
     if only_required:
         # Chosen at the cost estimate: everything but the required agents is skipped.

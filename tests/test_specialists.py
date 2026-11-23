@@ -144,7 +144,6 @@ def _config(slug: str, **kwargs: Any) -> AgentConfig:
         "rules": (),
         "extra_context": (),
         "enabled": True,
-        "repo_ids": (),
         "model_override": None,
         "version": 1,
         "prompt": "Look for things.",
@@ -204,17 +203,15 @@ class TestPlanSelection:
         agents = [
             _config("security", enabled=False),
             _config("design", enabled=False),
-            _config("scoped", repo_ids=(7,)),
             _config("always", always_run=True),
             _config("ruled", rules=({"path": r"\.sql$"},)),
             _config("optional"),
         ]
-        decided, candidates = plan_selection(agents, 3, [_file("db/1.sql")], {})
+        decided, candidates = plan_selection(agents, [_file("db/1.sql")], {})
         plan = {s.slug: (s.run, s.required, s.selected_by, s.reason) for s in decided}
         # Security is forced on in code, even when disabled in the registry.
         assert plan["security"] == (True, True, "rule", "always runs")
         assert plan["design"] == (False, False, "settings", "disabled in settings")
-        assert plan["scoped"] == (False, False, "settings", "not enabled for this repository")
         assert plan["always"] == (True, True, "rule", "always runs")
         assert plan["ruled"] == (True, True, "rule", "matching file changed (db/1.sql)")
         assert [c.slug for c in candidates] == ["optional"]
@@ -226,7 +223,7 @@ class TestPlanSelection:
             _config("ruled", rules=({"path": r"\.sql$"},)),
         ]
         overrides = {"add": ["design"], "remove": ["ruled", "security"]}
-        decided, candidates = plan_selection(agents, 3, [_file("db/1.sql")], {}, overrides)
+        decided, candidates = plan_selection(agents, [_file("db/1.sql")], {}, overrides)
         plan = {s.slug: (s.run, s.selected_by, s.reason) for s in decided}
         assert plan == {
             # Removing a required agent has no effect.
@@ -235,10 +232,6 @@ class TestPlanSelection:
             "ruled": (False, "user", "removed by you for this PR"),
         }
         assert candidates == []
-
-    def test_scoped_agent_in_its_repository(self) -> None:
-        _, candidates = plan_selection([_config("scoped", repo_ids=(3,))], 3, [], {})
-        assert [c.slug for c in candidates] == ["scoped"]
 
 
 # --- running in parallel --------------------------------------------------------------------

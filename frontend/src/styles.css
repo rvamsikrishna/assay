@@ -879,6 +879,9 @@ tr.inline-row .annot { margin: var(--sp-2) 0; }
 .cost-totals > div { min-width: 160px; padding: var(--sp-6); border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--surface); }
 .cost-totals dt { color: var(--text-3); font-size: var(--fs-12); font-weight: 600; letter-spacing: .04em; text-transform: uppercase; }
 .cost-totals dd { margin: var(--sp-3) 0 0; font: 600 var(--fs-24)/1 var(--font-mono); }
+.stats { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: var(--sp-3) var(--sp-8); margin: 0; font-size: var(--fs-13); }
+.stats dt { color: var(--text-2); }
+.stats dd { margin: 0; font-variant-numeric: tabular-nums; }
 .cost-columns { display: flex; flex-wrap: wrap; align-items: flex-start; gap: var(--sp-8); }
 .settings section, .agent-page section, .agents-page > section, .costs-page > section { margin-bottom: var(--sp-8); padding: var(--sp-7); border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--surface); max-width: 960px; }
 .settings section > h2, .settings section > h3, .agent-page section > h3 { margin-bottom: var(--sp-4); }
@@ -887,6 +890,8 @@ tr.inline-row .annot { margin: var(--sp-2) 0; }
 .settings-tabs { max-width: 960px; margin-bottom: var(--sp-7); }
 .form-grid { display: grid; gap: var(--sp-5); max-width: 50rem; }
 .form-grid label, .agent-page > label { display: flex; flex-direction: column; gap: var(--sp-3); font-size: var(--fs-13); font-weight: 600; }
+/* A checkbox sits beside its words, not above them like the fields' labels. */
+.form-grid label.check, .agent-page > label.check { flex-direction: row; align-items: center; font-weight: 400; }
 .checkbox-list { display: flex; flex-wrap: wrap; gap: var(--sp-3) var(--sp-6); }
 .checkbox-list label { display: inline-flex; align-items: center; gap: var(--sp-3); font-weight: 400; }
 .prompt-editor { width: 100%; font: 400 var(--fs-13)/var(--lh-code) var(--font-mono); }

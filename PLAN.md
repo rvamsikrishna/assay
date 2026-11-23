@@ -165,7 +165,7 @@ Every stage writes its result before the next starts, so a failed run resumes in
 - It receives the current schema (a schema file such as `schema.prisma` or `db/schema.rb` when one exists, otherwise the most recent migrations) and the model files for the tables the diff touches.
 - It checks migrations for locking and long rewrites, columns added as required without a default, index creation that blocks writes, missing or unsafe rollback, data loss, and whether the migration and the code can deploy in either order.
 - It checks queries for missing indexes, full scans, N+1 patterns, and transaction and isolation mistakes.
-- Its default prompt is written for PostgreSQL, the engine you use: lock levels taken by each `ALTER TABLE` form, `CREATE INDEX CONCURRENTLY`, `NOT VALID` constraints validated later, transactional DDL, and batched backfills. If another engine appears later, add a second database agent scoped to the repos that use it.
+- Its default prompt is written for PostgreSQL, the engine you use: lock levels taken by each `ALTER TABLE` form, `CREATE INDEX CONCURRENTLY`, `NOT VALID` constraints validated later, transactional DDL, and batched backfills. If another engine appears later, add a second database agent with path rules or a "When relevant" text that picks it out; triage chooses agents per PR, and you can add or remove one on the PR.
 - It reviews statically. It cannot run a query or see table sizes, so facts such as "the orders table has 200 million rows" belong in that repo's knowledge notes, where it will read them.
 
 **Editing prompts.** Every agent ships with a default prompt, and the editor always opens prefilled with the current text.

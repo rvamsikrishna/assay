@@ -342,8 +342,6 @@ class Agent(Base):
     extra_context: Mapped[list[Any]] = mapped_column(default=list)
     enabled: Mapped[bool] = mapped_column(default=True)
     built_in: Mapped[bool] = mapped_column(default=True)
-    # Repository ids the agent is limited to; empty means every repository.
-    repo_ids: Mapped[list[Any]] = mapped_column(default=list)
     model_override: Mapped[str | None] = mapped_column(String(64))
     current_version: Mapped[int] = mapped_column(default=1)
     created_at: Mapped[datetime] = mapped_column(default=utcnow)

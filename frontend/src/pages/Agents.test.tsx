@@ -2,7 +2,7 @@ import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { agentsApi, contextApi } from "../api";
+import { agentsApi } from "../api";
 import * as hooks from "../lib/hooks";
 import type { AgentDetail, AgentList, AgentSummary, Trial, TrialItem, TrialList } from "../types";
 import { AgentPage, Agents, NewAgentPage } from "./Agents";
@@ -21,7 +21,6 @@ function summary(overrides: Partial<AgentSummary> = {}): AgentSummary {
     always_run: false,
     categories: ["tests"],
     when_relevant: "Behaviour changed.",
-    repo_ids: [],
     model: null,
     version: 1,
     modified: false,
@@ -48,7 +47,6 @@ const LIST: AgentList = {
     summary({
       modified: true,
       version: 3,
-      repo_ids: [7],
       stats: { raised: 10, drafted: 6, posted: 4, dismissed: 2, rejected: 1, accept_rate: 0.75 },
       misses: { tests: 2 },
     }),
@@ -99,19 +97,15 @@ const DONE_TRIAL: Trial = {
 beforeEach(() => {
   vi.spyOn(agentsApi, "list").mockResolvedValue(LIST);
   vi.spyOn(agentsApi, "trials").mockResolvedValue(NO_TRIALS);
-  vi.spyOn(contextApi, "repos").mockResolvedValue([
-    { id: 7, full_name: "acme/shop", has_instructions: false, note_count: 0, pr_count: 1 },
-  ]);
 });
 
 describe("Agents list", () => {
-  it("shows each agent's headings, triggers, version and scope", async () => {
+  it("shows each agent's headings, triggers, version and results", async () => {
     render(<Agents version={0} />);
     const testing = await screen.findByTestId("agent-row-testing");
     expect(testing).toHaveTextContent("Tests");
     expect(testing).toHaveTextContent("code changes and no test file does; triage");
     expect(testing).toHaveTextContent("v3edited");
-    expect(await within(testing).findByText("acme/shop")).toBeInTheDocument();
     expect(testing).toHaveTextContent("10 raised · 75% kept · 2 dismissed · 1 rejected · 2 missed");
     expect(screen.getByTestId("agent-row-security")).toHaveTextContent("always");
     expect(screen.getByTestId("agent-row-security")).toHaveTextContent("no findings yet");
@@ -175,24 +169,22 @@ describe("AgentPage", () => {
     expect(reset).toHaveBeenCalledWith("testing");
   });
 
-  it("changes settings: scope, model, enabled", async () => {
+  it("changes settings: model, enabled", async () => {
     const user = userEvent.setup();
     vi.spyOn(agentsApi, "get").mockResolvedValue(detail());
     const update = vi.spyOn(agentsApi, "update").mockResolvedValue(detail());
     render(<AgentPage slug="testing" version={0} />);
-    await user.click(await screen.findByLabelText("acme/shop"));
-    await user.selectOptions(screen.getByLabelText("Model"), "claude-opus-5-5");
+    await user.selectOptions(await screen.findByLabelText("Model"), "claude-opus-5-5");
     await user.click(screen.getByLabelText(/Enabled/));
     await user.click(screen.getByRole("button", { name: "Save settings" }));
-    expect(update).toHaveBeenCalledWith("testing", { repo_ids: [7], model: "claude-opus-5-5", enabled: false });
+    expect(update).toHaveBeenCalledWith("testing", { model: "claude-opus-5-5", enabled: false });
     expect(await screen.findByText("Saved. The next analysis uses it.")).toBeInTheDocument();
   });
 
-  it("does not let a required agent be disabled or scoped", async () => {
+  it("does not let a required agent be disabled", async () => {
     vi.spyOn(agentsApi, "get").mockResolvedValue(detail({ slug: "security", name: "Security", required: true }));
     render(<AgentPage slug="security" version={0} />);
     expect(await screen.findByLabelText(/Enabled/)).toBeDisabled();
-    expect(screen.queryByLabelText("acme/shop")).toBeNull();
     expect(screen.queryByRole("button", { name: "Delete agent" })).toBeNull();
   });
 
@@ -309,7 +301,6 @@ describe("NewAgentPage", () => {
       categories: ["correctness"],
       prompt: "Look for:\n- (things)",
       path_rules: ["pay/"],
-      repo_ids: [],
       always_run: false,
     });
     await vi.waitFor(() => {

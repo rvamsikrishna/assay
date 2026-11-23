@@ -1,6 +1,6 @@
 import { useState } from "react";
 
-import { agentsApi, contextApi } from "../api";
+import { agentsApi } from "../api";
 import { errorMessage, locationLabel, percent } from "../lib/format";
 import { navigate, useResource } from "../lib/hooks";
 import { lineDiff } from "../lib/lineDiff";
@@ -9,7 +9,6 @@ import type {
   AgentDetail,
   AgentList,
   AgentSummary,
-  RepoSummary,
   Trial,
   TrialItem,
 } from "../types";
@@ -36,9 +35,7 @@ function headingNames(slugs: string[], categories: Record<string, string>): stri
 
 export function Agents({ version }: { version: number }) {
   const list = useResource(() => agentsApi.list(), String(version));
-  const repos = useResource(() => contextApi.repos(), String(version));
   const data = list.data;
-  const repoName = new Map((repos.data ?? []).map((r) => [r.id, r.full_name]));
 
   return (
     <main className="page agents-page">
@@ -56,7 +53,6 @@ export function Agents({ version }: { version: number }) {
               <th>Reports under</th>
               <th>Runs when</th>
               <th>Prompt</th>
-              <th>Scope</th>
               <th>Results</th>
             </tr>
           </thead>
@@ -98,11 +94,6 @@ export function Agents({ version }: { version: number }) {
                   v{agent.version}
                   {agent.modified && <span className="badge">edited</span>}
                   {agent.model && <span className="muted"> · {agent.model}</span>}
-                </td>
-                <td className="small">
-                  {agent.repo_ids.length === 0
-                    ? "all repositories"
-                    : agent.repo_ids.map((id) => repoName.get(id) ?? `#${id}`).join(", ")}
                 </td>
                 <td className="small">
                   <StatsLine agent={agent} />
@@ -197,35 +188,6 @@ function StatsSection({ agent, categories }: { agent: AgentDetail; categories: R
   );
 }
 
-function RepoScope({
-  repos,
-  selected,
-  onChange,
-}: {
-  repos: RepoSummary[];
-  selected: number[];
-  onChange: (ids: number[]) => void;
-}) {
-  if (repos.length === 0) return <p className="muted small">Repositories appear once you add a PR from them.</p>;
-  return (
-    <div className="checkbox-list">
-      {repos.map((repo) => (
-        <label key={repo.id}>
-          <input
-            type="checkbox"
-            checked={selected.includes(repo.id)}
-            onChange={(e) => {
-              onChange(e.target.checked ? [...selected, repo.id] : selected.filter((id) => id !== repo.id));
-            }}
-          />{" "}
-          {repo.full_name}
-        </label>
-      ))}
-      <p className="muted small">None ticked: the agent can run on every repository.</p>
-    </div>
-  );
-}
-
 function Headings({
   categories,
   selected,
@@ -269,12 +231,10 @@ function PromptCompare({ before, after }: { before: string; after: string }) {
 function SettingsForm({
   agent,
   list,
-  repos,
   onSaved,
 }: {
   agent: AgentDetail;
   list: AgentList;
-  repos: RepoSummary[];
   onSaved: (agent: AgentDetail) => void;
 }) {
   const [changes, setChanges] = useState<AgentChanges>({});
@@ -314,7 +274,7 @@ function SettingsForm({
             }}
           />
         </label>
-        <label>
+        <label className="check">
           <input
             type="checkbox"
             checked={value.enabled}
@@ -384,7 +344,7 @@ function SettingsForm({
               }}
             />
           </label>
-          <label>
+          <label className="check">
             <input
               type="checkbox"
               checked={value.always_run}
@@ -394,18 +354,6 @@ function SettingsForm({
             />{" "}
             Run on every PR
           </label>
-        </>
-      )}
-      {!agent.required && (
-        <>
-          <h4>Repositories</h4>
-          <RepoScope
-            repos={repos}
-            selected={value.repo_ids}
-            onChange={(repo_ids) => {
-              set({ repo_ids });
-            }}
-          />
         </>
       )}
       <div className="actions">
@@ -688,7 +636,6 @@ function PromptEditor({
 export function AgentPage({ slug, version }: { slug: string; version: number }) {
   const agent = useResource(() => agentsApi.get(slug), `${slug}:${version}`);
   const list = useResource(() => agentsApi.list(), String(version));
-  const repos = useResource(() => contextApi.repos(), String(version));
   const [error, setError] = useState<string | null>(null);
 
   if (agent.error && !agent.data) {
@@ -711,7 +658,7 @@ export function AgentPage({ slug, version }: { slug: string; version: number }) 
       {data.slug === PR_AGENT && <PrAgentStatus status={list.data.pr_agent} />}
       <StatsSection agent={data} categories={list.data.categories} />
       <PromptEditor key={data.version} agent={data} version={version} onSaved={agent.reload} />
-      <SettingsForm key={`${data.slug}:${data.version}`} agent={data} list={list.data} repos={repos.data ?? []} onSaved={agent.reload} />
+      <SettingsForm key={`${data.slug}:${data.version}`} agent={data} list={list.data} onSaved={agent.reload} />
       {!data.built_in && (
         <section>
           <button
@@ -740,13 +687,11 @@ export function AgentPage({ slug, version }: { slug: string; version: number }) 
 
 export function NewAgentPage() {
   const list = useResource(() => agentsApi.list(), "new");
-  const repos = useResource(() => contextApi.repos(), "new");
   const [name, setName] = useState("");
   const [whenRelevant, setWhenRelevant] = useState("");
   const [categories, setCategories] = useState<string[]>([]);
   const [prompt, setPrompt] = useState<string | null>(null);
   const [pathRules, setPathRules] = useState("");
-  const [repoIds, setRepoIds] = useState<number[]>([]);
   const [alwaysRun, setAlwaysRun] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -762,7 +707,6 @@ export function NewAgentPage() {
         categories,
         prompt: text,
         path_rules: pathRules.split("\n"),
-        repo_ids: repoIds,
         always_run: alwaysRun,
       })
       .then(
@@ -827,7 +771,7 @@ export function NewAgentPage() {
           }}
         />
       </label>
-      <label>
+      <label className="check">
         <input
           type="checkbox"
           checked={alwaysRun}
@@ -837,8 +781,6 @@ export function NewAgentPage() {
         />{" "}
         Run on every PR
       </label>
-      <h4>Repositories</h4>
-      <RepoScope repos={repos.data ?? []} selected={repoIds} onChange={setRepoIds} />
       <div className="actions">
         <button type="button" className="primary" disabled={!name.trim() || categories.length === 0} onClick={create}>
           Create agent

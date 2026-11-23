@@ -240,7 +240,7 @@ def _waits_for_approval(services: Services, run_id: int) -> bool:
         incremental = run.config.get("incremental")
         level = run_effort(session, services, run)
     decided, candidates = plan_selection(
-        agents, view.repo_id, reviewable_files(view.files), signals, overrides, linked
+        agents, reviewable_files(view.files), signals, overrides, linked
     )
     plan = IncrementalPlan.from_json(incremental)
     scope = plan.review_only if plan else None
