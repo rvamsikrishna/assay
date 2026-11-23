@@ -13,6 +13,7 @@ import keyring.errors
 
 from assay import pragent, secrets, secrets_check
 from assay.config import LegacyDataError, Settings, adopt_legacy_data_dir
+from assay.github_cli import GitHubCliError
 from assay.secrets import SecretFormatError, SecretKind, SecretRef
 
 _MAX_ATTEMPTS = 3
@@ -72,6 +73,8 @@ def _build_parser() -> argparse.ArgumentParser:
     check = secret_commands.add_parser("check", help="verify stored secrets against the services")
     check.add_argument("--owner", help="only this GitHub owner (default: all stored owners)")
     check.set_defaults(handler=_cmd_check)
+
+    _add_gh_commands(secret_commands)
 
     pr_agent = commands.add_parser("pr-agent", help="the optional PR-Agent baseline agent")
     pr_agent_commands = pr_agent.add_subparsers(required=True, metavar="ACTION")
@@ -188,6 +191,25 @@ def _bench_token_owner(chosen: str | None) -> str:
             f"(stored: {', '.join(owners) or 'none'})"
         )
     return owners[0]
+
+
+def _add_gh_commands(secret_commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+    gh = secret_commands.add_parser(
+        "gh", help="use your GitHub CLI (gh) logins instead of pasted GitHub tokens"
+    )
+    gh_commands = gh.add_subparsers(required=True, metavar="ACTION")
+    gh_accounts = gh_commands.add_parser("accounts", help="list the accounts gh is logged in as")
+    gh_accounts.set_defaults(handler=_cmd_gh_accounts)
+    gh_link = gh_commands.add_parser("link", help="take an owner's GitHub access from gh")
+    gh_link.add_argument("--owner", required=True, help="GitHub user or organisation")
+    gh_link.add_argument("--account", required=True, help="the gh account to use")
+    gh_link.add_argument(
+        "--no-post", action="store_true", help="read only: do not post reviews with gh"
+    )
+    gh_link.set_defaults(handler=_cmd_gh_link)
+    gh_unlink = gh_commands.add_parser("unlink", help="stop using gh for an owner")
+    gh_unlink.add_argument("--owner", required=True, help="GitHub user or organisation")
+    gh_unlink.set_defaults(handler=_cmd_gh_unlink)
 
 
 def _cmd_bench_fetch(args: argparse.Namespace) -> int:
@@ -476,12 +498,65 @@ def _cmd_delete(args: argparse.Namespace) -> int:
 def _cmd_status(_args: argparse.Namespace) -> int:
     owners = secrets.github_owners()
     if not owners:
-        print("No GitHub tokens stored. Run: uv run assay secrets setup --owner <owner>")
+        print(
+            "No GitHub owners set up. Run: uv run assay secrets setup --owner <owner>, "
+            "or use gh: uv run assay secrets gh link --owner <owner> --account <login>"
+        )
     for owner in owners:
         for kind in (SecretKind.GITHUB_READ, SecretKind.GITHUB_WRITE):
             _print_status(SecretRef(kind, owner))
+        link = secrets.github_cli_link(owner)
+        if link is not None:
+            posting = "posting on" if link.post else "posting off"
+            print(f"GitHub CLI for {owner}: account {link.account}, {posting}")
     _print_status(SecretRef(SecretKind.ANTHROPIC))
     return 0
+
+
+def _cmd_gh_accounts(_args: argparse.Namespace) -> int:
+    try:
+        accounts = secrets.github_cli.accounts()
+    except GitHubCliError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    if not accounts:
+        print("gh is not logged in to github.com. Run: gh auth login")
+        return 1
+    for account in accounts:
+        notes = [", ".join(account.scopes) or "no scopes"]
+        if account.active:
+            notes.append("gh's active account")
+        if not account.ok:
+            notes.append("login broken; run gh auth login")
+        print(f"{account.login}: {'; '.join(notes)}")
+    return 0
+
+
+def _cmd_gh_link(args: argparse.Namespace) -> int:
+    try:
+        # Confirms gh holds a login for the account before anything is stored.
+        secrets.github_cli_token(args.account)
+    except secrets.SecretError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    secrets.link_github_cli(args.owner, args.account, post=not args.no_post)
+    posting = (
+        "reviews you post go out as this account"
+        if not args.no_post
+        else "posting needs a write token"
+    )
+    print(f"{args.owner} now uses gh account {args.account}; {posting}.")
+    print("A gh token can write; Assay reads with a client that refuses writes.")
+    print(f"Next: uv run assay secrets check --owner {args.owner}")
+    return 0
+
+
+def _cmd_gh_unlink(args: argparse.Namespace) -> int:
+    if secrets.unlink_github_cli(args.owner):
+        print(f"{args.owner} no longer uses gh.")
+        return 0
+    print(f"{args.owner} was not linked to gh.")
+    return 1
 
 
 def _cmd_check(args: argparse.Namespace) -> int:

@@ -8,9 +8,11 @@ import keyring.errors
 import pytest
 
 from assay import cli, secrets, secrets_check
+from assay.github_cli import GitHubCli
 from assay.secrets import SecretKind, SecretRef
 from assay.secrets_check import CheckResult
 from tests.conftest import ANTHROPIC_KEY, CLASSIC_TOKEN, READ_TOKEN, WRITE_TOKEN
+from tests.fake_gh import FakeGh, use_fake_gh
 
 READ = SecretRef(SecretKind.GITHUB_READ, "owner")
 WRITE = SecretRef(SecretKind.GITHUB_WRITE, "owner")
@@ -151,7 +153,8 @@ class TestStatus:
     def test_empty(self, capsys: pytest.CaptureFixture[str]) -> None:
         assert cli.main(["secrets", "status"]) == 0
         assert capsys.readouterr().out.splitlines() == [
-            "No GitHub tokens stored. Run: uv run assay secrets setup --owner <owner>",
+            "No GitHub owners set up. Run: uv run assay secrets setup --owner <owner>, "
+            "or use gh: uv run assay secrets gh link --owner <owner> --account <login>",
             "Anthropic API key: not set",
         ]
 
@@ -253,3 +256,57 @@ class TestServe:
         assert cli.main(["serve", "--port", "9000"]) == 0
         assert cli.main(["serve", "--dev", "--no-browser"]) == 0
         assert started == [(9000, True, False), (8765, False, True)]
+
+
+class TestGitHubCli:
+    @pytest.fixture(autouse=True)
+    def gh(self, monkeypatch: pytest.MonkeyPatch) -> FakeGh:
+        return use_fake_gh(monkeypatch)
+
+    def test_accounts(self, gh: FakeGh, capsys: pytest.CaptureFixture[str]) -> None:
+        gh.status["hosts"]["github.com"].append({"state": "error", "login": "broken"})
+        assert cli.main(["secrets", "gh", "accounts"]) == 0
+        assert capsys.readouterr().out.splitlines() == [
+            "broken: no scopes; login broken; run gh auth login",
+            "Personal: gist, read:org, repo, workflow",
+            "work-account: admin:public_key, gist, read:org, repo; gh's active account",
+        ]
+
+    def test_accounts_when_not_logged_in(
+        self, gh: FakeGh, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        gh.status = {"hosts": {}}
+        assert cli.main(["secrets", "gh", "accounts"]) == 1
+        assert "gh auth login" in capsys.readouterr().out
+
+    def test_accounts_without_gh(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        monkeypatch.setattr(secrets, "github_cli", GitHubCli(("assay-test-no-such-gh",)))
+        assert cli.main(["secrets", "gh", "accounts"]) == 1
+        assert "not installed" in capsys.readouterr().err
+
+    def test_link_status_unlink(self, capsys: pytest.CaptureFixture[str]) -> None:
+        assert cli.main(["secrets", "gh", "link", "--owner", "Acme", "--account", "personal"]) == 0
+        assert "reviews you post go out as this account" in capsys.readouterr().out
+        assert secrets.github_cli_link("acme") == secrets.GitHubCliLink("personal", post=True)
+        assert cli.main(["secrets", "status"]) == 0
+        assert "GitHub CLI for acme: account personal, posting on" in capsys.readouterr().out
+        assert cli.main(["secrets", "gh", "unlink", "--owner", "acme"]) == 0
+        assert cli.main(["secrets", "gh", "unlink", "--owner", "acme"]) == 1
+        assert "was not linked" in capsys.readouterr().out
+
+    def test_link_read_only(self, capsys: pytest.CaptureFixture[str]) -> None:
+        argv = ["secrets", "gh", "link", "--owner", "acme", "--account", "personal", "--no-post"]
+        assert cli.main(argv) == 0
+        assert "posting needs a write token" in capsys.readouterr().out
+        assert cli.main(["secrets", "status"]) == 0
+        assert "posting off" in capsys.readouterr().out
+
+    def test_link_needs_a_gh_login(self, capsys: pytest.CaptureFixture[str]) -> None:
+        assert cli.main(["secrets", "gh", "link", "--owner", "acme", "--account", "stranger"]) == 1
+        assert "gh auth login" in capsys.readouterr().err
+        assert secrets.github_owners() == []
+
+    def test_link_invalid_owner(self) -> None:
+        assert cli.main(["secrets", "gh", "link", "--owner", "a b", "--account", "personal"]) == 2

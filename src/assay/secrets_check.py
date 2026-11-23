@@ -14,7 +14,8 @@ import httpx2
 
 from assay import secrets
 from assay.config import DEFAULT_MODELS, GITHUB_API_URL, GITHUB_API_VERSION
-from assay.secrets import SecretKind, SecretMissingError, SecretRef
+from assay.github.rest import GitHubRest
+from assay.secrets import SecretError, SecretKind, SecretMissingError, SecretRef
 
 _TIMEOUT_SECONDS = 20.0
 
@@ -27,10 +28,24 @@ class CheckResult:
 
 
 def check_github_token(ref: SecretRef, http: httpx2.Client) -> CheckResult:
-    """Confirm the token authenticates, and report whose it is and when it expires."""
+    """Confirm the token authenticates, and report whose it is and when it expires.
+
+    For an owner linked to the GitHub CLI the token comes from gh; the check also reports the
+    OAuth scopes, since a gh login without `repo` cannot read private repositories.
+    """
     if not ref.kind.is_github or ref.owner is None:
         raise ValueError(f"not a GitHub token reference: {ref}")
     name = ref.describe()
+    try:
+        source = secrets.github_source(ref)
+        link = secrets.github_cli_link(ref.owner) if source != "token" else None
+    except SecretError as exc:
+        return CheckResult(name, ok=False, detail=str(exc))
+    if source is None and link is not None:
+        # Linked, with posting through gh left off: a choice, not a fault.
+        return CheckResult(name, ok=True, detail="posting through the GitHub CLI is off")
+    if link is not None:
+        name = f"{name} (GitHub CLI: {link.account})"
     try:
         token = (
             secrets.get_github_write_token(ref.owner)
@@ -39,7 +54,11 @@ def check_github_token(ref: SecretRef, http: httpx2.Client) -> CheckResult:
         )
     except SecretMissingError as exc:
         return CheckResult(name, ok=False, detail=str(exc))
+    return _check_user(name, token, http, from_cli=link is not None)
 
+
+def _check_user(name: str, token: str, http: httpx2.Client, *, from_cli: bool) -> CheckResult:
+    """GET /user with the token: the only call a check makes, and it cannot change anything."""
     try:
         response = http.get(
             f"{GITHUB_API_URL}/user",
@@ -62,7 +81,32 @@ def check_github_token(ref: SecretRef, http: httpx2.Client) -> CheckResult:
     login = str(response.json().get("login", "?"))
     expiry = response.headers.get("github-authentication-token-expiration")
     detail = f"authenticates as {login}; " + (f"expires {expiry}" if expiry else "no expiry date")
+    # Only OAuth tokens (gh, classic) carry scopes; fine-grained tokens have permissions instead.
+    scopes = response.headers.get("x-oauth-scopes")
+    if scopes is not None:
+        detail += f"; scopes: {scopes or 'none'}"
+        if from_cli and "repo" not in {s.strip() for s in scopes.split(",")}:
+            detail += (
+                ". Without the repo scope private repositories cannot be read; "
+                "run: gh auth refresh --scopes repo"
+            )
     return CheckResult(name, ok=True, detail=detail)
+
+
+def account_owners(account: str, http: httpx2.Client) -> list[str]:
+    """The owners a gh account can link: its own login, then its organisations.
+
+    Organisations need the read:org scope, which `gh auth login` asks for by default.
+    Raises SecretMissingError when gh has no token for the account, GitHubError on a failed call.
+    """
+    token = secrets.github_cli_token(account)
+    with GitHubRest(token, http=http) as rest:
+        login = str(rest.get_json("/user")["login"])
+        orgs = sorted(
+            (str(org["login"]) for org in rest.paginate("/user/orgs", {"per_page": 100})),
+            key=str.lower,
+        )
+    return [login, *orgs]
 
 
 def check_anthropic_key(

@@ -10,7 +10,8 @@ from assay import secrets, secrets_check
 from assay.config import DEFAULT_MODELS
 from assay.secrets import SecretKind, SecretRef
 from assay.secrets_check import CheckResult
-from tests.conftest import ANTHROPIC_KEY, READ_TOKEN, WRITE_TOKEN
+from tests.conftest import ANTHROPIC_KEY, READ_TOKEN, WRITE_TOKEN, MemoryKeyring
+from tests.fake_gh import GH_TOKEN_PERSONAL, use_fake_gh
 
 Handler = Callable[[httpx2.Request], httpx2.Response]
 
@@ -255,3 +256,84 @@ def test_run_all_creates_and_closes_its_own_http_client(monkeypatch: pytest.Monk
     assert len(created) == 1
     assert created[0].is_closed
     assert [r.ok for r in results] == [False]
+
+
+class TestGitHubCli:
+    @pytest.fixture(autouse=True)
+    def _gh(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        use_fake_gh(monkeypatch)
+
+    def _ok(self, scopes: str) -> Handler:
+        def handler(request: httpx2.Request) -> httpx2.Response:
+            assert request.headers["Authorization"] == f"Bearer {GH_TOKEN_PERSONAL}"
+            return httpx2.Response(
+                200, json={"login": "Personal"}, headers={"x-oauth-scopes": scopes}
+            )
+
+        return handler
+
+    def test_read_through_gh_reports_account_and_scopes(self) -> None:
+        secrets.link_github_cli("acme", "personal", post=False)
+        result = secrets_check.check_github_token(
+            SecretRef(SecretKind.GITHUB_READ, "acme"), _http(self._ok("gist, read:org, repo"))
+        )
+        assert result == CheckResult(
+            "GitHub read-only token for acme (GitHub CLI: personal)",
+            ok=True,
+            detail="authenticates as Personal; no expiry date; scopes: gist, read:org, repo",
+        )
+
+    def test_missing_repo_scope_is_explained(self) -> None:
+        secrets.link_github_cli("acme", "personal", post=True)
+        result = secrets_check.check_github_token(
+            SecretRef(SecretKind.GITHUB_WRITE, "acme"), _http(self._ok("gist"))
+        )
+        assert result.ok
+        assert "gh auth refresh --scopes repo" in result.detail
+
+    def test_posting_off_is_not_a_failure_and_makes_no_call(self) -> None:
+        secrets.link_github_cli("acme", "personal", post=False)
+
+        def handler(_request: httpx2.Request) -> httpx2.Response:
+            raise AssertionError("no call expected")
+
+        result = secrets_check.check_github_token(
+            SecretRef(SecretKind.GITHUB_WRITE, "acme"), _http(handler)
+        )
+        assert result == CheckResult(
+            "GitHub write token (post reviews) for acme",
+            ok=True,
+            detail="posting through the GitHub CLI is off",
+        )
+
+    def test_gh_without_the_login(self) -> None:
+        secrets.link_github_cli("acme", "stranger", post=False)
+        result = secrets_check.check_github_token(
+            SecretRef(SecretKind.GITHUB_READ, "acme"), _http(self._ok("repo"))
+        )
+        assert not result.ok
+        assert "gh auth login" in result.detail
+
+    def test_unreadable_link(self, memory_keyring: MemoryKeyring) -> None:
+        memory_keyring.store[("assay", "github-cli:acme")] = "{"
+        result = secrets_check.check_github_token(
+            SecretRef(SecretKind.GITHUB_READ, "acme"), _http(self._ok("repo"))
+        )
+        assert not result.ok
+        assert "connect it again" in result.detail
+
+    def test_account_owners(self) -> None:
+        seen: list[str] = []
+
+        def handler(request: httpx2.Request) -> httpx2.Response:
+            seen.append(f"{request.method} {request.url.path}")
+            if request.url.path == "/user":
+                return httpx2.Response(200, json={"login": "Personal"})
+            return httpx2.Response(200, json=[{"login": "zeta"}, {"login": "Acme"}])
+
+        assert secrets_check.account_owners("personal", _http(handler)) == [
+            "Personal",
+            "Acme",
+            "zeta",
+        ]
+        assert seen == ["GET /user", "GET /user/orgs"]

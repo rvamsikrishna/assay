@@ -22,6 +22,7 @@ import json
 import re
 from dataclasses import dataclass
 from enum import StrEnum
+from typing import Literal
 
 import keyring
 import keyring.errors
@@ -230,9 +231,26 @@ def masked_value(ref: SecretRef) -> str | None:
 
 
 def github_owners() -> list[str]:
-    """Owners that have at least one GitHub token stored."""
+    """Owners with a GitHub token stored or a GitHub CLI link."""
     raw = _get(_OWNERS_INDEX_KEY) or ""
     return sorted({o for o in raw.split(",") if o})
+
+
+def github_source(ref: SecretRef) -> Literal["token", "github-cli"] | None:
+    """Where a GitHub role's credential comes from, by the same rules as the token getters."""
+    if not ref.kind.is_github or ref.owner is None:
+        raise ValueError(f"not a GitHub token reference: {ref}")
+    if _load(ref) is not None:
+        return "token"
+    link = github_cli_link(ref.owner)
+    if link is not None and (ref.kind is SecretKind.GITHUB_READ or link.post):
+        return "github-cli"
+    return None
+
+
+def github_cli_token(account: str) -> str:
+    """An account's gh token, for read-only lookups (its orgs, a check). Never for posting."""
+    return _cli_token(_owner(account, what="GitHub CLI account"))
 
 
 def get_github_read_token(owner: str) -> str:

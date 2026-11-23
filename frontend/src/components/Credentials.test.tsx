@@ -8,7 +8,7 @@ import { Credentials } from "./Credentials";
 
 const stored: SecretsView = {
   store: "Windows Credential Manager",
-  github: [{ owner: "rvamsikrishna", read: "github_pat_****9f2c", write: null }],
+  github: [{ owner: "rvamsikrishna", read: "github_pat_****9f2c", write: null, cli: null }],
   anthropic: "sk-ant-****4321",
 };
 

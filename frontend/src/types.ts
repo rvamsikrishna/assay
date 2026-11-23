@@ -861,11 +861,43 @@ export interface ReviewPlanResponse {
 /** Settings > Credentials: what the OS credential store holds, masked. Values never come back. */
 export type SecretKind = "github-read" | "github-write" | "anthropic";
 
+/** An owner whose GitHub access comes from an account of the user's GitHub CLI (gh). */
+export interface GitHubCliLink {
+  account: string;
+  /** Whether posting may use the gh token when no write token is stored. */
+  post: boolean;
+}
+
+export interface GitHubOwnerSecrets {
+  owner: string;
+  /** Masked stored tokens; a stored token wins over the gh link for its role. */
+  read: string | null;
+  write: string | null;
+  cli: GitHubCliLink | null;
+}
+
 export interface SecretsView {
   /** "Windows Credential Manager", "macOS Keychain", ... */
   store: string;
-  github: { owner: string; read: string | null; write: string | null }[];
+  github: GitHubOwnerSecrets[];
   anthropic: string | null;
+}
+
+export interface GitHubCliAccount {
+  login: string;
+  /** gh's active account; Assay never relies on it. */
+  active: boolean;
+  /** False when gh's login for the account is broken. */
+  ok: boolean;
+  scopes: string[];
+}
+
+export interface GitHubCliStatus {
+  /** Installed and new enough. */
+  available: boolean;
+  version: string | null;
+  accounts: GitHubCliAccount[];
+  error: string | null;
 }
 
 export interface SecretCheck {

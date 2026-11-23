@@ -24,6 +24,8 @@ import type {
   Priority,
   ReviewEvent,
   ReviewPlanResponse,
+  GitHubCliStatus,
+  GitHubOwnerSecrets,
   SecretCheck,
   SecretKind,
   SecretsView,
@@ -271,6 +273,13 @@ export const secretsApi = {
     ),
   check: (kind: SecretKind, owner: string | null) =>
     request<SecretCheck>("POST", `/api/secrets/${kind}/check`, { owner }),
+  githubCli: () => request<GitHubCliStatus>("GET", "/api/secrets/github-cli"),
+  githubCliOwners: (account: string) =>
+    request<{ owners: string[] }>("GET", `/api/secrets/github-cli/${encodeURIComponent(account)}/owners`),
+  linkGithubCli: (owner: string, account: string, post: boolean) =>
+    request<GitHubOwnerSecrets>("PUT", "/api/secrets/github-cli", { owner, account, post }),
+  unlinkGithubCli: (owner: string) =>
+    request<{ deleted: boolean }>("DELETE", `/api/secrets/github-cli?owner=${encodeURIComponent(owner)}`),
 };
 
 export const modelSourceApi = {

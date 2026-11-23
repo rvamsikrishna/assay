@@ -9,11 +9,13 @@ import pytest
 from fastapi.testclient import TestClient
 
 from assay import secrets
+from assay.github_cli import GitHubCli
 from assay.secrets import SecretKind, SecretRef
 from assay.web import secrets_api
 from assay.web.app import create_app
 from assay.web.security import SecurityConfig
 from tests.conftest import ANTHROPIC_KEY, READ_TOKEN, WRITE_TOKEN, MemoryKeyring
+from tests.fake_gh import GH_TOKEN_PERSONAL, FakeGh, use_fake_gh
 from tests.harness import Harness
 
 TOKEN = "test-session-token"
@@ -42,7 +44,12 @@ class TestList:
         secrets.set_secret(SecretRef(SecretKind.ANTHROPIC), ANTHROPIC_KEY)
         body = client.get("/api/secrets").json()
         assert body["github"] == [
-            {"owner": "acme", "read": secrets.mask(READ_TOKEN), "write": secrets.mask(WRITE_TOKEN)}
+            {
+                "owner": "acme",
+                "read": secrets.mask(READ_TOKEN),
+                "write": secrets.mask(WRITE_TOKEN),
+                "cli": None,
+            }
         ]
         assert body["anthropic"] == secrets.mask(ANTHROPIC_KEY)
         assert body["store"] == "MemoryKeyring"
@@ -205,3 +212,132 @@ class TestStoreName:
         backend = type("Keyring", (MemoryKeyring,), {"__module__": module})()
         monkeypatch.setattr(keyring, "get_keyring", lambda: backend)
         assert secrets.store_name() == expected
+
+
+class TestGitHubCli:
+    @pytest.fixture(autouse=True)
+    def gh(self, monkeypatch: pytest.MonkeyPatch) -> FakeGh:
+        return use_fake_gh(monkeypatch)
+
+    def test_status_lists_accounts_without_tokens(self, client: TestClient, gh: FakeGh) -> None:
+        response = client.get("/api/secrets/github-cli")
+        body = response.json()
+        assert body["available"] is True
+        assert body["version"] == "2.85.0"
+        assert body["error"] is None
+        assert body["accounts"][0] == {
+            "login": "Personal",
+            "active": False,
+            "ok": True,
+            "scopes": ["gist", "read:org", "repo", "workflow"],
+        }
+        assert [a["active"] for a in body["accounts"]] == [False, True]
+        assert GH_TOKEN_PERSONAL not in response.text
+        assert all(call[1:3] != ["auth", "token"] for call in gh.calls)
+
+    def test_status_without_gh(self, client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(secrets, "github_cli", GitHubCli(("assay-test-no-such-gh",)))
+        body = client.get("/api/secrets/github-cli").json()
+        assert body["available"] is False
+        assert body["accounts"] == []
+        assert "not installed" in body["error"]
+
+    def test_link_list_and_unlink(self, client: TestClient) -> None:
+        response = client.put(
+            "/api/secrets/github-cli", json={"owner": "Acme", "account": "Personal", "post": True}
+        )
+        assert response.json() == {
+            "owner": "acme",
+            "read": None,
+            "write": None,
+            "cli": {"account": "personal", "post": True},
+        }
+        listed = client.get("/api/secrets")
+        assert listed.json()["github"] == [response.json()]
+        assert GH_TOKEN_PERSONAL not in listed.text + response.text
+        assert client.delete("/api/secrets/github-cli", params={"owner": "acme"}).json() == {
+            "deleted": True
+        }
+        assert client.get("/api/secrets").json()["github"] == []
+        assert client.delete("/api/secrets/github-cli", params={"owner": "acme"}).json() == {
+            "deleted": False
+        }
+
+    def test_link_needs_a_gh_login(self, client: TestClient) -> None:
+        response = client.put(
+            "/api/secrets/github-cli", json={"owner": "acme", "account": "stranger", "post": True}
+        )
+        assert response.status_code == 409
+        assert "gh auth login" in response.json()["detail"]
+        assert client.get("/api/secrets").json()["github"] == []
+
+    def test_link_refuses_bad_names(self, client: TestClient) -> None:
+        response = client.put(
+            "/api/secrets/github-cli", json={"owner": "a b", "account": "personal", "post": True}
+        )
+        assert response.status_code == 422
+        assert client.delete("/api/secrets/github-cli", params={"owner": "a b"}).status_code == 422
+
+    def test_link_is_a_state_change(self, client: TestClient) -> None:
+        response = client.put(
+            "/api/secrets/github-cli",
+            json={"owner": "acme", "account": "personal", "post": True},
+            headers={"origin": "http://evil.example"},
+        )
+        assert response.status_code == 403
+
+    def test_owners(self, client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+        def handler(request: httpx2.Request) -> httpx2.Response:
+            if request.url.path == "/user":
+                return httpx2.Response(200, json={"login": "Personal"})
+            return httpx2.Response(200, json=[{"login": "acme"}])
+
+        monkeypatch.setattr(
+            secrets_api,
+            "http_client",
+            lambda: httpx2.Client(transport=httpx2.MockTransport(handler)),
+        )
+        assert client.get("/api/secrets/github-cli/personal/owners").json() == {
+            "owners": ["Personal", "acme"]
+        }
+        assert client.get("/api/secrets/github-cli/stranger/owners").status_code == 409
+        assert client.get("/api/secrets/github-cli/-bad/owners").status_code == 422
+
+    def test_owners_when_github_fails(
+        self, client: TestClient, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(
+            secrets_api,
+            "http_client",
+            lambda: httpx2.Client(
+                transport=httpx2.MockTransport(lambda _r: httpx2.Response(500, text="oops"))
+            ),
+        )
+        response = client.get("/api/secrets/github-cli/personal/owners")
+        assert response.status_code == 502
+
+    def test_check_through_gh(self, client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+        secrets.link_github_cli("acme", "personal", post=True)
+        monkeypatch.setattr(
+            secrets_api,
+            "http_client",
+            lambda: httpx2.Client(
+                transport=httpx2.MockTransport(
+                    lambda _r: httpx2.Response(
+                        200, json={"login": "Personal"}, headers={"x-oauth-scopes": "repo"}
+                    )
+                )
+            ),
+        )
+        body = client.post("/api/secrets/github-write/check", json={"owner": "acme"}).json()
+        assert body["ok"] is True
+        assert body["results"][0]["name"].endswith("(GitHub CLI: personal)")
+
+    def test_unreadable_link_is_reported(
+        self, client: TestClient, memory_keyring: MemoryKeyring
+    ) -> None:
+        secrets.link_github_cli("acme", "personal", post=True)
+        memory_keyring.store[("assay", "github-cli:acme")] = "{"
+        response = client.get("/api/secrets")
+        assert response.status_code == 503
+        assert "connect it again" in response.json()["detail"]
