@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import contextlib
+
 import httpx2
 import pytest
 
@@ -71,9 +73,11 @@ def fake() -> FakeGitHub:
     return gh
 
 
-def _rest(fake: FakeGitHub, sleeps: list[float] | None = None) -> GitHubRest:
+def _rest(
+    fake: FakeGitHub, sleeps: list[float] | None = None, *, writable: bool = False
+) -> GitHubRest:
     record = sleeps if sleeps is not None else []
-    return GitHubRest("github_pat_read", http=fake.client(), sleep=record.append)
+    return GitHubRest("github_pat_read", http=fake.client(), sleep=record.append, writable=writable)
 
 
 class TestRest:
@@ -107,10 +111,39 @@ class TestRest:
         fake.fail_next = [httpx2.Response(502), httpx2.Response(200, json={"id": 1})]
         sleeps: list[float] = []
         with pytest.raises(GitHubError) as exc_info:
-            _rest(fake, sleeps).request("POST", "/repos/o/r/pulls/1/reviews", json={})
+            _rest(fake, sleeps, writable=True).request(
+                "POST", "/repos/o/r/pulls/1/reviews", json={}
+            )
         assert exc_info.value.status == 502
         assert sleeps == []
         assert [r.method for r in fake.requests] == ["POST"]
+
+    @pytest.mark.parametrize("method", ["POST", "PUT", "PATCH", "DELETE", "post"])
+    def test_read_client_refuses_writes(self, fake: FakeGitHub, method: str) -> None:
+        with pytest.raises(ValueError, match="read-only GitHub client"):
+            _rest(fake).request(method, "/repos/o/r/pulls/1/reviews", json={})
+        assert fake.requests == []
+
+    def test_read_client_sends_graphql_queries(self, fake: FakeGitHub) -> None:
+        # Whatever the fake answers, reaching it is what matters.
+        with contextlib.suppress(GitHubError, KeyError):
+            _rest(fake).request("POST", "/graphql", json={"query": "query { viewer { login } }"})
+        assert [r.method for r in fake.requests] == ["POST"]
+
+    @pytest.mark.parametrize(
+        "body",
+        [
+            {"query": "mutation { addComment(input: {}) { clientMutationId } }"},
+            {"query": "query A { viewer { login } }\nMUTATION B { x }"},
+            {"query": "subscription { x }"},
+            {"variables": {}},
+            None,
+        ],
+    )
+    def test_read_client_refuses_graphql_writes(self, fake: FakeGitHub, body: object) -> None:
+        with pytest.raises(ValueError, match="read-only GitHub client"):
+            _rest(fake).request("POST", "/graphql", json=body)
+        assert fake.requests == []
 
     def test_gives_up_after_three_attempts(self, fake: FakeGitHub) -> None:
         fake.fail_next = [httpx2.Response(502)] * 3

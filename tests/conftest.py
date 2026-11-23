@@ -1,11 +1,16 @@
 from __future__ import annotations
 
+import subprocess
 from collections.abc import Iterator
+from typing import Any
 
 import keyring
 import keyring.errors
 import pytest
 from keyring.backend import KeyringBackend
+
+from assay import secrets
+from assay.github_cli import GitHubCli
 
 
 class MemoryKeyring(KeyringBackend):
@@ -46,6 +51,16 @@ def memory_keyring() -> Iterator[MemoryKeyring]:
         yield backend
     finally:
         keyring.set_keyring(previous)
+
+
+def _no_real_gh(*_args: Any, **_kwargs: Any) -> subprocess.CompletedProcess[str]:
+    raise AssertionError("a test reached the real GitHub CLI; replace secrets.github_cli")
+
+
+@pytest.fixture(autouse=True)
+def _isolated_github_cli(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Never let a test read a token from the user's real gh logins."""
+    monkeypatch.setattr(secrets, "github_cli", GitHubCli(run=_no_real_gh))
 
 
 READ_TOKEN = "github_pat_11AAAAAAA0readreadreadreadread1234"

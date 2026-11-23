@@ -140,7 +140,10 @@ class TestEtags:
             return httpx2.Response(200, json={"id": 1}, headers={"etag": '"x"'})
 
         rest = GitHubRest(
-            READ_TOKEN, http=httpx2.Client(transport=httpx2.MockTransport(handler)), etags=cache
+            READ_TOKEN,
+            http=httpx2.Client(transport=httpx2.MockTransport(handler)),
+            etags=cache,
+            writable=True,
         )
         rest.request("POST", "/repos/acme/shop/pulls/1/reviews", json={})
         assert len(cache) == 0

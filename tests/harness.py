@@ -405,7 +405,9 @@ class Harness:
             sessions=self.sessions,
             llm=LlmGateway(self.anthropic.client(), self.sessions, max_concurrent=2),
             github=lambda _owner: GitHubRest(READ_TOKEN, http=self.github.client()),
-            github_writer=lambda _owner: GitHubRest(WRITE_TOKEN, http=self.github.client()),
+            github_writer=lambda _owner: GitHubRest(
+                WRITE_TOKEN, http=self.github.client(), writable=True
+            ),
             remote_url=lambda _owner, _repo: str(self.remote.path),
             git_env=lambda _owner: {},
             events=ChangeFeed(),

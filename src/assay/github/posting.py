@@ -58,7 +58,7 @@ def _post_lock(pr_id: int) -> threading.Lock:
 
 def default_writer(owner: str) -> GitHubRest:
     """GitHub client with the write token. Nothing else in the app reads that token."""
-    return GitHubRest(secrets.get_github_write_token(owner))
+    return GitHubRest(secrets.get_github_write_token(owner), writable=True)
 
 
 class PostingBlockedError(Exception):

@@ -17,6 +17,9 @@ from assay.config import GITHUB_API_URL, GITHUB_API_VERSION
 
 _NEXT_LINK_RE = re.compile(r'<([^>]+)>;\s*rel="next"')
 _RETRY_STATUSES = {502, 503, 504}
+_READ_METHODS = frozenset({"GET", "HEAD"})
+# GraphQL reads are POSTs too; a read client sends them only without a write or stream operation.
+_GRAPHQL_WRITE_RE = re.compile(r"\b(?:mutation|subscription)\b", re.IGNORECASE)
 _MAX_ATTEMPTS = 3
 _MAX_RETRY_WAIT_SECONDS = 60.0
 _TIMEOUT_SECONDS = 30.0
@@ -99,7 +102,11 @@ class GitHubRest:
         base_url: str = GITHUB_API_URL,
         sleep: Callable[[float], None] = time.sleep,
         etags: EtagCache | None = None,
+        writable: bool = False,
     ) -> None:
+        # Read clients refuse anything but reads, so analysis cannot change GitHub even when
+        # its token could (a GitHub CLI token has the repo scope). Only posting passes True.
+        self._writable = writable
         self._token = token
         self._http = http if http is not None else httpx2.Client(timeout=_TIMEOUT_SECONDS)
         self._owns_http = http is None
@@ -137,6 +144,8 @@ class GitHubRest:
         url = path if path.startswith("https://") else f"{self._base_url}{path}"
         if not url.startswith(self._base_url + "/"):
             raise ValueError(f"refusing to send the token to {url!r}")
+        if not self._writable and not _is_read(method, url, self._base_url, json):
+            raise ValueError(f"refusing {method.upper()} from a read-only GitHub client")
         headers = self._headers()
         cache_key: tuple[str, str] | None = None
         cached: _Cached | None = None
@@ -244,3 +253,13 @@ class GitHubRest:
         if status in (401, 403):
             raise GitHubAuthError(status, message or "not authorised", path=path)
         raise GitHubError(status, message or "request failed", path=path)
+
+
+def _is_read(method: str, url: str, base_url: str, body: object) -> bool:
+    """Whether a request only reads: GET or HEAD, or a GraphQL query with no mutation."""
+    if method.upper() in _READ_METHODS:
+        return True
+    if method.upper() != "POST" or url != f"{base_url}/graphql" or not isinstance(body, dict):
+        return False
+    query = body.get("query")
+    return isinstance(query, str) and _GRAPHQL_WRITE_RE.search(query) is None

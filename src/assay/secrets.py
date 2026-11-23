@@ -7,11 +7,18 @@ GitHub tokens are stored per owner, because a fine-grained token covers exactly 
 organisation. The write token is reachable only through `get_github_write_token`, and a test
 restricts which modules may call it, so "nothing is posted without my action" rests on token
 permissions and not only on a config flag.
+
+An owner can instead be linked to an account of the user's GitHub CLI (`assay.github_cli`):
+its token is then read from gh when needed and never stored here. A stored token still wins for
+its role; the link covers the roles without one (reading always, posting only when allowed).
+A gh token can write, so for those owners the read-only side rests on the read client refusing
+writes (`GitHubRest(writable=False)`) rather than on token permissions.
 """
 
 from __future__ import annotations
 
 import contextlib
+import json
 import re
 from dataclasses import dataclass
 from enum import StrEnum
@@ -19,10 +26,13 @@ from enum import StrEnum
 import keyring
 import keyring.errors
 
+from assay.github_cli import GitHubCli, GitHubCliError
+
 SERVICE = "assay"
 # The app was called prwb before; values stored under that name are copied over when first read.
 LEGACY_SERVICE = "prwb"
 _OWNERS_INDEX_KEY = "_index:github-owners"
+_CLI_LINK_PREFIX = "github-cli:"
 
 # GitHub logins: alphanumeric or single hyphens, no leading/trailing hyphen, at most 39 chars.
 _OWNER_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}$")
@@ -62,6 +72,19 @@ class SecretFormatError(SecretError, ValueError):
 
 class SecretMissingError(SecretError, LookupError):
     """No value is stored for the requested secret."""
+
+
+@dataclass(frozen=True)
+class GitHubCliLink:
+    """An owner whose GitHub access comes from an account of the user's GitHub CLI."""
+
+    account: str
+    # Whether posting may use the gh token too, when no write token is stored.
+    post: bool
+
+
+# The user's gh; tests replace it.
+github_cli = GitHubCli()
 
 
 @dataclass(frozen=True)
@@ -158,12 +181,43 @@ def delete_secret(ref: SecretRef) -> bool:
             deleted = True
     if not deleted:
         return False
-    if ref.owner and not any(
-        _load(SecretRef(kind, ref.owner))
-        for kind in (SecretKind.GITHUB_READ, SecretKind.GITHUB_WRITE)
-    ):
-        _remove_owner(ref.owner)
+    if ref.owner:
+        _drop_owner_if_unused(ref.owner)
     return True
+
+
+def link_github_cli(owner: str, account: str, *, post: bool) -> None:
+    """Take `owner`'s GitHub access from gh's login for `account`."""
+    key = _owner(owner)
+    login = _owner(account, what="GitHub CLI account")
+    keyring.set_password(
+        SERVICE, f"{_CLI_LINK_PREFIX}{key}", json.dumps({"account": login, "post": post})
+    )
+    _add_owner(key)
+
+
+def unlink_github_cli(owner: str) -> bool:
+    """Stop using gh for `owner`. Returns False when it was not linked."""
+    key = _owner(owner)
+    try:
+        keyring.delete_password(SERVICE, f"{_CLI_LINK_PREFIX}{key}")
+    except keyring.errors.PasswordDeleteError:
+        return False
+    _drop_owner_if_unused(key)
+    return True
+
+
+def github_cli_link(owner: str) -> GitHubCliLink | None:
+    raw = keyring.get_password(SERVICE, f"{_CLI_LINK_PREFIX}{_owner(owner)}")
+    if raw is None:
+        return None
+    try:
+        data = json.loads(raw)
+        return GitHubCliLink(account=str(data["account"]), post=bool(data["post"]))
+    except (ValueError, KeyError, TypeError) as exc:
+        raise SecretError(
+            f"the GitHub CLI link for {owner} is unreadable; connect it again"
+        ) from exc
 
 
 def is_set(ref: SecretRef) -> bool:
@@ -182,7 +236,14 @@ def github_owners() -> list[str]:
 
 
 def get_github_read_token(owner: str) -> str:
-    return _require(SecretRef(SecretKind.GITHUB_READ, owner))
+    ref = SecretRef(SecretKind.GITHUB_READ, owner)
+    stored = _load(ref)
+    if stored is not None:
+        return stored
+    link = github_cli_link(owner)
+    if link is None:
+        return _require(ref)
+    return _cli_token(link.account)
 
 
 def get_anthropic_api_key() -> str:
@@ -191,7 +252,19 @@ def get_anthropic_api_key() -> str:
 
 def get_github_write_token(owner: str) -> str:
     """The only way to read a write token. Callers are restricted by a test; see module doc."""
-    return _require(SecretRef(SecretKind.GITHUB_WRITE, owner))
+    ref = SecretRef(SecretKind.GITHUB_WRITE, owner)
+    stored = _load(ref)
+    if stored is not None:
+        return stored
+    link = github_cli_link(owner)
+    if link is None:
+        return _require(ref)
+    if not link.post:
+        raise SecretMissingError(
+            f"Posting through the GitHub CLI is off for {ref.owner}. Turn it on in "
+            "Settings > Credentials, or add a write token."
+        )
+    return _cli_token(link.account)
 
 
 def store_name() -> str:
@@ -220,6 +293,19 @@ def _require(ref: SecretRef) -> str:
     return value
 
 
+def _cli_token(account: str) -> str:
+    try:
+        return github_cli.token(account)
+    except GitHubCliError as exc:
+        raise SecretMissingError(str(exc)) from exc
+
+
+def _owner(name: str, what: str = "GitHub owner") -> str:
+    if not _OWNER_RE.fullmatch(name):
+        raise ValueError(f"needs a valid {what}, got {name!r}")
+    return name.lower()
+
+
 def _load(ref: SecretRef) -> str | None:
     return _get(ref.key)
 
@@ -236,6 +322,17 @@ def _get(key: str) -> str | None:
 def _add_owner(owner: str) -> None:
     owners = set(github_owners()) | {owner}
     keyring.set_password(SERVICE, _OWNERS_INDEX_KEY, ",".join(sorted(owners)))
+
+
+def _drop_owner_if_unused(owner: str) -> None:
+    """Take the owner off the index once it has neither a stored token nor a gh link."""
+    if any(
+        _load(SecretRef(kind, owner)) for kind in (SecretKind.GITHUB_READ, SecretKind.GITHUB_WRITE)
+    ):
+        return
+    if keyring.get_password(SERVICE, f"{_CLI_LINK_PREFIX}{owner}") is not None:
+        return
+    _remove_owner(owner)
 
 
 def _remove_owner(owner: str) -> None:
