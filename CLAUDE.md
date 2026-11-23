@@ -38,7 +38,9 @@ GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.https://github.com/.extraheader \
 - Code access: app-owned bare git mirrors under the data folder; nothing is checked out.
 - Secrets: the OS credential store via `keyring` (service `assay`): Windows Credential Manager,
   or the Keychain on macOS. Entered in Settings > Credentials (write-only API,
-  `web/secrets_api.py`, returns masked hints only) or with `assay secrets`.
+  `web/secrets_api.py`, returns masked hints only) or with `assay secrets`. An owner can instead
+  be linked to a named account of the user's GitHub CLI (`github_cli.py`): the token is read from
+  `gh auth token --user` when needed, never stored, and gh's active account is never used.
 
 ## Commands
 
@@ -66,7 +68,9 @@ tsc, ESLint (no warnings), Vitest, the production build, and Playwright in Edge.
 
 Backend, `src/assay/`:
 - `cli.py` (entry point `assay`), `config.py` (Settings, data dir, legacy `prwb` carry-over),
-  `services.py` (Services container, ChangeFeed for SSE), `jobs.py` (worker), `secrets.py`.
+  `services.py` (Services container, ChangeFeed for SSE), `jobs.py` (worker), `secrets.py`
+  (tokens and gh links; the only token getters), `github_cli.py` (runs gh with GH_TOKEN and the
+  like removed), `secrets_check.py` (Test buttons and `assay secrets check`).
 - `web/`: `app.py` (FastAPI app, serves the SPA and injects the session token), `security.py`
   (Host/token/Origin checks, CSP), `serving.py` (uvicorn server with prompt shutdown),
   `api.py` + `*_api.py` (routes), `views.py` (JSON shapes; keep in step with `frontend/src/types.ts`).
@@ -98,7 +102,8 @@ Frontend, `frontend/src/`: `pages/` (Dashboard, PrPage, Agents, Rules, Costs, Se
 `lib/replay.ts`; the diagram replay is in `DiagramTab.tsx`.
 
 Tests, `tests/`: `harness.py` (a Harness with fake GitHub, fake Anthropic and a real git
-remote), `fakes.py`, `llm_fake.py`, `fake_claude.py`, `e2e_server.py` (the app against the fakes,
+remote), `fakes.py`, `llm_fake.py`, `fake_claude.py`, `fake_gh.py` (conftest makes every test
+fail if it reaches the real gh), `e2e_server.py` (the app against the fakes, with a fake gh,
 for Playwright and screenshots), `probe_local.py` (a sandbox backend that runs harnesses on
 this machine, not isolated, for tests and the e2e server). Frontend unit tests sit beside the
 code (`*.test.ts(x)`); e2e in `frontend/e2e/`.
@@ -107,7 +112,9 @@ code (`*.test.ts(x)`); e2e in `frontend/e2e/`.
 
 - **Nothing is posted without the user's action.** Only `github/posting.py` reads the write
   token, and posting is refused unless it matches the preview the user saw (fingerprint) and the
-  PR has no new commits. No automatic posting or approval, ever.
+  PR has no new commits. No automatic posting or approval, ever. Only posting creates a writable
+  `GitHubRest(writable=True)`; every other client refuses anything but GET, HEAD and GraphQL
+  queries, which is what keeps analysis read-only when the token comes from gh (it can write).
 - **PR code runs only in the sandbox, and only where allowed.** Probing is off per repository
   until the user turns it on. The app (`probe/sandbox.py`), never a plugin, builds the container's
   lockdown: no network, read-only root and source, non-root, no capabilities, limits, and only

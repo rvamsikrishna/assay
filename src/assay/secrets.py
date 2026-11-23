@@ -190,7 +190,9 @@ def delete_secret(ref: SecretRef) -> bool:
 def link_github_cli(owner: str, account: str, *, post: bool) -> None:
     """Take `owner`'s GitHub access from gh's login for `account`."""
     key = _owner(owner)
-    login = _owner(account, what="GitHub CLI account")
+    # Kept as spelled, to show as gh shows it; gh matches account names in any case.
+    _owner(account, what="GitHub CLI account")
+    login = account
     keyring.set_password(
         SERVICE, f"{_CLI_LINK_PREFIX}{key}", json.dumps({"account": login, "post": post})
     )

@@ -11,7 +11,9 @@ Probes run on this machine (tests.probe_local) rather than in Docker, so the bro
 neither Docker nor network; the backend says it is not isolated.
 
 Secrets live in an in-memory keyring holding fake tokens, so Settings > Credentials never reads
-the real credential store of the machine running the tests.
+the real credential store of the machine running the tests. The GitHub CLI is a fake (tests.fake_gh)
+with two accounts, and the Credentials checks and owner lookups reach a fake GitHub here, so the
+page never runs the real gh or calls GitHub.
 """
 
 from __future__ import annotations
@@ -21,6 +23,7 @@ import secrets
 from pathlib import Path
 from typing import Any
 
+import httpx2
 import keyring
 import uvicorn
 from fastapi.routing import APIRoute
@@ -29,17 +32,44 @@ from assay import secrets as stored_secrets
 from assay.app_settings import save_probing_backend
 from assay.config import default_static_dir
 from assay.db.engine import session_scope
+from assay.github_cli import GitHubCli
 from assay.jobs import Worker
 from assay.probe.plugins import ProbeRegistry
 from assay.probe.python_adapter import PythonAdapter
 from assay.probe.ts_adapter import TypeScriptAdapter
+from assay.web import secrets_api
 from assay.web.app import create_app
 from assay.web.security import SecurityConfig
 from tests.conftest import READ_TOKEN, WRITE_TOKEN, MemoryKeyring
+from tests.fake_gh import GH_TOKEN_PERSONAL, GH_TOKEN_WORK, FakeGh
 from tests.fakes import FakePull
 from tests.gitutil import WorkRepo
 from tests.harness import Harness, Scenario
 from tests.probe_local import LocalBackend
+
+# Who each fake token belongs to, for GET /user from the Credentials checks.
+_LOGINS = {
+    READ_TOKEN: "acme-reader",
+    WRITE_TOKEN: "acme-writer",
+    GH_TOKEN_PERSONAL: "Personal",
+    GH_TOKEN_WORK: "work-account",
+}
+
+
+def _credentials_github(request: httpx2.Request) -> httpx2.Response:
+    """GitHub as the Credentials checks and the gh owner lookup see it."""
+    token = request.headers.get("authorization", "").removeprefix("Bearer ")
+    login = _LOGINS.get(token)
+    if login is None:
+        return httpx2.Response(401, json={"message": "Bad credentials"})
+    # Only OAuth tokens carry scopes, as on GitHub.
+    headers = {"x-oauth-scopes": "gist, read:org, repo"} if token.startswith("gho_") else {}
+    if request.url.path == "/user":
+        return httpx2.Response(200, json={"login": login}, headers=headers)
+    if request.url.path == "/user/orgs":
+        orgs = ["acme", "labs"] if login == "Personal" else []
+        return httpx2.Response(200, json=[{"login": org} for org in orgs], headers=headers)
+    return httpx2.Response(404, json={"message": "Not Found"})
 
 
 def main() -> None:
@@ -49,6 +79,10 @@ def main() -> None:
     args = parser.parse_args()
     args.data.mkdir(parents=True, exist_ok=True)
     keyring.set_keyring(MemoryKeyring())
+    stored_secrets.github_cli = GitHubCli(("gh",), run=FakeGh())
+    secrets_api.http_client = lambda: httpx2.Client(
+        transport=httpx2.MockTransport(_credentials_github)
+    )
     stored_secrets.set_secret(
         stored_secrets.SecretRef(stored_secrets.SecretKind.GITHUB_READ, "acme"), READ_TOKEN
     )

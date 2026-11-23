@@ -250,7 +250,7 @@ class TestGitHubCli:
             "owner": "acme",
             "read": None,
             "write": None,
-            "cli": {"account": "personal", "post": True},
+            "cli": {"account": "Personal", "post": True},
         }
         listed = client.get("/api/secrets")
         assert listed.json()["github"] == [response.json()]

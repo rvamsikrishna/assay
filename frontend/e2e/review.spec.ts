@@ -611,7 +611,7 @@ test.describe.serial("review a pull request end to end", () => {
     await page.goto("/settings");
     await page.getByRole("tab", { name: "Credentials" }).click();
     // Already in the credential store (seeded by the test server): shown, not asked for again.
-    const acme = page.getByRole("region", { name: "GitHub tokens for acme" });
+    const acme = page.getByRole("region", { name: "GitHub access for acme" });
     await expect(acme).toContainText("github_pat_****1234");
     await expect(acme).toContainText("github_pat_****5678");
 
@@ -622,6 +622,24 @@ test.describe.serial("review a pull request end to end", () => {
     await expect(anthropic).toContainText("sk-ant-****9876");
     // The value itself never comes back to the page.
     expect(await page.content()).not.toContain(key);
+  });
+
+  test("connects an owner through the GitHub CLI", async ({ page }) => {
+    await page.goto("/settings");
+    await page.getByRole("tab", { name: "Credentials" }).click();
+    // The test server's fake gh has two accounts; its fake GitHub lists acme and labs for one.
+    await page.getByLabel("GitHub CLI account").selectOption("Personal");
+    await expect(page.getByRole("checkbox", { name: /acme/ })).toBeDisabled();
+    await page.getByRole("checkbox", { name: "labs" }).check();
+    await page.getByRole("button", { name: "Connect", exact: true }).click();
+
+    const labs = page.getByRole("region", { name: "GitHub access for labs" });
+    await expect(labs).toContainText("Reads through the GitHub CLI. Posts through the GitHub CLI.");
+    await labs.getByRole("button", { name: "Test" }).click();
+    await expect(labs).toContainText("authenticates as Personal");
+    await expect(labs).toContainText("scopes: gist, read:org, repo");
+    // The token never reaches the page.
+    expect(await page.content()).not.toContain("gho_");
   });
 
   test("refuses API calls without the session token or from another origin", async ({ page }) => {

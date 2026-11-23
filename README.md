@@ -58,6 +58,29 @@ uv run assay secrets set github-read --owner <owner>     # set or replace one va
 uv run assay secrets delete github-write --owner <owner>
 ```
 
+### Or use your GitHub CLI
+
+If you already use the GitHub CLI (`gh auth login`), you can skip the tokens. In **Settings →
+Credentials → Add → Use GitHub CLI**, pick one of gh's accounts, tick the owners whose pull
+requests you review (the account itself and its organisations), and choose whether reviews you
+post go out as that account. On the command line:
+
+```powershell
+uv run assay secrets gh accounts                                  # gh's logins and scopes
+uv run assay secrets gh link --owner <owner> --account <login>    # add --no-post to keep posting off
+uv run assay secrets gh unlink --owner <owner>
+```
+
+- The token stays in gh. Assay asks `gh auth token --user <login>` for it when needed and keeps it
+  in memory for five minutes, so signing out of gh or revoking the token takes effect here too.
+- Assay uses the account you named, never gh's active one, so `gh auth switch` changes nothing.
+- A gh token has the `repo` scope, which can write. Assay reads through a client that refuses
+  writes and posts only when you press "Post review". With tokens, GitHub itself enforces the
+  read-only side; with gh, Assay's code does.
+- A stored token still wins for its role, so you can read with gh and post with a write token, or
+  the other way round.
+- Needs gh 2.40 or later. An organisation that restricts OAuth apps must allow the GitHub CLI.
+
 ## Model: an API key or your own Claude Code
 
 Settings → Model chooses where model requests go:

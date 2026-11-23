@@ -460,6 +460,9 @@ details > summary::-webkit-details-marker { display: none; }
 .secret-check { gap: var(--sp-1); margin: 0; padding: 0; list-style: none; }
 .add-owner { gap: var(--sp-3); }
 .add-owner .input { width: auto; min-width: 200px; }
+.add-owner .tabs { margin-bottom: var(--sp-2); }
+.cli-owners { gap: var(--sp-3); margin: 0; padding: 0; border: 0; }
+.cli-owners legend { margin-bottom: var(--sp-3); padding: 0; }
 @media (max-width: 720px) { .secret-row { grid-template-columns: 1fr; gap: var(--sp-3); } }
 
 /* Your priority and review-by date (components/Priority.tsx): shown on the list, set on the PR. */

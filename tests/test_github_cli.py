@@ -150,7 +150,7 @@ class TestGitHubCli:
 class TestLinks:
     def test_link_and_read(self, memory_keyring: MemoryKeyring) -> None:
         secrets.link_github_cli("Acme", "Personal", post=True)
-        assert secrets.github_cli_link("ACME") == GitHubCliLink(account="personal", post=True)
+        assert secrets.github_cli_link("ACME") == GitHubCliLink(account="Personal", post=True)
         assert secrets.github_owners() == ["acme"]
         assert all(GH_TOKEN_PERSONAL not in v for v in memory_keyring.store.values())
 

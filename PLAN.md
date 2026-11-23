@@ -74,6 +74,8 @@ python -m pr_agent.cli --pr_url=<url> --json-output <tmp.json> review
 
 **Two GitHub tokens.** A read-only token is used for everything, including PR-Agent's subprocess. A separate write token (pull requests: write) is read from the credential store by exactly one code path, the "post review" handler. "Nothing is posted without my action" then rests on token permissions, not only on a config flag. This needs your organisation to allow fine-grained tokens (see risks). A fine-grained token covers one owner, so repos in several organisations need one pair each.
 
+**Or the GitHub CLI** (added 2026-11-23). An owner can instead be linked to a named account of the user's `gh`: the token is read from `gh auth token --user <login>` when needed, held in memory for five minutes and never stored, and gh's active account is never used. A gh token has the `repo` scope, so for those owners the read-only side rests on code: read clients (`GitHubRest` without `writable=True`) refuse everything but GET, HEAD and GraphQL queries without a mutation, and only posting creates a writable client. Posting through gh is the user's choice per owner; a stored token still wins for its role.
+
 **Local security.** Binding to `127.0.0.1` does not stop a web page open in your browser from sending requests to the app, and the app can reach a write token and private code. Three measures apply from Phase 1:
 
 - **Request checks.** Every request must carry the expected `Host` header. Every state-changing request must also carry an allowed `Origin` and a per-session token. This blocks cross-site requests and DNS rebinding.
