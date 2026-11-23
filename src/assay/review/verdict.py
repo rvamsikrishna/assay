@@ -70,7 +70,10 @@ def compute_verdict(
     for agent in agents:
         if not agent.required:
             continue
-        if agent.status is not AgentRunStatus.DONE:
+        if agent.status is AgentRunStatus.PARTIAL and agent.error:
+            # Say why, such as an answer cut off at the output limit.
+            reasons.append(f"required check '{agent.slug}' partial: {agent.error}")
+        elif agent.status is not AgentRunStatus.DONE:
             reasons.append(f"required check '{agent.slug}' {agent.status.value}")
         elif agent.files_skipped:
             reasons.append(f"required check '{agent.slug}' covered only part of the PR")

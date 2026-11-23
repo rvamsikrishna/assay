@@ -31,6 +31,12 @@ _VERIFY_OUTPUT_TOKENS = 400
 _VERIFY_TURNS = 2
 _SMALL_INPUT_TOKENS = 6_000
 _SMALL_OUTPUT_TOKENS = 3_000
+_RELOCATE_INPUT_TOKENS = 4_000
+_RELOCATE_OUTPUT_TOKENS = 200
+# The plan (review.effort), and the findings listed again in a second round.
+_PLAN_INPUT_TOKENS = 400
+_PLAN_OUTPUT_TOKENS = 1_500
+_ROUND_TWO_INPUT_TOKENS = 1_000
 _CHARS_PER_TOKEN = 3.5
 
 OVER_CAP = "the spending cap for this analysis was reached"
@@ -69,12 +75,19 @@ class Estimate:
     pack_tokens: int
     agents: int
     verifications: int
+    # The review effort's extra calls: a plan, and second rounds for this many agents.
+    plan: bool = False
+    second_rounds: int = 0
+    # A large PR reviewed in groups (pipeline.grouping): how many, and whether the small model
+    # may be asked to group the files.
+    groups: int = 1
+    grouping: bool = False
 
     def to_json(self) -> dict[str, Any]:
         return asdict(self)
 
 
-def estimate(
+def estimate(  # noqa: PLR0913 - every part of an analysis that costs
     pack_chars: int,
     agents: int,
     *,
@@ -82,18 +95,25 @@ def estimate(
     verifier_model: str,
     small_model: str,
     max_verifications: int,
+    max_relocations: int = 0,
+    plan: bool = False,
+    second_rounds: int = 0,
+    group_chars: list[int] | None = None,
+    grouping_call: bool = False,
 ) -> Estimate:
-    """An upper-end guess: every agent that could run does, and each yields one finding."""
+    """An upper-end guess: every agent that could run does, and each yields one finding.
+
+    `plan` and `second_rounds` are the review effort's extra calls (review.effort).
+    `group_chars` are the packs of a large PR reviewed in groups (pipeline.grouping): every
+    agent, plan and later round runs once per group, on that group's pack; `grouping_call` is
+    the small model's grouping.
+    """
     pack = int(pack_chars / _CHARS_PER_TOKEN)
-    total = 0.0
-    for index in range(agents):
-        total += cost_usd(
-            specialist_model,
-            input_tokens=_AGENT_PROMPT_TOKENS,
-            output_tokens=_AGENT_OUTPUT_TOKENS,
-            cache_read=pack if index else 0,
-            cache_write=0 if index else pack,
-        )
+    reviewed = [int(chars / _CHARS_PER_TOKEN) for chars in group_chars or [pack_chars]]
+    total = sum(
+        _review_cost(specialist_model, tokens, agents, plan=plan, second_rounds=second_rounds)
+        for tokens in reviewed
+    )
     total += cost_usd(
         specialist_model,
         input_tokens=300,
@@ -124,4 +144,60 @@ def estimate(
         cache_read=0,
         cache_write=0,
     )
-    return Estimate(round(total, 2), pack, agents, verifications)
+    # Each finding that could not be anchored may cost one small call to recover its anchor.
+    total += min(agents, max_relocations) * cost_usd(
+        small_model,
+        input_tokens=_RELOCATE_INPUT_TOKENS,
+        output_tokens=_RELOCATE_OUTPUT_TOKENS,
+        cache_read=0,
+        cache_write=0,
+    )
+    if grouping_call:
+        total += cost_usd(
+            small_model,
+            input_tokens=_SMALL_INPUT_TOKENS,
+            output_tokens=_SMALL_OUTPUT_TOKENS,
+            cache_read=0,
+            cache_write=0,
+        )
+    return Estimate(
+        round(total, 2),
+        sum(reviewed),
+        agents,
+        verifications,
+        plan,
+        second_rounds,
+        groups=len(reviewed),
+        grouping=grouping_call,
+    )
+
+
+def _review_cost(model: str, pack: int, agents: int, *, plan: bool, second_rounds: int) -> float:
+    """The plan, the agents and their later rounds on one pack."""
+    total = 0.0
+    if plan:
+        # The plan goes first and writes the pack's cache entry the agents then read.
+        total += cost_usd(
+            model,
+            input_tokens=_PLAN_INPUT_TOKENS,
+            output_tokens=_PLAN_OUTPUT_TOKENS,
+            cache_read=0,
+            cache_write=pack,
+        )
+    for index in range(agents):
+        writes = index == 0 and not plan
+        total += cost_usd(
+            model,
+            input_tokens=_AGENT_PROMPT_TOKENS,
+            output_tokens=_AGENT_OUTPUT_TOKENS,
+            cache_read=0 if writes else pack,
+            cache_write=pack if writes else 0,
+        )
+    total += second_rounds * cost_usd(
+        model,
+        input_tokens=_AGENT_PROMPT_TOKENS + _ROUND_TWO_INPUT_TOKENS,
+        output_tokens=_AGENT_OUTPUT_TOKENS,
+        cache_read=pack,
+        cache_write=0,
+    )
+    return total

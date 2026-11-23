@@ -572,7 +572,14 @@ export function Dashboard({ version }: { version: number }) {
                     </div>
                   </td>
                   <td>
-                    <RunState status={pr.run?.status} stage={pr.run?.stage} job={pr.job} queuePosition={pr.queue_position} />
+                    <RunState
+                      status={pr.run?.status}
+                      stage={pr.run?.stage}
+                      stages={pr.run?.stages}
+                      progress={pr.run?.progress}
+                      job={pr.job}
+                      queuePosition={pr.queue_position}
+                    />
                   </td>
                   <td>
                     <VerdictBadge verdict={pr.verdict} />

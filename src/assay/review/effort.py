@@ -1,0 +1,106 @@
+"""How much work a review does, set per repository: low, medium or high.
+
+Two extras cost more and find more on larger PRs (after alibaba/open-code-review, Apache-2.0):
+
+- a plan: one call before the reviewers start writes the risk points of each file, given to
+  every reviewer as a guide. Medium writes one only for a large change (thresholds below);
+  high always does.
+- a second round: the reviewer is asked again, with its first-round findings listed as already
+  raised, to look only for what it missed. A round that adds nothing ends the rounds. Medium
+  gives security and correctness a second round; high gives one to every reviewer.
+"""
+
+from __future__ import annotations
+
+from dataclasses import asdict, dataclass
+from typing import Any, Final, Literal
+
+from assay.git.diff_parse import DiffFile
+from assay.review.agents import REQUIRED_SLUGS
+
+LEVELS: Final = ("low", "medium", "high")
+DEFAULT_LEVEL: Final = "medium"
+# A change is large when one file changes this many lines, or when at least PLAN_MIN_FILES
+# files change this many lines together.
+PLAN_FILE_LINES: Final = 50
+PLAN_TOTAL_LINES: Final = 100
+PLAN_MIN_FILES: Final = 2
+MAX_ROUNDS: Final = 2
+
+
+@dataclass(frozen=True)
+class Preset:
+    name: str
+    label: str
+    description: str
+    plan: Literal["never", "large", "always"]
+    second_round: Literal["none", "required", "all"]
+
+    def to_json(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+PRESETS: Final = {
+    "low": Preset(
+        "low",
+        "Low",
+        "One pass per reviewer, no plan. The cheapest.",
+        plan="never",
+        second_round="none",
+    ),
+    "medium": Preset(
+        "medium",
+        "Medium",
+        "Security and correctness look a second time for what they missed. Large PRs get a "
+        "short plan of risky spots first.",
+        plan="large",
+        second_round="required",
+    ),
+    "high": Preset(
+        "high",
+        "High",
+        "Every reviewer looks a second time, and every PR gets a plan first. Costs the most.",
+        plan="always",
+        second_round="all",
+    ),
+}
+
+
+def preset(level: str | None) -> Preset:
+    return PRESETS.get(level or DEFAULT_LEVEL, PRESETS[DEFAULT_LEVEL])
+
+
+def rounds_for(level: str | None, slug: str) -> int:
+    """How many rounds an agent gets at this level: one, or two."""
+    second = preset(level).second_round
+    if second == "all" or (second == "required" and slug in REQUIRED_SLUGS):
+        return MAX_ROUNDS
+    return 1
+
+
+def changed_lines(diff_file: DiffFile) -> int:
+    return diff_file.additions + diff_file.deletions
+
+
+def is_large(files: list[DiffFile]) -> bool:
+    """Whether the reviewable change passes the plan thresholds."""
+    sizes = [changed_lines(f) for f in files]
+    if not sizes:
+        return False
+    if max(sizes) >= PLAN_FILE_LINES:
+        return True
+    return len(sizes) >= PLAN_MIN_FILES and sum(sizes) >= PLAN_TOTAL_LINES
+
+
+def plan_decision(level: str | None, files: list[DiffFile]) -> tuple[bool, str]:
+    """Whether to write a plan for these reviewable files, and why, in words."""
+    rule = preset(level).plan
+    if not files:
+        return False, "nothing reviewable changed"
+    if rule == "never":
+        return False, "review effort is low, which writes no plan"
+    if rule == "always":
+        return True, "review effort is high, which plans every PR"
+    if is_large(files):
+        return True, "the change is above the size threshold"
+    return False, "the change is below the size threshold for a plan"

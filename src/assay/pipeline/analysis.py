@@ -9,18 +9,20 @@ from __future__ import annotations
 import json
 from collections import Counter
 from collections.abc import Callable
+from dataclasses import replace
 from typing import Any
 
+from pydantic import ValidationError
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from assay.agent_registry import load_agents
 from assay.analysis.call_sites import TOO_COMMON, find_call_sites
-from assay.analysis.context_pack import OVER_BUDGET
+from assay.analysis.context_pack import reduces_coverage
 from assay.analysis.risk import risk_score
 from assay.analysis.secret_scan import mask_secrets
 from assay.analysis.signals import compute_signals
-from assay.app_settings import spending
+from assay.app_settings import review_effort, spending
 from assay.db.engine import session_scope
 from assay.db.models import (
     AgentRun,
@@ -46,7 +48,7 @@ from assay.db.models import (
 )
 from assay.db.types import utcnow
 from assay.git.diff_parse import DiffFile, DiffSide, LineKind
-from assay.git.mirror import GrepHit, Mirror
+from assay.git.mirror import GrepHit, Mirror, check_sha
 from assay.github.reader import GitHubReader, PullInfo
 from assay.github.urls import PrRef
 from assay.groups import analysed_members
@@ -61,10 +63,22 @@ from assay.pipeline.common import (
     load_snapshot_view,
     local_mirror,
     mirror_seed,
+    run_effort,
 )
 from assay.pipeline.diagram import stage_diagram
+from assay.pipeline.grouping import estimate_groups
 from assay.pipeline.incremental import IncrementalPlan, record_changes
 from assay.pipeline.merge import stage_merge
+from assay.pipeline.planning import stage_plan
+from assay.pipeline.progress import stage_finished, stage_started, stop_unfinished
+from assay.pipeline.relocate import (
+    MAX_RELOCATIONS,
+    PAYLOAD_KEY,
+    Lost,
+    Recovery,
+    earlier_snippet,
+    recover_anchors,
+)
 from assay.pipeline.specialists import (
     clear_agent_runs,
     plan_selection,
@@ -74,7 +88,9 @@ from assay.pipeline.specialists import (
 )
 from assay.pipeline.tracking import stage_track
 from assay.pipeline.verify import stage_verify
-from assay.review.anchor import check_anchor, fingerprint, split_lines
+from assay.pragent import PR_AGENT_SLUG
+from assay.review.anchor import Anchor, check_anchor, fingerprint, split_lines
+from assay.review.effort import plan_decision, rounds_for
 from assay.review.prompts import EXPLAIN_TASK, EXPLAINER, SHARED_PREAMBLE, VERDICT_REASON
 from assay.review.schema import (
     EXPLANATION_SCHEMA,
@@ -92,6 +108,7 @@ SECRET_AGENT = "secret-scan"  # noqa: S105 - an agent name, not a credential
 STAGES = (
     "ingest",
     "triage",
+    "plan",
     "review",
     "explain",
     "diagram",
@@ -160,6 +177,7 @@ def queue_analysis(
                 "verifier": services.model("verifier"),
             },
             "effort": settings.review_effort,
+            "review_effort": review_effort(session, pr.repo_id, settings.default_repo_effort),
             "mode": "full" if full else "incremental",
         },
     )
@@ -185,7 +203,9 @@ def run_analysis(services: Services, run_id: int) -> None:
     start = STAGES.index(done) + 1 if done in STAGES else 0
     try:
         for stage in STAGES[start:]:
+            stage_started(services, run_id, stage)
             _STAGE_FUNCTIONS[stage](services, run_id)
+            stage_finished(services, run_id, stage)
             with session_scope(services.sessions) as session:
                 _get_run(session, run_id).stage = stage
             services.events.bump()
@@ -198,6 +218,7 @@ def run_analysis(services: Services, run_id: int) -> None:
             run.status = RunStatus.FAILED
             run.error = f"{type(exc).__name__}: {exc}"[:4000]
             run.finished_at = utcnow()
+        stop_unfinished(services, run_id)
         services.events.bump()
         raise
 
@@ -217,19 +238,33 @@ def _waits_for_approval(services: Services, run_id: int) -> bool:
         agents = load_agents(session)
         linked = len(analysed_members(session, run.pr_id))
         incremental = run.config.get("incremental")
+        level = run_effort(session, services, run)
     decided, candidates = plan_selection(
         agents, view.repo_id, reviewable_files(view.files), signals, overrides, linked
     )
     plan = IncrementalPlan.from_json(incremental)
-    pack = context_pack_for(services, view, plan.review_only if plan else None)
+    scope = plan.review_only if plan else None
+    pack = context_pack_for(services, view, scope)
+    # A large PR is reviewed in groups (pipeline.grouping): the rules' groups, as the model's
+    # grouping is not known before it is asked.
+    group_chars, grouping_call = estimate_groups(services, view, scope)
     settings = services.settings
+    slugs = [d.slug for d in decided if d.run] + [a.slug for a in candidates]
+    under_review = [
+        f for f in reviewable_files(view.files) if plan is None or f.path in plan.review_only
+    ]
     guess = estimate(
         len(pack.text),
-        sum(1 for d in decided if d.run) + len(candidates),
+        len(slugs),
         specialist_model=services.model("specialist"),
         verifier_model=services.model("verifier"),
         small_model=services.model("small"),
         max_verifications=settings.max_verifications,
+        max_relocations=MAX_RELOCATIONS,
+        plan=plan_decision(level, under_review)[0],
+        second_rounds=sum(rounds_for(level, s) - 1 for s in slugs if s != PR_AGENT_SLUG),
+        group_chars=group_chars or None,
+        grouping_call=grouping_call,
     )
     waits = ask_above is not None and guess.usd > float(ask_above)
     with session_scope(services.sessions) as session:
@@ -258,6 +293,18 @@ def _snapshot_id(services: Services, run_id: int) -> int:
 # --- stage 1: ingest ------------------------------------------------------------------------
 
 
+def run_pin(config: dict[str, Any]) -> tuple[str, str] | None:
+    """The (base, head) commits a run is pinned to, or None to review the PR as it is now.
+
+    Only the benchmark (assay.bench) pins runs: it reviews each PR at the commits its dataset
+    was labelled against, which are usually not the PR's current head.
+    """
+    pin = config.get("pin")
+    if not isinstance(pin, dict):
+        return None
+    return check_sha(str(pin.get("base_sha", ""))), check_sha(str(pin.get("head_sha", "")))
+
+
 def stage_ingest(services: Services, run_id: int) -> None:
     with session_scope(services.sessions) as session:
         run = _get_run(session, run_id)
@@ -267,26 +314,22 @@ def stage_ingest(services: Services, run_id: int) -> None:
         repo = pr.repo
         ref = PrRef(repo.owner, repo.name, pr.number)
         remote_url, seed = repo.remote_url, mirror_seed(repo)
+        pin = run_pin(run.config)
 
     with services.github(ref.owner) as rest:
         reader = GitHubReader(rest)
-        info = reader.pull(ref)
         mirror = services.mirror(ref.owner, ref.repo, remote_url, network=True)
         mirror.ensure(seed_from=seed)
-        mirror.fetch_pull(ref.number, info.base_ref)
-        if not mirror.has_commit(info.head_sha):
-            # The PR moved between the API read and the fetch: read again once.
-            info = reader.pull(ref)
-            mirror.fetch_pull(ref.number, info.base_ref)
-            if not mirror.has_commit(info.head_sha):
-                raise PipelineError(f"head commit {info.head_sha[:12]} not found after fetching")
+        info = fetch_head(reader, mirror, ref, pin)
         if not mirror.has_commit(info.base_sha):
             raise PipelineError(f"base commit {info.base_sha[:12]} not found after fetching")
         merge_base = mirror.merge_base(info.base_sha, info.head_sha)
         files = mirror.diff(merge_base, info.head_sha)
         mirror.pin(info.head_sha)
         call_sites = call_sites_at_head(mirror, files, info.head_sha)
-        comments = reader.review_comments(ref)
+        # A pinned run reviews a past commit: the PR's threads were written later, and for the
+        # benchmark they are the answers, so they are left out.
+        comments = reader.review_comments(ref) if pin is None else []
         ci_status, context = read_ci_and_issues(reader, ref, info)
 
     signals = compute_signals(files, ci_status)
@@ -339,6 +382,28 @@ def stage_ingest(services: Services, run_id: int) -> None:
                     created_at_github=comment.created_at,
                 )
             )
+
+
+def fetch_head(
+    reader: GitHubReader, mirror: Mirror, ref: PrRef, pin: tuple[str, str] | None
+) -> PullInfo:
+    """The PR as GitHub has it, with its head (or the pinned commits) fetched into the mirror."""
+    info = reader.pull(ref)
+    if pin is not None:
+        # The title and description still come from GitHub; the code is the pinned pair.
+        info = replace(info, base_sha=pin[0], head_sha=pin[1])
+        mirror.fetch_commits([sha for sha in pin if not mirror.has_commit(sha)])
+        if not mirror.has_commit(info.head_sha):
+            raise PipelineError(f"pinned head {info.head_sha[:12]} not found after fetching")
+        return info
+    mirror.fetch_pull(ref.number, info.base_ref)
+    if not mirror.has_commit(info.head_sha):
+        # The PR moved between the API read and the fetch: read again once.
+        info = reader.pull(ref)
+        mirror.fetch_pull(ref.number, info.base_ref)
+        if not mirror.has_commit(info.head_sha):
+            raise PipelineError(f"head commit {info.head_sha[:12]} not found after fetching")
+    return info
 
 
 def read_ci_and_issues(
@@ -466,16 +531,20 @@ def stage_anchor(services: Services, run_id: int) -> None:
         view = load_snapshot_view(session, snapshot_id)
         snapshot = session.get(PrSnapshot, snapshot_id)
         committed = list(snapshot.signals.get("committed_secrets", [])) if snapshot else []
-        raws: dict[int, tuple[dict[str, Any], list[dict[str, Any]]]] = {}
-        rows = session.execute(
-            select(AgentRun.id, AgentRun.agent_slug, AgentRun.agent_version, RawFinding.payload)
-            .join(RawFinding, RawFinding.agent_run_id == AgentRun.id)
-            .where(AgentRun.run_id == run_id, AgentRun.agent_slug != SECRET_AGENT)
-            .order_by(RawFinding.id)
+        rows = list(
+            session.execute(
+                select(
+                    AgentRun.id,
+                    AgentRun.agent_slug,
+                    AgentRun.agent_version,
+                    RawFinding.id,
+                    RawFinding.payload,
+                )
+                .join(RawFinding, RawFinding.agent_run_id == AgentRun.id)
+                .where(AgentRun.run_id == run_id, AgentRun.agent_slug != SECRET_AGENT)
+                .order_by(RawFinding.id)
+            )
         )
-        for agent_run_id, slug, version, payload in rows:
-            source = {"agent": slug, "agent_version": version}
-            raws.setdefault(agent_run_id, (source, []))[1].append(payload)
         dismissed: set[str] = set()
         for own, folded in session.execute(
             select(Finding.fingerprint, Finding.fingerprints).where(
@@ -487,23 +556,54 @@ def stage_anchor(services: Services, run_id: int) -> None:
             dismissed.update([own, *folded])
 
     read_lines = LineReader(local_mirror(services, view), view)
-    findings: list[Finding] = []
-    dropped: dict[int, int] = {}
-    for agent_run_id, (source, payloads) in raws.items():
-        anchored, dropped[agent_run_id] = anchor_agent_findings(view, payloads, read_lines, source)
-        findings += anchored
+    parsed: list[tuple[dict[str, Any], RawFindingModel, Anchor, int, dict[str, Any]]] = []
+    dropped: Counter[int] = Counter()
+    for agent_run_id, slug, version, raw_id, payload in rows:
+        try:
+            raw = RawFindingModel.model_validate(payload)
+        except ValidationError:
+            dropped[agent_run_id] += 1
+            continue
+        source = {"agent": slug, "agent_version": version}
+        parsed.append((source, raw, anchor_raw(view, raw, read_lines), raw_id, payload))
+    # Findings whose quote is not in the named file get the fallbacks before being demoted.
+    lost = [index for index, item in enumerate(parsed) if not item[2].anchored]
+    outcome = recover_anchors(
+        services,
+        run_id,
+        [Lost(parsed[i][1], earlier_snippet(parsed[i][4])) for i in lost],
+        view.files_by_path,
+        read_lines,
+    )
+    recovered = dict(zip(lost, outcome.recoveries, strict=True))
+    # The model's answers stay on the raw findings, so a re-analysis that carries them forward
+    # checks the answer again instead of asking again.
+    answers = {parsed[lost[i]][3]: snippet for i, snippet in outcome.answers.items()}
+    findings = [
+        build_finding(view, raw, anchor, source, recovered.get(index))
+        for index, (source, raw, anchor, _, _) in enumerate(parsed)
+    ]
     resolve_other_sides(services, view, findings)
     findings += _secret_findings(view, committed)
 
     with session_scope(services.sessions) as session:
         session.execute(delete(Finding).where(Finding.run_id == run_id))
         clear_agent_runs(session, run_id, [SECRET_AGENT])
+        run = _get_run(session, run_id)
+        run.config = {**run.config, "relocation": outcome.record.to_json()}
+        for raw_id, snippet in answers.items():
+            row = session.get(RawFinding, raw_id)
+            if row is not None:
+                row.payload = {**row.payload, PAYLOAD_KEY: {"snippet": snippet}}
+        scanned_at = utcnow()
         session.add(
             AgentRun(
                 run_id=run_id,
                 agent_slug=SECRET_AGENT,
                 required=False,
                 status=AgentRunStatus.DONE,
+                started_at=scanned_at,
+                finished_at=scanned_at,
                 selection_reason="always runs; local pattern scan, no model",
                 selected_by="rule",
                 categories=["security"],
@@ -514,7 +614,10 @@ def stage_anchor(services: Services, run_id: int) -> None:
         for agent_run_id, count in dropped.items():
             agent_run = session.get(AgentRun, agent_run_id)
             if agent_run is not None and count:
-                agent_run.error = f"{count} malformed finding(s) dropped"
+                dropped_note = f"{count} malformed finding(s) dropped"
+                if dropped_note not in (agent_run.error or ""):
+                    # After any note the review stage left, such as a repaired answer.
+                    agent_run.error = "; ".join(filter(None, [agent_run.error, dropped_note]))
         for finding in findings:
             finding.run_id = run_id
             finding.pr_id = view.pr_id
@@ -530,80 +633,101 @@ def anchor_agent_findings(
     read_lines: LineReader,
     source: dict[str, Any],
 ) -> tuple[list[Finding], int]:
+    """Findings anchored where the agent pointed, without the fallbacks (used by prompt trials)."""
     models, dropped = parse_items(RawFindingModel, raws)
-    files = view.files_by_path
-    findings: list[Finding] = []
-    for raw in models:
-        side = DiffSide(raw.side)
-        anchor = check_anchor(
-            path=raw.path,
-            side=side,
-            start_line=raw.start_line,
-            end_line=raw.end_line,
-            quote=raw.quote,
-            diff_files=files,
-            read_lines=read_lines,
+    findings = [
+        build_finding(view, raw, anchor_raw(view, raw, read_lines), source) for raw in models
+    ]
+    return findings, dropped
+
+
+def anchor_raw(view: SnapshotView, raw: RawFindingModel, read_lines: LineReader) -> Anchor:
+    return check_anchor(
+        path=raw.path,
+        side=DiffSide(raw.side),
+        start_line=raw.start_line,
+        end_line=raw.end_line,
+        quote=raw.quote,
+        diff_files=view.files_by_path,
+        read_lines=read_lines,
+    )
+
+
+def build_finding(
+    view: SnapshotView,
+    raw: RawFindingModel,
+    anchor: Anchor,
+    source: dict[str, Any],
+    recovery: Recovery | None = None,
+) -> Finding:
+    """The finding for an agent's raw finding, at its anchor or where a fallback found it."""
+    quote = raw.quote
+    evidence: dict[str, Any] = {}
+    if recovery is not None:
+        anchor, quote = recovery.anchor, recovery.quote
+        tier, basis = ConfidenceTier.LIKELY, recovery.basis
+        # How the anchor was found stays inspectable next to the code it now points at.
+        evidence = {"anchored_by": recovery.method, "agent_path": raw.path}
+        if quote != raw.quote:
+            evidence["agent_quote"] = raw.quote
+    elif anchor.status is AnchorStatus.EXACT:
+        tier, basis = (
+            ConfidenceTier.LIKELY,
+            "quoted code found at the anchored lines; not independently verified",
         )
-        if anchor.status is AnchorStatus.EXACT:
-            tier, basis = (
-                ConfidenceTier.LIKELY,
-                "quoted code found at the anchored lines; not independently verified",
-            )
-        elif anchor.status is AnchorStatus.RELOCATED:
-            tier = ConfidenceTier.LIKELY
-            basis = (
-                f"quoted code found at lines {anchor.start_line}-{anchor.end_line}, not where the "
-                "agent pointed; anchor moved; not independently verified"
-            )
-        else:
-            tier, basis = (
-                ConfidenceTier.SPECULATIVE,
-                "quoted code not found in the file; possibly invented",
-            )
-        fix = None
-        if raw.suggested_fix is not None and anchor.anchored and side is DiffSide.RIGHT:
-            fix = {
+    elif anchor.status is AnchorStatus.RELOCATED:
+        tier = ConfidenceTier.LIKELY
+        basis = (
+            f"quoted code found at lines {anchor.start_line}-{anchor.end_line}, not where the "
+            "agent pointed; anchor moved; not independently verified"
+        )
+    else:
+        tier, basis = (
+            ConfidenceTier.SPECULATIVE,
+            "quoted code not found in the file; possibly invented",
+        )
+    fix = None
+    if raw.suggested_fix is not None and anchor.anchored and anchor.side is DiffSide.RIGHT:
+        fix = {
+            "start_line": anchor.start_line,
+            "end_line": anchor.end_line,
+            "code": raw.suggested_fix.code,
+        }
+    return Finding(
+        category=raw.category,
+        severity=Severity(raw.severity),
+        confidence_tier=tier,
+        confidence_basis=basis,
+        title=raw.title[:500],
+        why_it_matters=raw.why_it_matters,
+        detail=raw.detail,
+        path=anchor.path,
+        side=Side(anchor.side.value),
+        start_line=anchor.start_line,
+        end_line=anchor.end_line,
+        head_sha=view.head_sha,
+        in_diff=anchor.in_diff,
+        anchor_status=anchor.status,
+        evidence=[
+            {
+                "path": anchor.path,
                 "start_line": anchor.start_line,
                 "end_line": anchor.end_line,
-                "code": raw.suggested_fix.code,
+                "quote": quote,
+                **evidence,
             }
-        findings.append(
-            Finding(
-                category=raw.category,
-                severity=Severity(raw.severity),
-                confidence_tier=tier,
-                confidence_basis=basis,
-                title=raw.title[:500],
-                why_it_matters=raw.why_it_matters,
-                detail=raw.detail,
-                path=raw.path,
-                side=Side(side.value),
-                start_line=anchor.start_line,
-                end_line=anchor.end_line,
-                head_sha=view.head_sha,
-                in_diff=anchor.in_diff,
-                anchor_status=anchor.status,
-                evidence=[
-                    {
-                        "path": raw.path,
-                        "start_line": anchor.start_line,
-                        "end_line": anchor.end_line,
-                        "quote": raw.quote,
-                    }
-                ],
-                assumptions=raw.assumptions,
-                suggested_fix=fix,
-                sources=[dict(source)],
-                verification={"status": "not_run"},
-                fingerprint=fingerprint(view.full_name, raw.path, raw.quote, raw.category),
-                related=(
-                    {**raw.other_side.model_dump(), "fix_in": raw.fix_in or "this"}
-                    if raw.other_side is not None
-                    else None
-                ),
-            )
-        )
-    return findings, dropped
+        ],
+        assumptions=raw.assumptions,
+        suggested_fix=fix,
+        sources=[dict(source)],
+        verification={"status": "not_run"},
+        fingerprint=fingerprint(view.full_name, anchor.path, quote, raw.category),
+        related=(
+            {**raw.other_side.model_dump(), "fix_in": raw.fix_in or "this"}
+            if raw.other_side is not None
+            else None
+        ),
+    )
 
 
 def resolve_other_sides(services: Services, view: SnapshotView, findings: list[Finding]) -> None:
@@ -772,9 +896,13 @@ def stage_verdict(services: Services, run_id: int) -> None:
 
 
 def agent_facts(agent: AgentRun) -> AgentFacts:
-    """Verdict inputs for an agent run. Only over-budget skips reduce coverage."""
+    """Verdict inputs for an agent run. Only files left out for size (over budget) or because
+    their review group failed or was not run reduce coverage; secret, binary and generated
+    files are never reviewed by design."""
     over_budget = {
-        s["path"]: s["reason"] for s in agent.files_skipped if s.get("reason") == OVER_BUDGET
+        s["path"]: s["reason"]
+        for s in agent.files_skipped
+        if reduces_coverage(str(s.get("reason", "")))
     }
     return AgentFacts(
         slug=agent.agent_slug,
@@ -853,6 +981,7 @@ def _fallback_sentence(verdict: Verdict, reasons: list[str]) -> str:
 _STAGE_FUNCTIONS: dict[str, Callable[[Services, int], None]] = {
     "ingest": stage_ingest,
     "triage": stage_triage,
+    "plan": stage_plan,
     "review": stage_review,
     "explain": stage_explain,
     "diagram": stage_diagram,

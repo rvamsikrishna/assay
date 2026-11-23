@@ -6,7 +6,7 @@ cut short or come from a fallback model.
 
 from __future__ import annotations
 
-from typing import Any, Literal
+from typing import Any, Literal, get_args
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
@@ -122,6 +122,34 @@ WRITER_SCHEMA = _strict_object(
 
 VERDICT_REASON_SCHEMA = _strict_object({"reason": _STRING})
 
+# Groups of files to review together (pipeline.grouping), by the index of each file in the list.
+GROUPING_SCHEMA = _strict_object(
+    {
+        "file_groups": {
+            "type": "array",
+            "items": _strict_object(
+                {"label": _STRING, "files": {"type": "array", "items": _INTEGER}}
+            ),
+        }
+    }
+)
+
+PLAN_SCHEMA = _strict_object(
+    {
+        "summary": _STRING,
+        "risks": {
+            "type": "array",
+            "items": _strict_object(
+                {
+                    "path": _STRING,
+                    "risk": _STRING,
+                    "severity": {"type": "string", "enum": ["high", "medium", "low"]},
+                }
+            ),
+        },
+    }
+)
+
 NODE_KINDS = (
     "entry_point",
     "function",
@@ -173,6 +201,8 @@ RECHECK_SCHEMA = _strict_object(
     }
 )
 
+RELOCATE_SCHEMA = _strict_object({"snippet": _STRING})
+
 TRIAGE_SCHEMA = _strict_object(
     {
         "decisions": {
@@ -208,10 +238,24 @@ MERGE_SCHEMA = _strict_object(
     }
 )
 
+# Subjects whose findings a refutation cannot remove (see pipeline/verify.py), or none.
+SubjectName = Literal[
+    "memory_safety",
+    "concurrency",
+    "declaration_mismatch",
+    "behaviour_change",
+    "unused_parameter",
+    "none",
+]
+PROTECTED_SUBJECTS: tuple[str, ...] = tuple(s for s in get_args(SubjectName) if s != "none")
+
+# The reasoning, the evidence and the subject come before the decision on purpose: a model
+# writes the properties in this order and commits to what it has already written, so the
+# decision follows from the reading rather than the other way round. Nothing on the way to the
+# API or to `claude -p --json-schema` sorts the keys; tests/test_verify.py checks the order.
 VERIFICATION_SCHEMA = _strict_object(
     {
-        "status": {"type": "string", "enum": ["confirmed", "plausible", "refuted"]},
-        "severity": {"type": "string", "enum": ["critical", "high", "medium", "low", "nit"]},
+        "notes": _STRING,
         "evidence": {
             "type": "array",
             "items": _strict_object(
@@ -224,7 +268,9 @@ VERIFICATION_SCHEMA = _strict_object(
                 }
             ),
         },
-        "notes": _STRING,
+        "protected_subject": {"type": "string", "enum": list(get_args(SubjectName))},
+        "status": {"type": "string", "enum": ["confirmed", "plausible", "refuted"]},
+        "severity": {"type": "string", "enum": ["critical", "high", "medium", "low", "nit"]},
     }
 )
 
@@ -358,10 +404,24 @@ class EvidenceItem(_Model):
 
 
 class VerificationOutput(_Model):
+    notes: str = ""
+    evidence: list[dict[str, Any]] = Field(default_factory=list)
+    # Missing from answers given before the field existed; those count as no protected subject.
+    protected_subject: SubjectName = "none"
     status: Literal["confirmed", "plausible", "refuted"]
     severity: SeverityName
-    evidence: list[dict[str, Any]] = Field(default_factory=list)
-    notes: str = ""
+
+
+class PlanRisk(_Model):
+    path: str = Field(min_length=1)
+    risk: str = Field(min_length=1)
+    severity: Literal["high", "medium", "low"] = "medium"
+    _text = field_validator("path", "risk", mode="before")(_strip)
+
+
+class PlanOutput(_Model):
+    summary: str = ""
+    risks: list[dict[str, Any]] = Field(default_factory=list)
 
 
 class TriageDecision(_Model):
@@ -374,6 +434,10 @@ class TriageDecision(_Model):
 class RecheckOutput(_Model):
     status: Literal["fixed", "still_present", "unclear"]
     reason: str = ""
+
+
+class RelocateOutput(_Model):
+    snippet: str = ""
 
 
 class TriageOutput(_Model):

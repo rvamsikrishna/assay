@@ -31,17 +31,20 @@ PRS_SHOWN = 50
 # Purposes as a person reads them; review:<agent> and trial:<agent> are grouped.
 _PURPOSES = {
     "triage": "Triage",
+    "plan": "Review plans",
     "review": "Specialist reviews",
     "explain": "Explanations",
     "diagram": "Flow diagrams",
     "merge": "Merging findings",
     "recheck": "Re-checks after new commits",
+    "relocate": "Anchor recovery",
     "connection_test": "Connection tests",
     "verify": "Verification",
     "verdict_reason": "Verdict sentences",
     "write_review": "Review drafts",
     "chat": "Chat",
     "trial": "Prompt trials",
+    "bench_judge": "Benchmark judging",
 }
 
 

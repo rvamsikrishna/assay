@@ -8,6 +8,8 @@ import { errorMessage, firstOfSeverity, isSetAside, SEVERITY_ORDER } from "../li
 import { SeverityBadge } from "./Badges";
 import { FindingCard } from "./FindingCard";
 import { Icon } from "./Icon";
+import { ReviewPlan } from "./ReviewPlan";
+import { RunGroupList } from "./RunGroups";
 
 function AdjustButton({
   agent,
@@ -357,6 +359,8 @@ export function Assessment({ detail, onChanged, onShowInDiff, jumpTo = null }: P
         <SetAside testId="rejected-list" label="Rejected by verification" findings={rejected} onChanged={onChanged} />
         <SetAside label="Dismissed" findings={dismissed} onChanged={onChanged} />
 
+        <ReviewPlan plan={detail.review_plan} />
+
         <details className="card checks" open={pending || undefined}>
           <summary>
             <Icon name="chevron-right" size="sm" className="disclosure-icon" />
@@ -371,6 +375,12 @@ export function Assessment({ detail, onChanged, onShowInDiff, jumpTo = null }: P
               <p className="small" data-testid="incremental">
                 Re-analysis after new commits: re-checked {detail.done_run.incremental.changed.length} changed file(s) and
                 kept the results for {detail.done_run.incremental.unchanged_count} unchanged file(s).
+              </p>
+            )}
+            {detail.done_run.groups && detail.done_run.groups.groups.length > 0 && <RunGroupList groups={detail.done_run.groups} />}
+            {detail.context_used.checklists_used.length > 0 && (
+              <p className="small" data-testid="checklists-used">
+                Checklists used: {detail.context_used.checklists_used.join(", ")}
               </p>
             )}
             {pending && (

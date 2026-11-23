@@ -213,6 +213,57 @@ def save_model_choices(session: Session, choices: dict[str, str | None]) -> dict
     return saved
 
 
+CHECKLISTS_KEY: Final = "checklists"
+
+
+def checklists_enabled(session: Session, repo_id: int) -> bool:
+    """Whether reviews of this repository use the language checklists; on unless turned off."""
+    row = session.get(AppSetting, CHECKLISTS_KEY)
+    off = row.value.get("off_repos", []) if row is not None else []
+    return not (isinstance(off, list) and repo_id in off)
+
+
+def save_checklists_enabled(session: Session, repo_id: int, enabled: bool) -> bool:
+    row = session.get(AppSetting, CHECKLISTS_KEY)
+    current = row.value.get("off_repos", []) if row is not None else []
+    off = sorted({int(r) for r in current if isinstance(r, int)} - {repo_id})
+    if not enabled:
+        off = sorted([*off, repo_id])
+    if row is None:
+        session.add(AppSetting(key=CHECKLISTS_KEY, value={"off_repos": off}))
+    else:
+        row.value = {**row.value, "off_repos": off}
+    session.flush()
+    return enabled
+
+
+EFFORT_KEY: Final = "review_effort"
+EFFORT_LEVELS: Final = ("low", "medium", "high")
+
+
+def review_effort(session: Session, repo_id: int, default: str = "medium") -> str:
+    """The repository's review effort (review.effort): low, medium or high."""
+    row = session.get(AppSetting, EFFORT_KEY)
+    repos = row.value.get("repos", {}) if row is not None else {}
+    level = repos.get(str(repo_id)) if isinstance(repos, dict) else None
+    return level if level in EFFORT_LEVELS else default
+
+
+def save_review_effort(session: Session, repo_id: int, level: str) -> str:
+    if level not in EFFORT_LEVELS:
+        raise SettingsError(f"unknown effort {level!r}; choose low, medium or high")
+    row = session.get(AppSetting, EFFORT_KEY)
+    current = row.value.get("repos", {}) if row is not None else {}
+    repos = {str(k): v for k, v in current.items()} if isinstance(current, dict) else {}
+    repos[str(repo_id)] = level
+    if row is None:
+        session.add(AppSetting(key=EFFORT_KEY, value={"repos": repos}))
+    else:
+        row.value = {**row.value, "repos": repos}
+    session.flush()
+    return level
+
+
 PROBING_KEY: Final = "probing"
 DEFAULT_PROBE_BACKEND: Final = "docker"
 

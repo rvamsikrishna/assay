@@ -72,9 +72,12 @@ Backend, `src/assay/`:
   `api.py` + `*_api.py` (routes), `views.py` (JSON shapes; keep in step with `frontend/src/types.ts`).
 - `pipeline/`: the analysis stages (`analysis.py`: ingest, triage, review, explain, anchor,
   merge, track, rules, verify, diagram, verdict), `specialists.py`, `merge.py`, `verify.py`,
-  `incremental.py`, `tracking.py`, `drafts.py`, `draft_carry.py`, `budget.py`, `trial.py`.
+  `incremental.py`, `tracking.py`, `drafts.py`, `draft_carry.py`, `budget.py`, `trial.py`,
+  `grouping.py` (large PRs: related-file groups, by rules then one small-model call if needed;
+  stored in `run.config["groups"]`, each agent's group results on `AgentRun.group_results`).
 - `review/`: prompts, JSON schemas, agents and categories (the nine headings), anchoring,
   strictness, verdict. `analysis/`: context pack, signals, risk, secret scan, call sites, CI.
+- `review/checklists/`: language checklists vendored from alibaba/open-code-review (see NOTICE), path matching, `.opencodereview/rule.json`.
 - `github/`: REST client with ETag cache, reader, CI, `posting.py` (the only code that uses the
   write token; builds the exact review that the preview shows). `git/`: mirrors, diff parsing.
 - `llm/`: gateway (masking, caching, cost logging), `claude_code.py`, `tool_server.py` (local
@@ -161,16 +164,17 @@ code (`*.test.ts(x)`); e2e in `frontend/e2e/`.
   before the next step. Verify UI changes visually (screenshots of the e2e test server) as well
   as with tests.
 - Commit when asked, push when asked.
-- Model source: the user's own Claude Code (Anthropic API credit ran out). They stay on Claude
-  Code 2.1.228, which rejects `claude-opus-5-5`: verification runs on `claude-sonnet-5-5`. Never
-  suggest updating Claude Code, and don't re-raise the subscription-policy point.
+- Model source: the user's own Claude Code (Anthropic API credit ran out). Updated on 2026-11-21
+  past 2.1.280 (auto-updates stay off), so every model works, including `claude-opus-5-5` for
+  verification. Don't re-raise the subscription-policy point.
 
 ## Status
 
-Phases 0–4 of PLAN.md are built, plus the rename to Assay, the visual design, and a round of
-fixes. Phase 5, probing (PLAN.md section 6), is built on the branch `phase-5-probing`, in a PR
-to `main` waiting for the user's review: the Docker sandbox, the plugin interfaces and
-conformance kit, Python and TypeScript adapters with stubs, the Probe tab, model suggestions and
-typed words, replay in the code (Python and TypeScript) and on the diagram, drafts and tests
-from runs. Next is Phase 6, review style (style profile, writer step, learning from edits,
-outcome stats, pending-review mode, retention): propose the step breakdown first.
+Phases 0–5 of PLAN.md are built and merged into `main` (probing, PR #1, merged 2026-11-21),
+plus the rename to Assay, the visual design and a round of fixes. The branch `review-quality`
+holds the review-quality work (PLAN.md section 7, between Phases 5 and 6): live run view,
+`assay bench` on AACR-Bench, language checklists, anchor recovery, verifier changes, review
+effort with plan and second round, and grouped review for large PRs; not yet merged to `main`.
+A before-and-after bench run is still to do. Next is Phase 6, review style (style profile,
+writer step, learning from edits, outcome stats, pending-review mode, retention): propose the
+step breakdown first.

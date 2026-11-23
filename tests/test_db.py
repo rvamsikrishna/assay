@@ -113,6 +113,25 @@ def test_upgrading_a_database_with_linked_rows(tmp_path: Path) -> None:
     assert (tmp_path / "db.before-migration.sqlite3").is_file()
 
 
+def test_agent_rows_from_before_the_live_view_get_an_empty_activity(tmp_path: Path) -> None:
+    engine = make_engine(tmp_path / "db.sqlite3")
+    cfg = alembic_config()
+    with engine.begin() as conn:
+        cfg.attributes["connection"] = conn
+        command.upgrade(cfg, "0024")
+    with engine.begin() as conn:
+        repo = _insert(conn, "repos", {"owner": "acme", "name": "shop"})
+        pr = _insert(conn, "pull_requests", {"repo_id": repo, "number": 1})
+        run = _insert(conn, "analysis_runs", {"pr_id": pr})
+        _insert(conn, "agent_runs", {"run_id": run, "status": "done"})
+
+    migrate(engine)
+
+    with engine.connect() as conn:
+        row = conn.execute(text("SELECT started_at, finished_at, activity FROM agent_runs")).one()
+    assert tuple(row) == (None, None, "[]")
+
+
 def test_file_database_uses_wal_and_foreign_keys(tmp_path: Path) -> None:
     engine = make_engine(tmp_path / "db.sqlite3")
     with engine.connect() as conn:

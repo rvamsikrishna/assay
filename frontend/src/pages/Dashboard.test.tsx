@@ -205,11 +205,24 @@ describe("Dashboard", () => {
   it("shows queue position and progress", async () => {
     vi.spyOn(api, "listPrs").mockResolvedValue([
       row({ id: 1, title: "Waiting", risk_score: null, run: run({ status: "queued", stage: "" }), queue_position: 2 }),
-      row({ id: 2, title: "Working", risk_score: null, run: run({ status: "running", stage: "ingest" }) }),
+      row({
+        id: 2,
+        title: "Working",
+        risk_score: null,
+        run: run({
+          status: "running",
+          stage: "triage",
+          stages: [{ name: "review", state: "running", started_at: null, finished_at: null }],
+          progress: { agents_done: 3, agents_total: 6, verify_done: 0, verify_total: 0 },
+        }),
+      }),
+      row({ id: 3, title: "Starting", risk_score: null, run: run({ status: "running", stage: "" }) }),
     ]);
     render(<Dashboard version={0} />);
     expect(await screen.findByText("Queued (#2)")).toBeInTheDocument();
-    expect(screen.getByText("Reviewing…")).toBeInTheDocument();
+    expect(screen.getByText("Reviewing: 3 of 6 agents done…")).toBeInTheDocument();
+    // Without stage times, from the last stage that finished.
+    expect(screen.getByText("Fetching the PR…")).toBeInTheDocument();
   });
 
   it("retries a failed analysis", async () => {

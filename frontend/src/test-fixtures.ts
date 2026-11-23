@@ -135,7 +135,8 @@ export function makeDetail(overrides: Partial<PrDetail> = {}): PrDetail {
     },
     risk: [{ reason: "1 open finding(s)", points: 15 }],
     repo_id: 1,
-    context_used: { conventions_read: ["CONTRIBUTING.md"], knowledge_notes: 2 },
+    review_plan: null,
+    context_used: { conventions_read: ["CONTRIBUTING.md"], knowledge_notes: 2, checklists_used: ["Python", "SQL"] },
     explanation: {
       why: "Lets clients sort orders.",
       how: "Reads a sort parameter.",

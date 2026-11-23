@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import dataclasses
+import json
 from pathlib import Path
 from typing import Any
 
@@ -24,13 +25,24 @@ from assay.db.models import (
     Verdict,
 )
 from assay.github.urls import parse_pr_ref
+from assay.llm.claude_code import ClaudeCode
 from assay.pipeline.analysis import get_or_create_pr, queue_analysis, run_analysis
-from assay.pipeline.verify import choose, needs_verification, parse_outcome, stage_verify
+from assay.pipeline.verify import (
+    VERIFIER_VERSION,
+    choose,
+    needs_verification,
+    parse_outcome,
+    stage_verify,
+)
 from assay.review.prompts import VERIFIER
+from assay.review.schema import VERIFICATION_SCHEMA
 from tests.harness import MERGED_SQL_TITLE, SORT_QUOTE, SQL_QUOTE, Harness, Scenario
 from tests.llm_fake import Reply
+from tests.test_claude_code import HarnessRunner, _gateway
 
 KEY_ERROR = "Missing sort parameter raises KeyError"
+# Reasoning and evidence first, the decision last.
+SCHEMA_ORDER = ["notes", "evidence", "protected_subject", "status", "severity"]
 
 
 def _analyse(h: Harness) -> int:
@@ -131,6 +143,8 @@ class TestVerification:
             "plausible",
             "refuted",
         ]
+        # The reasoning is written before the decision, so the decision follows from it.
+        assert list(first["output_config"]["format"]["schema"]["properties"]) == SCHEMA_ORDER
         assert {t["name"] for t in first["tools"]} == {"read_file", "search_code", "list_files"}
         assert "Finding to check (JSON):" in first["messages"][0]["content"]
         # The sentence writer is given the verdict as the reviewer reads it, not an enum value.
@@ -179,6 +193,75 @@ class TestVerification:
             "the verifier said refuted, but none of its quoted evidence was found in the code"
         )
 
+    def test_a_refuted_protected_subject_is_kept_as_plausible(self, tmp_path: Path) -> None:
+        refuted = {
+            "status": "refuted",
+            "severity": "low",
+            "evidence": _evidence(SQL_QUOTE, 6),
+            "notes": "The caller holds the lock already.",
+            "protected_subject": "concurrency",
+        }
+        h = Harness(tmp_path, Scenario(verifications={"SQL": refuted}))
+        run_id = _analyse(h)
+        sql = _findings(h, run_id)[MERGED_SQL_TITLE]
+        assert sql.state is FindingState.OPEN
+        assert sql.confidence_tier is ConfidenceTier.LIKELY
+        # An overruled refutation does not lower the severity either.
+        assert sql.severity is Severity.HIGH
+        assert sql.verification["status"] == "plausible"
+        assert sql.verification["subject"] == "concurrency"
+        assert sql.verification["verifier_said"] == "refuted"
+        assert sql.verification["kept"] == (
+            "Kept: refutations are not accepted for concurrency findings."
+        )
+        assert sql.verification["notes"] == "The caller holds the lock already."
+        assert sql.confidence_basis.startswith(
+            "the verifier said refuted, but refutations are not accepted for concurrency "
+            "findings, so it is kept as plausible"
+        )
+        assert _verifier_run(h, run_id).agent_version == VERIFIER_VERSION == 2
+
+    def test_a_named_subject_does_not_change_other_decisions(self, tmp_path: Path) -> None:
+        confirmed = {
+            "status": "confirmed",
+            "evidence": _evidence(SQL_QUOTE, 6),
+            "protected_subject": "memory_safety",
+        }
+        h = Harness(tmp_path, Scenario(verifications={"SQL": confirmed}))
+        sql = _findings(h, _analyse(h))[MERGED_SQL_TITLE]
+        assert sql.confidence_tier is ConfidenceTier.CONFIRMED
+        assert sql.verification["subject"] == "memory_safety"
+        assert "kept" not in sql.verification
+
+    def test_a_protected_refutation_without_real_evidence_is_still_unconfirmed(
+        self, tmp_path: Path
+    ) -> None:
+        invented = {
+            "status": "refuted",
+            "evidence": _evidence("no such code here", 6),
+            "protected_subject": "behaviour_change",
+        }
+        h = Harness(tmp_path, Scenario(verifications={"SQL": invented}))
+        sql = _findings(h, _analyse(h))[MERGED_SQL_TITLE]
+        assert sql.state is FindingState.OPEN
+        assert sql.verification["status"] == "plausible"
+        assert "kept" not in sql.verification
+        assert sql.confidence_basis.startswith(
+            "the verifier said refuted, but none of its quoted evidence was found in the code"
+        )
+
+    def test_the_claude_code_path_sends_the_same_schema_in_order(self, tmp_path: Path) -> None:
+        h = Harness(tmp_path)
+        runner = HarnessRunner(h)
+        h.services.llm = _gateway(h, runner)
+        _analyse(h)
+        verify = [c for c in runner.calls if c.mcp is not None and c.schema is not None]
+        assert verify
+        assert all(c.schema == VERIFICATION_SCHEMA for c in verify)
+        args = ClaudeCode(tmp_path).arguments(verify[0], tmp_path / "s.txt", None)
+        sent = json.loads(args[args.index("--json-schema") + 1])
+        assert list(sent["properties"]) == SCHEMA_ORDER
+
     def test_evidence_is_relocated_like_an_anchor(self, tmp_path: Path) -> None:
         moved = {"status": "confirmed", "evidence": _evidence(SORT_QUOTE, 1)}
         h = Harness(tmp_path, Scenario(verifications={"KeyError": moved}))
@@ -218,6 +301,12 @@ class TestVerification:
         assert parse_outcome('{"status": "maybe"}').status == "failed"
         placeholder = '{"status": "plausible", "severity": "low", "evidence": [], "notes": "x"}'
         assert parse_outcome(placeholder).notes == ""
+        # Answers in the shape before protected_subject existed still parse, as no subject.
+        assert parse_outcome(placeholder).subject == "none"
+        named = '{"status": "refuted", "severity": "high", "protected_subject": "concurrency"}'
+        assert parse_outcome(named).subject == "concurrency"
+        unknown = '{"status": "refuted", "severity": "high", "protected_subject": "style"}'
+        assert parse_outcome(unknown).status == "failed"
 
     def test_cut_off_answer(self, tmp_path: Path) -> None:
         h = Harness(tmp_path, Scenario(verify_reply=Reply.json({}, stop_reason="max_tokens")))

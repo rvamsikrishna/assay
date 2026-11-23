@@ -344,6 +344,8 @@ class TestPipeline:
         assert purposes[7:] == [
             "explain",
             "diagram",
+            # The invented finding's anchor is looked for once more by the small model.
+            "relocate",
             "merge",
             *["verify"] * 4,
             "verdict_reason",

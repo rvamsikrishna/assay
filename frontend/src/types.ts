@@ -18,7 +18,18 @@ export interface RunView {
   summary: string | null;
   cost_usd: number;
   /** Estimated before any model call; null for runs from before estimates. */
-  estimate?: { usd: number; pack_tokens: number; agents: number; verifications: number } | null;
+  estimate?: {
+    usd: number;
+    pack_tokens: number;
+    agents: number;
+    verifications: number;
+    /** The review effort's extra calls: a plan, and second rounds for this many agents. */
+    plan?: boolean;
+    second_rounds?: number;
+    /** A large PR reviewed in groups: how many, and whether a small model call groups the files. */
+    groups?: number;
+    grouping?: boolean;
+  } | null;
   cost_cap?: number | null;
   /** The run stopped calling models because it reached its cap. */
   cap_reached?: boolean;
@@ -26,8 +37,30 @@ export interface RunView {
   incremental?: { baseline_run_id: number; changed: string[]; unchanged_count: number } | null;
   /** Findings compared with the analysis before: counts. */
   tracking?: { new: number; still_open: number; fixed: number; rechecked: number } | null;
+  /** A large PR reviewed in groups of related files; null when it fit one review. */
+  groups?: RunGroups | null;
   created_at: string | null;
   finished_at: string | null;
+  /** Every stage in order, with its state and times; stages run before times were kept have none. */
+  stages?: StageView[];
+  /** Counts for the summary line while the run is running; null otherwise. */
+  progress?: RunProgress | null;
+}
+
+export type StageState = "done" | "running" | "pending" | "failed" | "skipped";
+
+export interface StageView {
+  name: string;
+  state: StageState;
+  started_at: string | null;
+  finished_at: string | null;
+}
+
+export interface RunProgress {
+  agents_done: number;
+  agents_total: number;
+  verify_done: number;
+  verify_total: number;
 }
 
 export type UpdateKind = "new_commits" | "force_push" | "retargeted";
@@ -119,6 +152,11 @@ export interface Finding {
     error?: string | null;
     original_severity?: Severity;
     evidence?: { path: string; version: "head" | "base"; start_line: number; end_line: number; quote: string }[];
+    /** A protected subject the verifier named (memory_safety, concurrency, ...); absent on older records. */
+    subject?: string;
+    /** Set when the app overruled a refutation of a protected subject: what the verifier said, and why it was kept. */
+    verifier_said?: string;
+    kept?: string;
   };
   state: "open" | "dismissed" | "rejected" | "converted" | "fixed" | "outdated" | "suppressed";
   /** The dismissal rule that hid it (suppressed), or matched it but left a confirmed high finding shown. */
@@ -225,6 +263,8 @@ export interface AgentSummary {
   /** A custom agent's path rules, as regular expressions. */
   path_rules: string[];
   extra_context: string[];
+  /** Running analyses where this agent is at work now. */
+  running_on?: { pr_id: number; run_id: number; label: string; title: string }[];
 }
 
 export interface AgentVersionView {
@@ -493,6 +533,19 @@ export interface CallSite {
   hits: { path: string; line: number; text: string }[];
 }
 
+/** The groups a large PR was reviewed in (src/assay/pipeline/grouping.py). Labels may be model text. */
+export interface RunGroups {
+  /** "rules" or "model": who chose the groups. */
+  method: string;
+  reason: string;
+  groups: {
+    label: string;
+    files: string[];
+    /** A part of one file too large for a group: which part of how many. */
+    part: { part: number; parts: number } | null;
+  }[];
+}
+
 export interface AgentView {
   slug: string;
   /** Can be added to or removed from this PR (registry agents except the required ones). */
@@ -500,7 +553,8 @@ export interface AgentView {
   name: string;
   /** Prompt version that ran. */
   version: number;
-  status: "done" | "skipped" | "failed" | "refused" | "partial";
+  /** queued and running only while the run is live (live_agents). */
+  status: "queued" | "running" | "done" | "skipped" | "failed" | "refused" | "partial";
   required: boolean;
   error: string | null;
   /** Who decided whether it ran: a rule, triage, settings or the user. */
@@ -513,6 +567,36 @@ export interface AgentView {
   files_carried: string[];
   carried_from_run_id: number | null;
   cost_usd: number;
+  /** A large PR reviewed in groups: groups this agent has finished, of how many. */
+  group_progress?: { done: number; total: number } | null;
+}
+
+export interface ActivityLine {
+  at: string;
+  text: string;
+}
+
+/** An agent of the latest run as it stands, while it runs and after. */
+export interface LiveAgentView extends AgentView {
+  started_at: string | null;
+  finished_at: string | null;
+  /** Seconds from start to finish, or to when the page was built while it runs. */
+  elapsed_seconds: number | null;
+  model: string | null;
+  input_tokens: number;
+  output_tokens: number;
+  /** The latest steps, oldest first. */
+  activity: ActivityLine[];
+  latest_activity: string | null;
+}
+
+export interface ReviewPlanView {
+  written: boolean;
+  level: string;
+  reason: string;
+  /** Model text: shown as plain text. */
+  summary: string;
+  risks: { path: string; risk: string; severity: "high" | "medium" | "low" }[];
 }
 
 export interface PrDetail {
@@ -531,7 +615,9 @@ export interface PrDetail {
   risk: { reason: string; points: number }[];
   repo_id: number;
   /** Context the finished review had beyond the PR itself. */
-  context_used: { conventions_read: string[]; knowledge_notes: number };
+  context_used: { conventions_read: string[]; knowledge_notes: number; checklists_used: string[] };
+  /** The plan written before the reviewers started, or why there was none; null for older runs. */
+  review_plan: ReviewPlanView | null;
   /** The flow diagram of the latest analysis; null before one was drawn. */
   diagram?: DiagramView | null;
   explanation: {
@@ -566,6 +652,8 @@ export interface PrDetail {
   } | null;
   headings: Heading[];
   agents: AgentView[];
+  /** The latest run's agents, live while it runs; the same agents as `agents` once it is done. */
+  live_agents?: LiveAgentView[];
   /** Contract findings raised on a linked PR whose other side is in this one. */
   linked_findings: (Finding & { from_pr: { id: number; label: string; title: string } })[];
   /** The repository's strictness: what is shown and drafted. */
@@ -677,6 +765,13 @@ export interface RepoSummary {
   pr_count: number;
 }
 
+/** How much work a review does (src/assay/review/effort.py). */
+export interface EffortLevel {
+  name: "low" | "medium" | "high";
+  label: string;
+  description: string;
+}
+
 export interface StrictnessLevel {
   name: "strict" | "standard" | "relaxed";
   label: string;
@@ -692,6 +787,9 @@ export interface RepoDetail {
   instructions: string;
   strictness: StrictnessLevel["name"];
   strictness_levels: StrictnessLevel[];
+  checklists: boolean;
+  effort: EffortLevel["name"];
+  effort_levels: EffortLevel[];
   notes: Note[];
 }
 

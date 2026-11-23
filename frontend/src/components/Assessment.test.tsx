@@ -27,6 +27,58 @@ describe("Assessment", () => {
     expect(design.getByText("Triage:")).toBeInTheDocument();
     expect(design.getByText(/renames only/)).toBeInTheDocument();
     expect(within(screen.getByTestId("agent-database")).getByText("Rule:")).toBeInTheDocument();
+    expect(screen.getByTestId("checklists-used")).toHaveTextContent("Checklists used: Python, SQL");
+  });
+
+  it("lists the groups a large PR was reviewed in", async () => {
+    const user = userEvent.setup();
+    const detail = makeDetail();
+    const groups = {
+      method: "model",
+      reason: "grouped by the model",
+      groups: [
+        { label: "Payments", files: ["pay/a.py", "pay/test_a.py"], part: null },
+        { label: "web/", files: ["web/v.ts"], part: null },
+      ],
+    };
+    render(<Assessment detail={{ ...detail, done_run: detail.done_run && { ...detail.done_run, groups } }} onChanged={vi.fn()} onShowInDiff={vi.fn()} />);
+    const list = screen.getByTestId("run-groups");
+    expect(list).toHaveTextContent("Reviewed in 2 groups · too large for one review, so grouped by a small model");
+    await user.click(screen.getByText("Reviewed in 2 groups"));
+    expect(within(list).getByText("pay/a.py, pay/test_a.py")).toBeInTheDocument();
+    expect(within(list).getByText("1 file")).toBeInTheDocument();
+  });
+
+  it("has no group list for a PR reviewed in one go", () => {
+    render(<Assessment detail={makeDetail()} onChanged={vi.fn()} onShowInDiff={vi.fn()} />);
+    expect(screen.queryByTestId("run-groups")).toBeNull();
+  });
+
+  it("leaves out the checklists line when none were used", () => {
+    const detail = makeDetail();
+    render(
+      <Assessment
+        detail={{ ...detail, context_used: { ...detail.context_used, checklists_used: [] } }}
+        onChanged={vi.fn()}
+        onShowInDiff={vi.fn()}
+      />,
+    );
+    expect(screen.queryByTestId("checklists-used")).toBeNull();
+  });
+
+  it("shows the review plan when the run has one", () => {
+    const detail = makeDetail();
+    const { rerender } = render(<Assessment detail={detail} onChanged={vi.fn()} onShowInDiff={vi.fn()} />);
+    expect(screen.queryByTestId("review-plan")).toBeNull();
+    const plan = {
+      written: true,
+      level: "high",
+      reason: "review effort is high, which plans every PR",
+      summary: "The risk is in the query.",
+      risks: [{ path: "api.py", risk: "sort reaches the SQL", severity: "high" as const }],
+    };
+    rerender(<Assessment detail={{ ...detail, review_plan: plan }} onChanged={vi.fn()} onShowInDiff={vi.fn()} />);
+    expect(screen.getByText("Review plan (1 risk)")).toBeInTheDocument();
   });
 
   it("lists findings hidden by your rules apart", async () => {

@@ -2,8 +2,13 @@
 
 Triage records a plan in the run's config: for every registered agent, whether it runs, who
 decided (rule, triage, settings) and why. The review stage runs the planned agents on the shared
-context pack. Each agent writes its own result as it finishes, so a resumed run only re-runs the
-agents that had not finished.
+context pack. Each planned agent has a row from triage on, queued, then running, then its
+result, so the PR page can follow it and a resumed run only re-runs the agents that had not
+finished.
+
+A PR too large for one pack is reviewed in groups (pipeline.grouping): every agent reviews each
+group, group by group, and keeps each group's result on its row as it goes, so a resumed run
+reviews only the groups it had not finished. Its groups then become its one result.
 """
 
 from __future__ import annotations
@@ -25,7 +30,12 @@ from sqlalchemy.orm import Session
 
 from assay import pragent, secrets
 from assay.agent_registry import AgentConfig, agent_at_version, load_agents
-from assay.analysis.context_pack import ContextPack, render_file_diff, skip_reason
+from assay.analysis.context_pack import (
+    GROUP_REASON,
+    ContextPack,
+    render_file_diff,
+    skip_reason,
+)
 from assay.db.engine import session_scope
 from assay.db.models import (
     AgentRun,
@@ -36,10 +46,12 @@ from assay.db.models import (
     PullRequest,
     RawFinding,
 )
+from assay.db.types import utcnow
 from assay.git.diff_parse import DiffFile
 from assay.git.mirror import Mirror
 from assay.groups import analysed_members, chat_scope
 from assay.llm.gateway import LlmError, LlmRequest, SystemBlock
+from assay.llm.json_repair import repair_findings_field
 from assay.pipeline.budget import OVER_CAP, over_cap
 from assay.pipeline.common import (
     PipelineError,
@@ -47,8 +59,12 @@ from assay.pipeline.common import (
     context_pack_for,
     load_snapshot_view,
     local_mirror,
+    run_effort,
 )
+from assay.pipeline.grouping import FULL_GROUPS_KEY, GROUPS_KEY, ReviewGroup, ensure_groups
 from assay.pipeline.incremental import Carry, IncrementalPlan, carry_for, earlier_results
+from assay.pipeline.planning import plan_text
+from assay.pipeline.progress import add_activity, notify, requeue, start_agent, with_line
 from assay.pragent import PR_AGENT_SLUG
 from assay.review.agents import (
     CONTRACT_SPEC,
@@ -58,9 +74,17 @@ from assay.review.agents import (
     rule_reason,
 )
 from assay.review.categories import CATEGORIES
-from assay.review.prompts import AGENT_FRAME, REVIEW_TASK, SHARED_PREAMBLE, TRIAGE
+from assay.review.effort import rounds_for
+from assay.review.prompts import (
+    AGENT_FRAME,
+    REVIEW_TASK,
+    ROUND_TWO_TASK,
+    SHARED_PREAMBLE,
+    TRIAGE,
+)
 from assay.review.schema import (
     AGENT_REVIEW_SCHEMA,
+    CONTRACT_FINDING_SCHEMA,
     CONTRACT_REVIEW_SCHEMA,
     TRIAGE_SCHEMA,
     ReviewOutput,
@@ -88,6 +112,8 @@ _SCHEMA_FILES = (
 )
 _DB_CONTEXT_MAX_CHARS = 60_000
 _RECENT_MIGRATIONS = 5
+# Every field a finding may have, for checking a findings list repaired from a string.
+_FINDING_FIELDS = frozenset(CONTRACT_FINDING_SCHEMA["properties"])
 
 
 @dataclass(frozen=True)
@@ -356,19 +382,20 @@ def stage_triage(services: Services, run_id: int) -> None:
             "selection": [s.to_json() for s in plan],
             "agents": {s.slug: s.version for s in plan if s.run},
         }
-        for skipped in (s for s in plan if not s.run):
+        for selection in plan:
             session.add(
                 AgentRun(
                     run_id=run_id,
-                    agent_slug=skipped.slug,
-                    agent_version=skipped.version,
-                    required=False,
-                    status=AgentRunStatus.SKIPPED,
-                    selection_reason=skipped.reason,
-                    selected_by=skipped.selected_by,
-                    categories=list(names[skipped.slug].categories),
+                    agent_slug=selection.slug,
+                    agent_version=selection.version,
+                    required=selection.required if selection.run else False,
+                    status=AgentRunStatus.QUEUED if selection.run else AgentRunStatus.SKIPPED,
+                    selection_reason=selection.reason,
+                    selected_by=selection.selected_by,
+                    categories=list(names[selection.slug].categories),
                 )
             )
+    notify(services, run_id, final=True)
 
 
 # --- stage 4: the specialists ---------------------------------------------------------------
@@ -382,6 +409,11 @@ class _AgentJob:
     view: SnapshotView
     # Set on a re-analysis when the agent builds on its earlier result.
     carry: Carry | None = None
+    # The agent's row, queued until it starts.
+    agent_run_id: int | None = None
+    # Rounds at the run's review effort (review.effort), and the run's plan, if any.
+    rounds: int = 1
+    plan: str | None = None
 
 
 def database_context(mirror: Mirror, view: SnapshotView, signals: dict[str, Any]) -> str | None:
@@ -442,16 +474,24 @@ def stage_review(services: Services, run_id: int) -> None:
         view = load_snapshot_view(session, run.snapshot_id)
         signals = _signals(session, run.snapshot_id)
         plan = [Selection.from_json(s) for s in run.config.get("selection", [])]
-        finished = set(
-            session.scalars(select(AgentRun.agent_slug).where(AgentRun.run_id == run_id))
-        )
+        rows = {
+            a.agent_slug: a
+            for a in session.scalars(select(AgentRun).where(AgentRun.run_id == run_id))
+        }
+        finished = {slug for slug, row in rows.items() if row.status.finished}
         todo: list[tuple[Selection, AgentConfig | None]] = [
             (s, agent_at_version(session, s.slug, s.version))
             for s in plan
             if s.run and s.slug not in finished
         ]
+        row_ids = {
+            selection.slug: _queued_row(session, run_id, selection, agent, rows).id
+            for selection, agent in todo
+        }
         incremental = IncrementalPlan.from_json(run.config.get("incremental"))
         earlier = earlier_results(session, incremental.baseline_run_id) if incremental else {}
+        level = run_effort(session, services, run)
+        review_plan = plan_text(run.config)
     if not todo:
         return
 
@@ -477,7 +517,17 @@ def stage_review(services: Services, run_id: int) -> None:
             _record(services, run_id, selection, None, pack, error="the agent no longer exists")
         elif carry is None:
             extra = extra_context_for(services, agent, mirror, view, signals)
-            full_jobs.append(_AgentJob(selection, agent, extra, view))
+            full_jobs.append(
+                _AgentJob(
+                    selection,
+                    agent,
+                    extra,
+                    view,
+                    agent_run_id=row_ids[selection.slug],
+                    rounds=rounds_for(level, agent.slug),
+                    plan=review_plan,
+                )
+            )
         elif not pack.files_included:
             _record_carried(services, run_id, selection, agent, pack, carry)
         else:
@@ -487,19 +537,178 @@ def stage_review(services: Services, run_id: int) -> None:
                 f"kept results for {len(carry.files)} unchanged"
             )
             scoped = dataclasses.replace(selection, reason=reason)
-            scoped_jobs.append(_AgentJob(scoped, agent, extra, view, carry))
+            scoped_jobs.append(
+                _AgentJob(
+                    scoped,
+                    agent,
+                    extra,
+                    view,
+                    carry,
+                    row_ids[scoped.slug],
+                    rounds=rounds_for(level, agent.slug),
+                    plan=review_plan,
+                )
+            )
 
+    # A large PR is reviewed in groups (pipeline.grouping), decided at the plan stage: the
+    # run's groups are of the files it reviews. On a re-analysis, agents that review the whole
+    # PR again get groups of their own.
+    full_batch, scoped_batch = _batches(services, run_id, view, incremental, full_jobs, scoped_jobs)
+    _record_context(services, run_id, full_pack, [full_batch, scoped_batch])
+    tally = _Tally()
+    # One group per pack, so each group's first agent writes the cache the others read.
+    try:
+        _run_jobs(services, run_id, full_jobs, full_pack, full_batch, tally)
+        _run_jobs(services, run_id, scoped_jobs, scoped_pack, scoped_batch, tally)
+    finally:
+        tally.save(services, run_id)
+
+
+def _run_jobs(
+    services: Services,
+    run_id: int,
+    jobs: list[_AgentJob],
+    pack: ContextPack,
+    batch: _Groups | None,
+    tally: _Tally,
+) -> None:
+    """Agents on one pack in parallel, or, for a large PR, group by group."""
+    if not jobs:
+        return
+    if batch is None:
+        run_in_parallel(
+            [partial(_run_agent, services, run_id, job, pack, tally=tally) for job in jobs]
+        )
+        return
+    # PR-Agent reviews the whole PR in its own way, as before.
+    whole: list[Callable[[Callable[[], None]], None]] = [
+        partial(_run_agent, services, run_id, job, pack, tally=tally)
+        for job in jobs
+        if job.agent.slug == PR_AGENT_SLUG
+    ]
+    reviewers = [job for job in jobs if job.agent.slug != PR_AGENT_SLUG]
+    _run_grouped(services, run_id, reviewers, batch, tally=tally, alongside=whole)
+
+
+def _batches(
+    services: Services,
+    run_id: int,
+    view: SnapshotView,
+    incremental: IncrementalPlan | None,
+    full_jobs: list[_AgentJob],
+    scoped_jobs: list[_AgentJob],
+) -> tuple[_Groups | None, _Groups | None]:
+    """The groups agents reviewing the whole PR and agents re-checking changed files use, or
+    None for either that one pack holds."""
+    full_batch = scoped_batch = None
+    if _reviews(full_jobs):
+        key = GROUPS_KEY if incremental is None else FULL_GROUPS_KEY
+        full_batch = _batch(services, run_id, view, None, key, plans=incremental is None)
+    if _reviews(scoped_jobs) and incremental is not None:
+        scope = incremental.review_only
+        scoped_batch = _batch(services, run_id, view, scope, GROUPS_KEY, plans=True)
+    return full_batch, scoped_batch
+
+
+def _record_context(
+    services: Services, run_id: int, pack: ContextPack, batches: list[_Groups | None]
+) -> None:
+    """What the reviewers were given beyond the PR, for the PR page: with groups, the
+    checklists of every group's files."""
+    checklists = list(pack.checklists_used)
+    for batch in batches:
+        for group_pack in batch.packs if batch is not None else []:
+            checklists += [c for c in group_pack.checklists_used if c not in checklists]
     with session_scope(services.sessions) as session:
         run = _get_run(session, run_id)
         run.config = {
             **run.config,
-            "conventions_read": full_pack.conventions_read,
-            "knowledge_notes": full_pack.notes_used,
+            "conventions_read": pack.conventions_read,
+            "knowledge_notes": pack.notes_used,
+            "checklists_used": checklists,
         }
-    # One group per pack, so each group's first agent writes the cache the others read.
-    for jobs, pack in ((full_jobs, full_pack), (scoped_jobs, scoped_pack)):
-        if jobs and pack is not None:
-            run_in_parallel([partial(_run_agent, services, run_id, job, pack) for job in jobs])
+
+
+def _reviews(jobs: list[_AgentJob]) -> bool:
+    return any(job.agent.slug != PR_AGENT_SLUG for job in jobs)
+
+
+def _batch(
+    services: Services,
+    run_id: int,
+    view: SnapshotView,
+    scope: frozenset[str] | None,
+    key: str,
+    *,
+    plans: bool,
+) -> _Groups | None:
+    """The groups for these files and their packs, or None when one pack holds them all."""
+    groups = ensure_groups(services, run_id, view, scope, key=key)
+    if not groups:
+        return None
+    total = len(groups)
+    packs = [
+        context_pack_for(services, view, scope, group.pack_group(number, total))
+        for number, group in enumerate(groups, start=1)
+    ]
+    return _Groups(groups, packs, key, plans)
+
+
+class _Tally:
+    """What the agents' extra work came to, kept in the run's config by agent: answers
+    repaired (json_repair) and findings added by later rounds. Agents run in threads."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self.repaired: dict[str, int] = {}
+        self.added: dict[str, int] = {}
+
+    def count(self, slug: str, *, repaired: int, added: int | None) -> None:
+        with self._lock:
+            if repaired:
+                self.repaired[slug] = repaired
+            if added is not None:
+                self.added[slug] = added
+
+    def save(self, services: Services, run_id: int) -> None:
+        counts = {"repaired_batches": self.repaired, "later_rounds_added": self.added}
+        counts = {key: value for key, value in counts.items() if value}
+        if not counts:
+            return
+        with session_scope(services.sessions) as session:
+            run = _get_run(session, run_id)
+            run.config = {
+                **run.config,
+                **{key: {**run.config.get(key, {}), **value} for key, value in counts.items()},
+            }
+
+
+def _queued_row(
+    session: Session,
+    run_id: int,
+    selection: Selection,
+    agent: AgentConfig | None,
+    rows: dict[str, AgentRun],
+) -> AgentRun:
+    """The agent's row, waiting to run: triage's, or one left unfinished by an interrupted
+    attempt, or a new one for a run planned before triage wrote rows for every agent."""
+    row = rows.get(selection.slug)
+    if row is not None:
+        requeue(session, row)
+        return row
+    row = AgentRun(
+        run_id=run_id,
+        agent_slug=selection.slug,
+        agent_version=selection.version,
+        required=selection.required,
+        status=AgentRunStatus.QUEUED,
+        selection_reason=selection.reason,
+        selected_by=selection.selected_by,
+        categories=list(agent.categories) if agent else [],
+    )
+    session.add(row)
+    session.flush()
+    return row
 
 
 def _record_carried(
@@ -548,7 +757,7 @@ def run_in_parallel(tasks: list[Callable[[Callable[[], None]], None]]) -> None:
             raise error
 
 
-def agent_request(
+def agent_request(  # noqa: PLR0913 - one request, built from many parts
     services: Services,
     agent: AgentConfig,
     pack: ContextPack,
@@ -557,25 +766,94 @@ def agent_request(
     run_id: int | None,
     on_start: Callable[[], None] | None = None,
     purpose: str | None = None,
+    plan: str | None = None,
+    raised: list[dict[str, Any]] | None = None,
 ) -> LlmRequest:
-    """What an agent is sent: the cached shared pack, its own prompt, and any extra context."""
-    system = [
-        SystemBlock(SHARED_PREAMBLE + "\n" + pack.text, cache=True),
-        SystemBlock(agent_system(agent)),
-    ]
+    """What an agent is sent: the cached shared pack, the run's plan (the same for every
+    agent), its own prompt, and any extra context. `raised` makes it a later round: the
+    findings already raised, so it looks only for what it missed."""
+    system = [SystemBlock(SHARED_PREAMBLE + "\n" + pack.text, cache=True)]
+    if plan:
+        system.append(SystemBlock(plan))
+    system.append(SystemBlock(agent_system(agent)))
     if extra:
         system.append(SystemBlock(extra))
+    user = REVIEW_TASK
+    if raised is not None:
+        user = ROUND_TWO_TASK.format(raised=json.dumps(_raised_summary(raised), indent=1))
     return LlmRequest(
         purpose=purpose or f"review:{agent.slug}",
         model=agent.model_override or services.model("specialist"),
         system=system,
-        user=REVIEW_TASK,
+        user=user,
         schema=CONTRACT_REVIEW_SCHEMA if agent.slug == CONTRACT_SLUG else AGENT_REVIEW_SCHEMA,
         max_tokens=services.settings.review_max_tokens,
         effort=services.settings.review_effort,
         run_id=run_id,
         on_stream_start=on_start,
+        repair=True,
     )
+
+
+def _raised_summary(findings: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Enough of each earlier finding to recognise it: where it is and what it says."""
+    keys = ("path", "start_line", "end_line", "title", "quote")
+    return [{k: f[k] for k in keys if k in f} for f in findings]
+
+
+def _normal(text: object) -> str:
+    return " ".join(str(text or "").split()).lower()
+
+
+def new_findings(
+    earlier: list[dict[str, Any]], later: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    """The findings of a later round that were not raised before.
+
+    A finding counts as already raised when an earlier one in the same file quotes the same
+    code or has the same title, ignoring case and spacing; repeats within the round go too.
+    """
+    seen: set[tuple[str, str, str]] = set()
+    for finding in earlier:
+        seen.update(_finding_keys(finding))
+    fresh: list[dict[str, Any]] = []
+    for finding in later:
+        finding_keys = _finding_keys(finding)
+        if any(key in seen for key in finding_keys):
+            continue
+        seen.update(finding_keys)
+        fresh.append(finding)
+    return fresh
+
+
+def _finding_keys(finding: dict[str, Any]) -> list[tuple[str, str, str]]:
+    path = _normal(finding.get("path"))
+    found = [(path, "title", _normal(finding.get("title")))]
+    if quote := _normal(finding.get("quote")):
+        found.append((path, "quote", quote))
+    return found
+
+
+def across_groups(per_group: list[list[dict[str, Any]]]) -> list[dict[str, Any]]:
+    """One agent's findings from every group, in group order, without repeats between groups.
+
+    The windows of a file split into parts can show the same surrounding code, so two of them
+    may raise the same finding: a finding counts as already raised when an earlier group raised
+    one in the same file with the same quote or title (as new_findings). Findings within one
+    group are kept as the agent wrote them.
+    """
+    seen: set[tuple[str, str, str]] = set()
+    kept: list[dict[str, Any]] = []
+    for findings in per_group:
+        raised_here: set[tuple[str, str, str]] = set()
+        for finding in findings:
+            finding_keys = _finding_keys(finding)
+            if any(key in seen for key in finding_keys):
+                continue
+            raised_here.update(finding_keys)
+            kept.append(finding)
+        seen |= raised_here
+    return kept
 
 
 def extra_context_for(
@@ -632,6 +910,8 @@ def _run_agent(
     job: _AgentJob,
     pack: ContextPack,
     on_start: Callable[[], None],
+    *,
+    tally: _Tally | None = None,
 ) -> None:
     agent = job.agent
     if over_cap(services, run_id):
@@ -651,27 +931,14 @@ def _run_agent(
         on_start()  # it shares no cache, so the others need not wait for it
         _run_pr_agent(services, run_id, job, pack)
         return
-    request = agent_request(services, agent, pack, job.extra, run_id=run_id, on_start=on_start)
-    output: ReviewOutput | None = None
-    error: str | None = None
-    status = AgentRunStatus.DONE
-    call_id: int | None = None
-    cost = 0.0
-    try:
-        result = services.llm.complete_json(request)
-    except LlmError as exc:
-        status, error = AgentRunStatus.FAILED, str(exc)
-    else:
-        call_id, cost = result.call_id, result.cost_usd
-        if result.refused:
-            status = AgentRunStatus.REFUSED
-            error = f"the model declined ({result.refusal_category or 'no category'})"
-        else:
-            try:
-                output = ReviewOutput.model_validate(result.data)
-            except ValidationError:
-                status, error = AgentRunStatus.FAILED, "the response did not match the schema"
-    if status is AgentRunStatus.DONE and not pack.complete:
+    row_id = job.agent_run_id
+    if row_id is not None:
+        start_agent(services, row_id, "waiting for the model")
+    outcome = _review_once(services, run_id, job, pack, on_start)
+    if tally is not None:
+        tally.count(agent.slug, repaired=outcome.repaired, added=outcome.added)
+    status = outcome.status
+    if status is AgentRunStatus.DONE and (outcome.cut_off or not pack.complete):
         status = AgentRunStatus.PARTIAL
     _record(
         services,
@@ -679,13 +946,464 @@ def _run_agent(
         job.selection,
         agent,
         pack,
-        output=output,
+        output=outcome.output,
         status=status,
-        error=error,
-        call_id=call_id,
-        cost=cost,
+        error=outcome.error,
+        call_id=outcome.call_id,
+        cost=outcome.cost,
         carried=job.carry,
     )
+
+
+@dataclass(frozen=True)
+class _Outcome:
+    """An agent's review of one pack, every round: done, failed or declined. When done,
+    `error` holds its notes (cut off, answers repaired), if any."""
+
+    output: ReviewOutput | None
+    status: AgentRunStatus
+    error: str | None
+    call_id: int | None
+    cost: float
+    repaired: int
+    # Findings later rounds added, when there were later rounds.
+    added: int | None
+    cut_off: bool
+
+
+def _review_once(
+    services: Services,
+    run_id: int,
+    job: _AgentJob,
+    pack: ContextPack,
+    on_start: Callable[[], None],
+) -> _Outcome:
+    agent = job.agent
+    row_id = job.agent_run_id
+
+    def streaming() -> None:
+        if row_id is not None:
+            add_activity(services, row_id, "writing findings")
+        on_start()
+
+    # Claude Code does not stream: it calls back before it starts, which says nothing here.
+    started = on_start if services.llm.uses_claude_code() else streaming
+    first = _ask_agent(services, run_id, job, pack, started, raised=None)
+    output, status, error = first.output, first.status, first.error
+    call_id, cost, repaired = first.call_id, first.cost, int(first.repaired)
+    added: int | None = None
+    notes: list[str] = [first.cut_note()] if first.cut_off else []
+    cut_off = first.cut_off
+    if output is not None and cut_off and not output.categories_checked:
+        # The list of headings comes after the findings, so the cut lost it. The agent did
+        # look at its headings; the partial status says it may not have finished.
+        output = output.model_copy(update={"categories_checked": list(agent.categories)})
+    # A cut-off answer may have more to say, but another round would hit the same limit.
+    if output is not None and job.rounds > 1 and not cut_off:
+        rounds = _later_rounds(services, run_id, job, pack, output)
+        output, added = rounds.output, rounds.added
+        cost += rounds.cost
+        repaired += rounds.repaired
+        notes += rounds.notes
+        cut_off = rounds.cut_off
+    if repaired:
+        notes.append(
+            f"{repaired} batch repaired" if repaired == 1 else f"{repaired} batches repaired"
+        )
+    if status is AgentRunStatus.DONE and notes:
+        error = "; ".join(notes)
+    return _Outcome(output, status, error, call_id, cost, repaired, added, cut_off)
+
+
+# --- a large PR, reviewed in groups (pipeline.grouping) -------------------------------------
+
+
+@dataclass(frozen=True)
+class _Groups:
+    """The groups one batch of agents reviews, their packs, and where the agents keep their
+    results: the run config's key for these groups (agent rows record it, so results from
+    another grouping are never mixed in)."""
+
+    groups: list[ReviewGroup]
+    packs: list[ContextPack]
+    key: str
+    # Whether the run's plans (one per group) apply to these groups.
+    plans: bool
+
+
+def _run_grouped(
+    services: Services,
+    run_id: int,
+    jobs: list[_AgentJob],
+    batch: _Groups,
+    *,
+    tally: _Tally,
+    alongside: list[Callable[[Callable[[], None]], None]],
+) -> None:
+    """Each agent reviews every group it has not finished, group by group, so the agents of a
+    group share its cache entry. `alongside` (PR-Agent, which reviews the whole PR) starts with
+    the first group. Then each agent's group results become its one result."""
+    with services.sessions() as session:
+        run = _get_run(session, run_id)
+        config = dict(run.config)
+    total = len(batch.groups)
+    results = {job.selection.slug: _group_results(services, job, batch.key, total) for job in jobs}
+    for job in jobs:
+        if job.agent_run_id is not None:
+            earlier = len(results[job.selection.slug])
+            start_agent(
+                services,
+                job.agent_run_id,
+                f"resuming: {earlier} of {total} groups done earlier"
+                if earlier
+                else f"reviewing in {total} groups",
+            )
+    tasks = list(alongside)
+    for index, (group, pack) in enumerate(zip(batch.groups, batch.packs, strict=True)):
+        todo = [job for job in jobs if index not in results[job.selection.slug]]
+        plan = plan_text(config, index) if batch.plans else None
+        group_tasks: list[Callable[[Callable[[], None]], None]] = [
+            partial(
+                _run_group,
+                services,
+                run_id,
+                dataclasses.replace(job, plan=plan),
+                pack,
+                _GroupSlot(group, index, total, batch.key),
+                results[job.selection.slug],
+            )
+            for job in todo
+        ]
+        if group_tasks:
+            run_in_parallel(group_tasks + tasks)
+            tasks = []
+    run_in_parallel(tasks)
+    skipped = {f.path: r for f in jobs[0].view.files if (r := skip_reason(f)) is not None}
+    for job in jobs:
+        _finish_grouped(
+            services, run_id, job, batch.groups, results[job.selection.slug], skipped, tally
+        )
+
+
+@dataclass(frozen=True)
+class _GroupSlot:
+    group: ReviewGroup
+    index: int
+    total: int
+    key: str
+
+
+def _group_results(
+    services: Services, job: _AgentJob, key: str, total: int
+) -> dict[int, dict[str, Any]]:
+    """The groups this agent finished in an earlier attempt at this run, by index."""
+    if job.agent_run_id is None:
+        return {}
+    with services.sessions() as session:
+        row = session.get(AgentRun, job.agent_run_id)
+        stored = dict(row.group_results or {}) if row is not None else {}
+    if stored.get("key") != key or stored.get("total") != total:
+        return {}
+    return {int(index): dict(result) for index, result in stored.get("done", {}).items()}
+
+
+def _save_group(
+    services: Services, run_id: int, job: _AgentJob, slot: _GroupSlot, result: dict[str, Any]
+) -> None:
+    if job.agent_run_id is None:
+        return
+    with session_scope(services.sessions) as session:
+        row = session.get(AgentRun, job.agent_run_id)
+        if row is None:
+            return
+        stored = dict(row.group_results or {})
+        done = dict(stored.get("done", {})) if stored.get("key") == slot.key else {}
+        done[str(slot.index)] = result
+        row.group_results = {"key": slot.key, "total": slot.total, "done": done}
+    notify(services, run_id)
+
+
+def _run_group(
+    services: Services,
+    run_id: int,
+    job: _AgentJob,
+    pack: ContextPack,
+    slot: _GroupSlot,
+    results: dict[int, dict[str, Any]],
+    on_start: Callable[[], None],
+) -> None:
+    """One agent on one group; its result is kept on the agent's row at once, so a resumed
+    run does not review this group again. The spending cap skips the group."""
+    row_id = job.agent_run_id
+    line = slot.group.describe(slot.index + 1, slot.total)
+    if over_cap(services, run_id):
+        on_start()
+        result: dict[str, Any] = {"status": "skipped", "error": OVER_CAP, "cost": 0.0}
+        if row_id is not None:
+            add_activity(services, row_id, f"{line}: not run: {OVER_CAP}")
+    else:
+        if row_id is not None:
+            add_activity(services, row_id, line)
+        outcome = _review_once(services, run_id, job, pack, on_start)
+        output = outcome.output
+        result = {
+            "status": outcome.status.value,
+            "error": outcome.error,
+            "findings": list(output.findings) if output is not None else [],
+            "categories_checked": list(output.categories_checked) if output is not None else [],
+            "cost": outcome.cost,
+            "repaired": outcome.repaired,
+            "added": outcome.added,
+            "cut_off": outcome.cut_off,
+        }
+        if row_id is not None and outcome.status is not AgentRunStatus.DONE:
+            add_activity(services, row_id, f"group {slot.index + 1} failed: {outcome.error}")
+    results[slot.index] = result
+    _save_group(services, run_id, job, slot, result)
+
+
+class _Combined:
+    """One agent's group results, added up in group order."""
+
+    def __init__(self, total: int) -> None:
+        self.total = total
+        self.per_group: list[list[dict[str, Any]]] = []
+        self.checked: list[str] = []
+        self.notes: list[str] = []
+        # Groups not reviewed, by index, with the reason their files were not reviewed.
+        self.not_reviewed: dict[int, str] = {}
+        self.states: list[str] = []
+        self.cost = 0.0
+        self.repaired = 0
+        self.added: int | None = None
+        self.cut_off = False
+
+    def add(self, index: int, result: dict[str, Any]) -> None:
+        state = str(result.get("status"))
+        self.states.append(state)
+        self.cost += float(result.get("cost") or 0.0)
+        number = index + 1
+        if state == AgentRunStatus.DONE.value:
+            self.per_group.append(list(result.get("findings") or []))
+            checked = result.get("categories_checked") or []
+            self.checked += [c for c in checked if c not in self.checked]
+            self.repaired += int(result.get("repaired") or 0)
+            if result.get("added") is not None:
+                self.added = (self.added or 0) + int(result["added"])
+            self.cut_off = self.cut_off or bool(result.get("cut_off"))
+            if result.get("error"):
+                self.notes.append(f"group {number}: {result['error']}")
+        elif state == AgentRunStatus.SKIPPED.value:
+            self.not_reviewed[index] = f"{GROUP_REASON}was not run: {OVER_CAP}"
+        else:
+            self.not_reviewed[index] = f"{GROUP_REASON}failed"
+            verb = "was declined" if state == AgentRunStatus.REFUSED.value else "failed"
+            self.notes.append(f"group {number} {verb}: {result.get('error') or 'no answer'}")
+
+    @property
+    def not_run(self) -> int:
+        return self.states.count(AgentRunStatus.SKIPPED.value)
+
+    @property
+    def status(self) -> AgentRunStatus:
+        if self.per_group:
+            partial_result = bool(self.not_reviewed) or self.cut_off
+            return AgentRunStatus.PARTIAL if partial_result else AgentRunStatus.DONE
+        if self.not_run == self.total:
+            return AgentRunStatus.SKIPPED
+        if AgentRunStatus.FAILED.value not in self.states:
+            return AgentRunStatus.REFUSED
+        return AgentRunStatus.FAILED
+
+    @property
+    def error(self) -> str | None:
+        notes = list(self.notes)
+        if self.not_run:
+            notes.append(f"{self.not_run} of {self.total} groups not run: {OVER_CAP}")
+        return "; ".join(notes) or None
+
+
+def _finish_grouped(
+    services: Services,
+    run_id: int,
+    job: _AgentJob,
+    groups: list[ReviewGroup],
+    results: dict[int, dict[str, Any]],
+    skipped: dict[str, str],
+    tally: _Tally,
+) -> None:
+    """The agent's result from its groups. A file counts as reviewed only when every group
+    that shows it was reviewed; a file of a failed or skipped group is recorded as not
+    reviewed, with the reason, so the verdict sees the gap."""
+    combined = _Combined(len(groups))
+    for index in range(len(groups)):
+        combined.add(index, results.get(index) or {"status": "failed", "error": "did not finish"})
+    gaps: dict[str, str] = {}
+    for index, reason in combined.not_reviewed.items():
+        for path in groups[index].files:
+            gaps.setdefault(path, reason)
+    examined = list(dict.fromkeys(p for g in groups for p in g.files if p not in gaps))
+    status = combined.status
+    tally.count(job.agent.slug, repaired=combined.repaired, added=combined.added)
+    output = None
+    if combined.per_group:
+        findings = across_groups(combined.per_group)
+        output = ReviewOutput(findings=findings, categories_checked=combined.checked)
+    selection = job.selection
+    if status is AgentRunStatus.SKIPPED:
+        selection = dataclasses.replace(selection, reason=f"not run: {OVER_CAP}")
+    _record(
+        services,
+        run_id,
+        selection,
+        job.agent,
+        ContextPack(text="", files_included=examined, files_skipped={**skipped, **gaps}),
+        output=output,
+        status=status,
+        error=combined.error,
+        cost=combined.cost,
+        carried=job.carry,
+    )
+
+
+@dataclass(frozen=True)
+class _Answer:
+    """One call to an agent: its findings, or why there are none."""
+
+    output: ReviewOutput | None
+    status: AgentRunStatus
+    error: str | None = None
+    call_id: int | None = None
+    cost: float = 0.0
+    # The answer needed json_repair before it could be read.
+    repaired: bool = False
+    # It was cut off at the output limit and kept only its complete findings: the agent may
+    # not have said everything, so its result counts as partial.
+    cut_off: bool = False
+
+    def cut_note(self, prefix: str = "") -> str:
+        kept = len(self.output.findings) if self.output is not None else 0
+        noun = "finding" if kept == 1 else "findings"
+        return f"{prefix}answer was cut off; kept {kept} complete {noun}"
+
+
+def _ask_agent(
+    services: Services,
+    run_id: int,
+    job: _AgentJob,
+    pack: ContextPack,
+    on_start: Callable[[], None] | None,
+    *,
+    raised: list[dict[str, Any]] | None,
+    round_number: int = 1,
+) -> _Answer:
+    request = dataclasses.replace(
+        agent_request(
+            services,
+            job.agent,
+            pack,
+            job.extra,
+            run_id=run_id,
+            on_start=on_start,
+            purpose=f"review:{job.agent.slug}:round{round_number}" if round_number > 1 else None,
+            plan=job.plan,
+            raised=raised,
+        ),
+        agent_run_id=job.agent_run_id,
+    )
+    try:
+        result = services.llm.complete_json(request)
+    except LlmError as exc:
+        return _Answer(None, AgentRunStatus.FAILED, str(exc))
+    if result.refused:
+        error = f"the model declined ({result.refusal_category or 'no category'})"
+        return _Answer(None, AgentRunStatus.REFUSED, error, result.call_id, result.cost_usd)
+    data, notes = result.data, [result.repaired] if result.repaired else []
+    if data is not None and (fixed := repair_findings_field(data, _FINDING_FIELDS)) is not None:
+        data = fixed.value
+        notes.append(fixed.note)
+    try:
+        output = ReviewOutput.model_validate(data)
+    except ValidationError:
+        error = "the response did not match the schema"
+        return _Answer(None, AgentRunStatus.FAILED, error, result.call_id, result.cost_usd)
+    cut_off = result.stop_reason == "max_tokens" and result.repaired is not None
+    answer = _Answer(
+        output,
+        AgentRunStatus.DONE,
+        None,
+        result.call_id,
+        result.cost_usd,
+        repaired=bool(notes) and not cut_off,
+        cut_off=cut_off,
+    )
+    if job.agent_run_id is not None and (cut_off or notes):
+        line = answer.cut_note() if cut_off else f"repaired the answer: {'; '.join(notes)}"
+        add_activity(services, job.agent_run_id, line)
+    return answer
+
+
+@dataclass(frozen=True)
+class _Rounds:
+    output: ReviewOutput
+    # Findings the later rounds added, cost and repaired answers, and notes for the agent row.
+    added: int
+    cost: float
+    repaired: int
+    notes: list[str]
+    # A later round's answer was cut off (see _Answer.cut_off).
+    cut_off: bool = False
+
+
+def _later_rounds(
+    services: Services, run_id: int, job: _AgentJob, pack: ContextPack, first: ReviewOutput
+) -> _Rounds:
+    """Ask the agent again for what it missed, with its findings so far listed as raised.
+
+    A round that adds nothing new (by new_findings) ends the rounds, as does the spending
+    cap; a round that fails keeps what the earlier rounds found.
+    """
+    row_id = job.agent_run_id
+    findings = list(first.findings)
+    checked = list(first.categories_checked)
+    added = repaired = 0
+    cost = 0.0
+    notes: list[str] = []
+    cut_off = False
+
+    def say(text: str) -> None:
+        if row_id is not None:
+            add_activity(services, row_id, text)
+
+    for number in range(2, job.rounds + 1):
+        if over_cap(services, run_id):
+            say(f"round {number} not run: {OVER_CAP}")
+            notes.append(f"round {number} not run: {OVER_CAP}")
+            break
+        say(f"round {number}: looking for missed issues")
+        answer = _ask_agent(services, run_id, job, pack, None, raised=findings, round_number=number)
+        cost += answer.cost
+        repaired += int(answer.repaired)
+        if answer.output is None:
+            say(f"round {number} failed: {answer.error}")
+            notes.append(f"round {number} failed")
+            break
+        if answer.cut_off:
+            cut_off = True
+            notes.append(answer.cut_note(f"round {number} "))
+        fresh = new_findings(findings, answer.output.findings)
+        findings += fresh
+        added += len(fresh)
+        checked += [c for c in answer.output.categories_checked if c not in checked]
+        say(
+            f"round {number} found {len(fresh)} more"
+            if fresh
+            else f"round {number} found nothing new"
+        )
+        if not fresh or answer.cut_off:
+            break
+    output = first.model_copy(update={"findings": findings, "categories_checked": checked})
+    return _Rounds(output, added, cost, repaired, notes, cut_off)
 
 
 def pr_agent_command(services: Services) -> list[str] | None:
@@ -726,6 +1444,8 @@ def run_pr_agent(
 def _run_pr_agent(services: Services, run_id: int, job: _AgentJob, pack: ContextPack) -> None:
     agent = job.agent
     started = time.monotonic()
+    if job.agent_run_id is not None:
+        start_agent(services, job.agent_run_id, "PR-Agent started")
     try:
         result, cost, model = run_pr_agent(services, agent, job.view, pack.files_included)
     except pragent.PrAgentError as exc:
@@ -734,6 +1454,7 @@ def _run_pr_agent(services: Services, run_id: int, job: _AgentJob, pack: Context
     with session_scope(services.sessions) as session:
         call = LlmCall(
             run_id=run_id,
+            agent_run_id=job.agent_run_id,
             purpose=f"review:{agent.slug}",
             model=model,
             input_tokens=result.prompt_tokens,
@@ -784,8 +1505,9 @@ def _record(  # noqa: PLR0913 - one agent run row
     cost: float = 0.0,
     carried: Carry | None = None,
 ) -> None:
-    """Write one agent's result. A carry adds the earlier findings and files it builds on,
-    whatever happened to this call: they are still valid for the files that did not change."""
+    """Write one agent's result over its queued or running row. A carry adds the earlier
+    findings and files it builds on, whatever happened to this call: they are still valid for
+    the files that did not change."""
     categories = list(agent.categories) if agent else []
     checked = None
     if output is not None:
@@ -793,33 +1515,55 @@ def _record(  # noqa: PLR0913 - one agent run row
     examined = list(pack.files_included) if output is not None else []
     if carried is not None:
         examined += [f for f in carried.files if f not in examined]
+    payloads = list(output.findings) if output is not None else []
+    if carried is not None:
+        payloads += carried.payloads
     with session_scope(services.sessions) as session:
-        clear_agent_runs(session, run_id, [selection.slug])
-        agent_run = AgentRun(
-            run_id=run_id,
-            agent_slug=selection.slug,
-            agent_version=selection.version,
-            required=selection.required,
-            status=status,
-            selection_reason=selection.reason,
-            selected_by=selection.selected_by,
-            categories=categories,
-            categories_checked=checked,
-            files_examined=examined,
-            files_skipped=[{"path": p, "reason": r} for p, r in sorted(pack.files_skipped.items())],
-            error=error,
-            cost_usd=cost,
-            carried_from_run_id=carried.run_id if carried else None,
-            files_carried=list(carried.files) if carried else [],
+        agent_run = session.scalar(
+            select(AgentRun).where(AgentRun.run_id == run_id, AgentRun.agent_slug == selection.slug)
         )
-        session.add(agent_run)
+        if agent_run is None:
+            agent_run = AgentRun(
+                run_id=run_id, agent_slug=selection.slug, status=status, activity=[]
+            )
+            session.add(agent_run)
+        else:
+            session.execute(delete(RawFinding).where(RawFinding.agent_run_id == agent_run.id))
+        now = utcnow()
+        agent_run.agent_version = selection.version
+        agent_run.required = selection.required
+        agent_run.status = status
+        agent_run.selection_reason = selection.reason
+        agent_run.selected_by = selection.selected_by
+        agent_run.categories = categories
+        agent_run.categories_checked = checked
+        agent_run.files_examined = examined
+        agent_run.files_skipped = [
+            {"path": p, "reason": r} for p, r in sorted(pack.files_skipped.items())
+        ]
+        agent_run.error = error
+        agent_run.cost_usd = cost
+        agent_run.carried_from_run_id = carried.run_id if carried else None
+        agent_run.files_carried = list(carried.files) if carried else []
+        agent_run.started_at = agent_run.started_at or now
+        agent_run.finished_at = now
+        agent_run.activity = with_line(
+            list(agent_run.activity or []), _final_line(status, error, len(payloads))
+        )
         session.flush()
         if call_id is not None:
             call = session.get(LlmCall, call_id)
             if call is not None:
                 call.agent_run_id = agent_run.id
-        payloads = list(output.findings) if output is not None else []
-        if carried is not None:
-            payloads += carried.payloads
         for item in payloads:
             session.add(RawFinding(agent_run_id=agent_run.id, payload=item))
+    notify(services, run_id, final=True)
+
+
+def _final_line(status: AgentRunStatus, error: str | None, findings: int) -> str:
+    if status is AgentRunStatus.SKIPPED:
+        return f"not run: {OVER_CAP}"
+    if status in (AgentRunStatus.FAILED, AgentRunStatus.REFUSED):
+        return f"failed: {error}" if error else "failed"
+    found = f"found {findings} finding" + ("" if findings == 1 else "s")
+    return f"{found}; {error}" if error else found

@@ -12,15 +12,18 @@ from sqlalchemy.orm import Session
 from assay.analysis.context_pack import (
     ContextPack,
     PackExtras,
+    PackGroup,
     PrDescription,
     build_context_pack,
 )
 from assay.analysis.conventions import read_conventions
+from assay.app_settings import checklists_enabled, review_effort
 from assay.db.models import AnalysisRun, KnowledgeNote, PrSnapshot, PullRequest, Repo, RunStatus
 from assay.git.diff_parse import DiffFile, DiffSide
 from assay.git.mirror import Mirror
 from assay.github.urls import PrRef
 from assay.review.anchor import split_lines
+from assay.review.checklists import read_project_rules
 from assay.services import Services
 
 
@@ -54,6 +57,8 @@ class SnapshotView:
     ci: dict[str, Any] | None = None
     linked_issues: list[dict[str, Any]] = field(default_factory=list)
     linked_issues_problem: str | None = None
+    # The repository's setting "Use language checklists" (review.checklists).
+    use_checklists: bool = True
 
     @property
     def full_name(self) -> str:
@@ -95,6 +100,7 @@ def load_snapshot_view(session: Session, snapshot_id: int) -> SnapshotView:
         ci=snapshot.signals.get("ci"),
         linked_issues=list(snapshot.signals.get("linked_issues", [])),
         linked_issues_problem=snapshot.signals.get("linked_issues_problem"),
+        use_checklists=checklists_enabled(session, repo.id),
     )
 
 
@@ -130,12 +136,19 @@ def knowledge_for(session: Session, repo_id: int) -> list[str]:
 
 
 def context_pack_for(
-    services: Services, view: SnapshotView, review_only: frozenset[str] | None = None
+    services: Services,
+    view: SnapshotView,
+    review_only: frozenset[str] | None = None,
+    group: PackGroup | None = None,
 ) -> ContextPack:
     mirror = local_mirror(services, view)
     with services.sessions() as session:
         notes = knowledge_for(session, view.repo_id)
-    conventions = read_conventions(lambda path: mirror.read_file(view.merge_base_sha, path))
+
+    def read_base(path: str) -> bytes | None:
+        return mirror.read_file(view.merge_base_sha, path)
+
+    conventions = read_conventions(read_base)
     return build_context_pack(
         PrDescription(
             title=view.title,
@@ -151,6 +164,8 @@ def context_pack_for(
             repo_instructions=view.instructions,
             knowledge_notes=notes,
             conventions=conventions,
+            project_rules=read_project_rules(read_base),
+            checklists=view.use_checklists,
             call_sites=view.call_sites,
             ci=view.ci,
             linked_issues=view.linked_issues,
@@ -158,7 +173,19 @@ def context_pack_for(
         ),
         max_chars=services.settings.max_context_chars,
         review_only=review_only,
+        group=group,
     )
+
+
+def run_effort(session: Session, services: Services, run: AnalysisRun) -> str:
+    """The review effort a run uses (review.effort): chosen when it was queued, so a resumed
+    run and its cost estimate agree; else the repository's setting now."""
+    level = run.config.get("review_effort")
+    if isinstance(level, str):
+        return level
+    pr = session.get(PullRequest, run.pr_id)
+    default = services.settings.default_repo_effort
+    return review_effort(session, pr.repo_id, default) if pr is not None else default
 
 
 def mirror_seed(repo: Repo) -> Path | None:

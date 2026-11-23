@@ -82,6 +82,41 @@ each. It is off until you turn it on. At most five PRs are added per check, draf
 they are ready, PRs already in the app are left alone, and each analysis follows the spending
 limits. You can limit it to a list of repositories.
 
+## Language checklists and repository rules
+
+Reviewers get a short checklist for each kind of file in the PR (70 in all: Python, SQL,
+TypeScript/JavaScript, Terraform and more), chosen by file path; documentation and plain
+text get none. The Checks panel lists the checklists an analysis used. Turn them off per
+repository in Settings → Repositories → the repository → Use language checklists.
+
+A repository can add its own rules in `.opencodereview/rule.json`, read from the branch the PR
+targets (so a PR cannot change its own rules):
+
+```json
+{"rules": [{"path": "**/*.sql", "rule": "docs/sql-review.md", "merge_system_rule": false}]}
+```
+
+`path` is a glob; `rule` is the rule's text or a `.md`/`.txt` file in the repository. The first
+matching entry applies to a file. With `merge_system_rule` true (the default) the rule is added
+to the built-in checklist; with false it replaces it for those files. A broken file is ignored
+and noted under "Also used". The checklists and the rule-file format come from
+[alibaba/open-code-review](https://github.com/alibaba/open-code-review) (Apache-2.0; see
+`NOTICE`).
+
+## Large PRs: review in groups
+
+When a PR's diffs do not fit one review (400,000 characters of diff and surrounding code), it is
+split into groups of related files and every check reviews each group, so no file is left out.
+Related files stay together: a test with its source, an interface with its implementation,
+translations of the same messages, then files of one folder, at most 10 files a group. Only if
+that has to mix unrelated folders is a small model asked once to group the files; anything
+odd in its answer is fixed in code, and a failure keeps the folder grouping. A single file too
+large for a group is reviewed in parts. The cost estimate counts every group, Run progress shows
+"3 of 5 groups" for each check, and the Checks panel lists the groups. A file counts as not
+reviewed only when its group failed or the spending cap stopped it. Explanations, the diagram
+and PR-Agent still read the whole PR. After
+[alibaba/open-code-review](https://github.com/alibaba/open-code-review) (Apache-2.0).
+
 ## Probing: run a function from the PR
 
 The Probe tab calls one changed function in a sandbox, with arguments you choose, words you
@@ -122,6 +157,35 @@ uv run assay pr-agent status
 
 Then enable "PR-Agent baseline" on the Agents page. It reviews the same masked diff as the
 other agents, without access to GitHub, and adds about $0.01–0.02 per PR.
+
+## Benchmark: AACR-Bench
+
+`assay bench` measures the review against [AACR-Bench](https://huggingface.co/datasets/Alibaba-Aone/aacr-bench)
+(Apache-2.0): PRs on public GitHub repositories with review comments that experts checked.
+It reviews each PR with the normal pipeline, pinned to the commits the comments were written
+against, then a judge model decides which reference comments each finding matches, as the
+dataset's own evaluator does (precision, recall and F1, overall, per language and per agent).
+
+It only ever uses a scratch data folder given with `--data`, and refuses your own
+(`%LOCALAPPDATA%\assay`). Nothing is posted to GitHub. It does use your model usage: every PR
+is a full analysis, and every finding one judge call. Repositories are mirrored in full, so the
+default slice skips repositories over 500 MB on GitHub (`--max-repo-mb`).
+
+```powershell
+$scratch = "D:\scratch\assay-bench"
+uv run assay bench fetch --data $scratch            # the pinned dataset (v2 by default)
+uv run assay bench run --data $scratch --slice small-20 `
+  --languages python,typescript,go,java --max-prs 20 --github-owner rvamsikrishna
+uv run assay bench score --data $scratch --slice small-20
+```
+
+`--github-owner` names whose stored read token reads the public repositories. Model calls go to
+your own Claude Code unless `--source api` is given, using the default model per role
+(`--model ROLE=MODEL` changes one). Repositories whose size GitHub does not report are left
+out unless `--allow-unknown-size` is given. `score` leaves out unanchored findings
+(their quote was not found in the code) unless `--include-unanchored` is given. Both `run` and
+`score` resume where they stopped. Results go to `<scratch>\bench\<slice>\results.json` and
+`report.md`.
 
 ## Live checks with the sandbox
 
