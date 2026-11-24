@@ -120,6 +120,8 @@ export function makeDetail(overrides: Partial<PrDetail> = {}): PrDetail {
       checked_at: null,
       check_error: null,
       intake_at: null,
+      review_note: "",
+      feature: null,
     },
     done_run: {
       id: 1,

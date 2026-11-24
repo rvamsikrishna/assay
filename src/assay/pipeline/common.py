@@ -22,6 +22,7 @@ from assay.db.models import AnalysisRun, KnowledgeNote, PrSnapshot, PullRequest,
 from assay.git.diff_parse import DiffFile, DiffSide
 from assay.git.mirror import Mirror
 from assay.github.urls import PrRef
+from assay.pipeline.feature_context import focus_for, related_digest
 from assay.review.anchor import split_lines
 from assay.review.checklists import read_project_rules
 from assay.services import Services
@@ -144,6 +145,8 @@ def context_pack_for(
     mirror = local_mirror(services, view)
     with services.sessions() as session:
         notes = knowledge_for(session, view.repo_id)
+        focus = focus_for(session, view.pr_id)
+        related = related_digest(session, view.pr_id)
 
     def read_base(path: str) -> bytes | None:
         return mirror.read_file(view.merge_base_sha, path)
@@ -170,6 +173,8 @@ def context_pack_for(
             ci=view.ci,
             linked_issues=view.linked_issues,
             linked_issues_problem=view.linked_issues_problem,
+            review_focus=focus,
+            related_changes=related,
         ),
         max_chars=services.settings.max_context_chars,
         review_only=review_only,

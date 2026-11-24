@@ -61,6 +61,7 @@ from assay.pipeline.common import (
     local_mirror,
     run_effort,
 )
+from assay.pipeline.feature_context import linked_basis, pending_siblings
 from assay.pipeline.grouping import FULL_GROUPS_KEY, GROUPS_KEY, ReviewGroup, ensure_groups
 from assay.pipeline.incremental import Carry, IncrementalPlan, carry_for, earlier_results
 from assay.pipeline.planning import plan_text
@@ -156,11 +157,14 @@ def plan_selection(
     signals: dict[str, Any],
     overrides: dict[str, Any] | None = None,
     linked: int = 0,
+    waiting: int = 0,
 ) -> tuple[list[Selection], list[AgentConfig]]:
     """Decisions made without a model, and the agents left for triage to decide.
 
     `overrides` are the user's choices for this PR ({"add": [...], "remove": [...]}). They win
     over settings, rules and triage, except that security and correctness always run.
+    `linked` counts the other PRs of the feature with a finished analysis, `waiting` those
+    still being analysed: the contract agent waits for them (assay.features).
     """
     added = set((overrides or {}).get("add", []))
     removed = set((overrides or {}).get("remove", []))
@@ -176,7 +180,7 @@ def plan_selection(
         elif not agent.enabled:
             decision = (False, "settings", "disabled in settings", False)
         else:
-            decision = _by_rule(agent, files, signals, linked)
+            decision = _by_rule(agent, files, signals, linked, waiting)
         if decision is None:
             candidates.append(agent)
         else:
@@ -190,21 +194,37 @@ _Decision = tuple[bool, str, str, bool]
 
 
 def _by_rule(
-    agent: AgentConfig, files: list[DiffFile], signals: dict[str, Any], linked: int
+    agent: AgentConfig,
+    files: list[DiffFile],
+    signals: dict[str, Any],
+    linked: int,
+    waiting: int = 0,
 ) -> _Decision | None:
     """A decision from the agent's kind and rules, or None to leave it to triage."""
     if agent.slug == PR_AGENT_SLUG:
         # A second opinion: it runs whenever enabled, but its failure never blocks a verdict.
         return True, "rule", "runs on every PR when enabled", False
     if agent.slug == CONTRACT_SLUG:
-        if linked:
-            return True, "rule", f"linked to {linked} other analysed PR(s)", True
-        return False, "rule", "not linked to another analysed PR", False
+        return _contract_decision(linked, waiting)
     if agent.always_run:
         return True, "rule", "always runs", True
     if reason := rule_reason(agent.rules, files, signals):
         return True, "rule", reason, True
     return None
+
+
+def _contract_decision(linked: int, waiting: int) -> _Decision:
+    if waiting:
+        return (
+            False,
+            "rule",
+            f"waits for {waiting} other PR(s) of the feature to be analysed; a cross-check "
+            "runs it once they are",
+            False,
+        )
+    if linked:
+        return True, "rule", f"linked to {linked} other analysed PR(s)", True
+    return False, "rule", "not linked to another analysed PR", False
 
 
 def triage_payload(
@@ -334,13 +354,15 @@ def stage_triage(services: Services, run_id: int) -> None:
         overrides = dict(pr.agent_overrides) if pr is not None else {}
         only_required = bool(run.config.get("only_required"))
         linked = len(analysed_members(session, run.pr_id))
+        waiting = len(pending_siblings(session, run.pr_id))
+        basis = linked_basis(session, run.pr_id)
         incremental = IncrementalPlan.from_json(run.config.get("incremental"))
         earlier_plan = (
             earlier_selections(session, incremental.baseline_run_id) if incremental else {}
         )
 
     decided, candidates = plan_selection(
-        agents, reviewable_files(view.files), signals, overrides, linked
+        agents, reviewable_files(view.files), signals, overrides, linked, waiting
     )
     if only_required:
         # Chosen at the cost estimate: everything but the required agents is skipped.
@@ -378,6 +400,9 @@ def stage_triage(services: Services, run_id: int) -> None:
             **run.config,
             "selection": [s.to_json() for s in plan],
             "agents": {s.slug: s.version for s in plan if s.run},
+            # The other PRs this run checks the PR against; None while some are still being
+            # analysed, so the feature knows a cross-check is due (assay.features).
+            "linked_basis": None if waiting else basis,
         }
         for selection in plan:
             session.add(

@@ -18,6 +18,7 @@ from assay.chat.conversation import CHAT_JOB, answer
 from assay.db.engine import session_scope
 from assay.db.models import Job, JobStatus
 from assay.db.types import utcnow
+from assay.features import OVERVIEW_JOB, coordinate_run, write_overview
 from assay.intake import take_in
 from assay.pipeline.analysis import ANALYSE_JOB, run_analysis
 from assay.pipeline.drafts import GENERATE_JOB, generate_drafts
@@ -41,9 +42,17 @@ def _check(services: Services, payload: dict[str, Any]) -> None:
 
 
 def _analyse(services: Services, payload: dict[str, Any]) -> None:
-    """Analyse; once done, run the PR's probes again at the new head (assay.probe.service)."""
-    run_analysis(services, int(payload["run_id"]))
-    queue_reruns(services, int(payload["run_id"]))
+    """Analyse; once done, run the PR's probes again at the new head (assay.probe.service).
+
+    Whether it finished or failed, the PR's feature may now need cross-checks or its overview
+    (assay.features).
+    """
+    run_id = int(payload["run_id"])
+    try:
+        run_analysis(services, run_id)
+    finally:
+        coordinate_run(services, run_id)
+    queue_reruns(services, run_id)
 
 
 DEFAULT_HANDLERS: dict[str, Handler] = {
@@ -52,6 +61,7 @@ DEFAULT_HANDLERS: dict[str, Handler] = {
     CHAT_JOB: lambda services, payload: answer(services, int(payload["conversation_id"])),
     TRIAL_JOB: lambda services, payload: run_trial(services, int(payload["trial_id"])),
     CHECK_JOB: _check,
+    OVERVIEW_JOB: lambda services, payload: write_overview(services, int(payload["group_id"])),
     PROBE_RUN_JOB: lambda services, payload: run_probe(services, int(payload["run_id"])),
     PROBE_SUGGEST_JOB: lambda services, payload: suggest(services, int(payload["target_id"])),
     PROBE_INTERPRET_JOB: lambda services, payload: interpret(

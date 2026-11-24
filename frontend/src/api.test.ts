@@ -37,8 +37,18 @@ describe("token handling", () => {
     const [url, init = {}] = fetchMock.mock.calls[0] ?? [""];
     expect(url).toBe("/api/prs");
     expect(init.method).toBe("POST");
-    expect(init.headers).toEqual({ "x-assay-token": "secret-token", "content-type": "application/json" });
-    expect(init.body).toBe(JSON.stringify({ urls: ["https://github.com/o/r/pull/1"] }));
+    expect(init.headers).toEqual({
+      "x-assay-token": "secret-token",
+      "content-type": "application/json",
+    });
+    expect(init.body).toBe(
+      JSON.stringify({
+        urls: ["https://github.com/o/r/pull/1"],
+        note: "",
+        feature: false,
+        feature_name: "",
+      }),
+    );
   });
 
   it("puts the token in the events URL, escaped", () => {

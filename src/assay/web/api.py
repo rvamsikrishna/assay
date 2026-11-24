@@ -36,6 +36,7 @@ from assay.db.models import (
     Job,
     KnowledgeNote,
     MyStatus,
+    PrGroup,
     Priority,
     PrSnapshot,
     PullRequest,
@@ -46,6 +47,7 @@ from assay.db.models import (
 )
 from assay.db.types import utcnow
 from assay.export import export_filename, pr_markdown
+from assay.features import OVERVIEW_JOB, coordinate, feature_detail, list_features, set_details
 from assay.git.diff_parse import DiffFile, DiffSide
 from assay.git.mirror import Mirror, MirrorError
 from assay.github.posting import PostingBlockedError, ReviewPlan, plan_review, post_review
@@ -69,6 +71,7 @@ from assay.pipeline.common import (
     review_snapshot,
 )
 from assay.pipeline.drafts import GENERATE_JOB
+from assay.pipeline.feature_context import NOTE_MAX_CHARS, members_of
 from assay.review.anchor import split_lines
 from assay.review.categories import CATEGORY_SLUGS
 from assay.review.effort import PRESETS as EFFORT_PRESETS
@@ -109,6 +112,20 @@ NotifyDep = Annotated[Callable[[], None], Depends(get_notify)]
 
 class AddPrsBody(BaseModel):
     urls: list[str] = Field(min_length=1, max_length=50)
+    # What you typed besides the links: the reviewers' focus (for the feature, or each PR).
+    note: str = Field(default="", max_length=NOTE_MAX_CHARS)
+    # Review the PRs as one feature (assay.features): they are linked into one change set.
+    feature: bool = False
+    feature_name: str = Field(default="", max_length=200)
+
+
+class FeaturePatchBody(BaseModel):
+    name: str | None = Field(default=None, max_length=200)
+    note: str | None = Field(default=None, max_length=NOTE_MAX_CHARS)
+
+
+class FeatureMembersBody(BaseModel):
+    urls: list[str] = Field(min_length=1, max_length=50)
 
 
 class FindingStateBody(BaseModel):
@@ -123,6 +140,8 @@ class PrPatchBody(BaseModel):
     due_on: date | None = None
     # The whole list; it replaces the PR's tags.
     tags: list[str] | None = Field(default=None, max_length=50)
+    # The reviewers' focus for this PR, used from the next analysis.
+    review_note: str | None = Field(default=None, max_length=NOTE_MAX_CHARS)
 
 
 class NewDraftBody(BaseModel):
@@ -193,24 +212,47 @@ def prs(session: SessionDep) -> list[dict[str, Any]]:
     return list_prs(session)
 
 
-@router.post("/prs")
-def add_prs(
-    body: AddPrsBody, session: SessionDep, services: ServicesDep, notify: NotifyDep
-) -> dict[str, Any]:
-    added, errors = [], []
-    for url in body.urls:
+def _parse_prs(
+    session: Session, services: Services, urls: list[str]
+) -> tuple[list[PullRequest], list[dict[str, str]]]:
+    """The PRs the links name, each once, in order, and the links that are not PRs."""
+    prs: list[PullRequest] = []
+    errors: list[dict[str, str]] = []
+    for url in urls:
         try:
             ref = parse_pr_ref(url)
         except PrUrlError as exc:
             errors.append({"url": url, "error": str(exc)})
             continue
         pr = get_or_create_pr(session, services, ref)
+        if pr not in prs:
+            prs.append(pr)
+    return prs, errors
+
+
+@router.post("/prs")
+def add_prs(
+    body: AddPrsBody, session: SessionDep, services: ServicesDep, notify: NotifyDep
+) -> dict[str, Any]:
+    prs, errors = _parse_prs(session, services, body.urls)
+    note = body.note.strip()
+    feature_id: int | None = None
+    if body.feature and len(prs) >= 2:
+        # Linked before the analyses are queued, so each one knows the others are coming.
+        group = link(session, [pr.id for pr in prs], relation="cross-service", formed_by="manual")
+        set_details(group, name=body.feature_name or None, note=note or None)
+        feature_id = group.id
+    elif note:
+        for pr in prs:
+            pr.review_note = note
+    added = []
+    for pr in prs:
         run = queue_analysis(session, services, pr)
         added.append({"pr_id": pr.id, "run_id": run.id})
     session.commit()
     if added:
         _changed(services, notify)
-    return {"added": added, "errors": errors}
+    return {"added": added, "errors": errors, "feature_id": feature_id}
 
 
 @router.get("/prs/{pr_id}")
@@ -234,6 +276,8 @@ def patch_pr(
             pr.tags = normalise_tags(body.tags)
         except TagError as exc:
             raise HTTPException(422, str(exc)) from exc
+    if body.review_note is not None:
+        pr.review_note = body.review_note.strip()
     session.commit()
     _changed(services)
     return {
@@ -241,6 +285,7 @@ def patch_pr(
         "priority": pr.priority.value,
         "due_on": pr.due_on.isoformat() if pr.due_on else None,
         "tags": pr.tags,
+        "review_note": pr.review_note,
     }
 
 
@@ -855,6 +900,8 @@ def create_group(body: GroupBody, session: SessionDep, services: ServicesDep) ->
         group = link(session, body.pr_ids, relation=body.relation, formed_by=body.formed_by)
     except GroupError as exc:
         raise HTTPException(422, str(exc)) from exc
+    # Linked PRs that are already analysed get their cross-checks now.
+    coordinate(session, services, group)
     session.commit()
     _changed(services)
     return {"id": group.id, "pr_ids": [m.pr_id for m in group.members]}
@@ -863,13 +910,130 @@ def create_group(body: GroupBody, session: SessionDep, services: ServicesDep) ->
 @router.delete("/prs/{pr_id}/group")
 def leave_group(pr_id: int, session: SessionDep, services: ServicesDep) -> dict[str, Any]:
     _get_pr(session, pr_id)
+    group = group_of(session, pr_id)
     try:
         unlink(session, pr_id)
     except GroupError as exc:
         raise HTTPException(409, str(exc)) from exc
+    if group is not None and session.get(PrGroup, group.id) is not None:
+        # The PRs left behind were checked against this one too.
+        coordinate(session, services, group)
     session.commit()
     _changed(services)
     return {"pr_id": pr_id, "grouped": False}
+
+
+# --- features (assay.features) ----------------------------------------------------------------
+
+
+def _get_feature(session: Session, feature_id: int) -> PrGroup:
+    group = session.get(PrGroup, feature_id)
+    if group is None:
+        raise HTTPException(404, "feature not found")
+    return group
+
+
+@router.get("/features")
+def features(session: SessionDep) -> list[dict[str, Any]]:
+    return list_features(session)
+
+
+@router.get("/features/{feature_id}")
+def feature(feature_id: int, session: SessionDep) -> dict[str, Any]:
+    return feature_detail(session, _get_feature(session, feature_id))
+
+
+@router.patch("/features/{feature_id}")
+def patch_feature(
+    feature_id: int, body: FeaturePatchBody, session: SessionDep, services: ServicesDep
+) -> dict[str, Any]:
+    group = _get_feature(session, feature_id)
+    set_details(group, name=body.name, note=body.note)
+    session.commit()
+    _changed(services)
+    return {"id": group.id, "name": group.name, "note": group.note}
+
+
+@router.post("/features/{feature_id}/analyse")
+def analyse_feature(
+    feature_id: int,
+    session: SessionDep,
+    services: ServicesDep,
+    notify: NotifyDep,
+    full: bool = False,
+) -> dict[str, Any]:
+    """Analyse every PR of the feature again: after new commits, or after editing its note."""
+    group = _get_feature(session, feature_id)
+    runs = [
+        queue_analysis(session, services, pr, full=full).id for pr in members_of(session, group)
+    ]
+    session.commit()
+    _changed(services, notify)
+    return {"run_ids": runs}
+
+
+@router.post("/features/{feature_id}/members")
+def add_feature_members(
+    feature_id: int,
+    body: FeatureMembersBody,
+    session: SessionDep,
+    services: ServicesDep,
+    notify: NotifyDep,
+) -> dict[str, Any]:
+    group = _get_feature(session, feature_id)
+    prs, errors = _parse_prs(session, services, body.urls)
+    present = {m.pr_id for m in group.members}
+    new = [pr for pr in prs if pr.id not in present]
+    if new:
+        try:
+            link(
+                session,
+                [next(iter(present)), *[pr.id for pr in new]],
+                relation=group.relation,
+                formed_by=group.formed_by,
+            )
+        except GroupError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        for pr in new:
+            queue_analysis(session, services, pr)
+    session.commit()
+    _changed(services, notify)
+    return {"added": [pr.id for pr in new], "errors": errors}
+
+
+@router.post("/features/{feature_id}/overview")
+def rewrite_overview(
+    feature_id: int, session: SessionDep, services: ServicesDep, notify: NotifyDep
+) -> dict[str, Any]:
+    """Write the overview again now, from each PR's latest finished analysis."""
+    group = _get_feature(session, feature_id)
+    members = members_of(session, group)
+    if not any(latest_run(session, pr.id, done_only=True) for pr in members):
+        raise HTTPException(409, "analyse the PRs before writing the overview")
+    session.add(Job(type=OVERVIEW_JOB, payload={"group_id": group.id}))
+    session.commit()
+    _changed(services, notify)
+    return {"queued": True}
+
+
+@router.post("/features/{feature_id}/review/generate")
+def generate_feature_drafts(
+    feature_id: int, session: SessionDep, services: ServicesDep, notify: NotifyDep
+) -> dict[str, Any]:
+    """Draft review comments for every analysed PR of the feature. Each PR is still previewed
+    and posted on its own page."""
+    group = _get_feature(session, feature_id)
+    queued: list[int] = []
+    for pr in members_of(session, group):
+        run = latest_run(session, pr.id, done_only=True)
+        if run is not None:
+            session.add(Job(type=GENERATE_JOB, payload={"run_id": run.id, "pr_id": pr.id}))
+            queued.append(pr.id)
+    if not queued:
+        raise HTTPException(409, "analyse the PRs before drafting comments")
+    session.commit()
+    _changed(services, notify)
+    return {"pr_ids": queued}
 
 
 class ServiceLinkBody(BaseModel):

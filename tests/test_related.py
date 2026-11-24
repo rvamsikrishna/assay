@@ -275,8 +275,13 @@ class TestCrossRepoChat:
         answer(h.services, conversation_id)
         first, second = h.anthropic.requests[before], h.anthropic.requests[before + 1]
         assert "<related_changes>" in first["system"][1]["text"]
-        # The cached pack is untouched.
-        assert first["system"][0] == h.agent_requests()["security"]["system"][0]
+        # The cached pack is the PR's own, with the linked PR summarised in it (features); the
+        # chat's reading scope stays in a block of its own.
+        pack = first["system"][0]
+        assert pack.get("cache_control") == {"type": "ephemeral"}
+        assert "acme/shop" in pack["text"]
+        assert "## acme/ledger#" in pack["text"]
+        assert "Readable repositories" not in pack["text"]
         result = second["messages"][-1]["content"][0]
         assert "event['total']" in result["content"]
         assert result.get("is_error") is False

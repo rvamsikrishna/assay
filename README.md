@@ -105,6 +105,31 @@ each. It is off until you turn it on. At most five PRs are added per check, draf
 they are ready, PRs already in the app are left alone, and each analysis follows the spending
 limits. You can limit it to a list of repositories.
 
+## A focus note, and features across several PRs
+
+Type anything besides the links in the Analyse box and it becomes a focus note: "check the
+refund flow stays idempotent". Every reviewer, the verifier and chat read it with the
+repository instructions. Change it later on the PR page under "Focus for the reviewers"; it
+applies from the next analysis.
+
+With two or more links, tick "Review as one feature" (and give it a name if you like) to review
+them together, for a change split across services or stacked branches. The PRs are linked, the
+note goes to the whole feature, and the feature page opens:
+
+- Each PR is still analysed on its own, but every reviewer also gets a summary of the other
+  PRs (their summaries, changed files, and the diffs of files that look like interfaces:
+  routes, schemas, types, events, clients). The contract check, which compares the PRs with
+  each other, waits until all of them are analysed. When any PR changes later, the others get
+  a cross-check: only the contract check runs again; everything else is kept.
+- Once every PR is analysed and cross-checked, the model writes an overview: what the feature
+  does end to end, the order to merge and deploy the PRs, the flow across services, and risks
+  between the PRs.
+- The feature page lists the PRs, the mismatches found between them, and every PR's draft
+  comments, which you can edit and pick there. Each PR is still previewed and posted as its own
+  review from its own page; nothing is posted from the feature page.
+- On the dashboard a feature is one row with its PRs under it (the highest risk, the worst
+  verdict, the totals). Linking PRs from the Related changes card makes a feature too.
+
 ## Language checklists and repository rules
 
 Reviewers get a short checklist for each kind of file in the PR (70 in all: Python, SQL,

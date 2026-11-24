@@ -157,9 +157,10 @@ test.describe.serial("review a pull request end to end", () => {
     await expect(apiFile.locator("table.split")).toBeVisible();
     await page.getByRole("button", { name: "Unified" }).click();
 
-    // Select new lines 10-11 and write a comment.
-    await apiFile.locator("#L-RIGHT-10-api\\.py").click();
-    await apiFile.locator("#L-RIGHT-11-api\\.py").click({ modifiers: ["Shift"] });
+    // Select new lines 9-10 and write a comment. (Line 11 gets the contract finding once the PR
+    // is linked to the ledger's, and a comment on a finding's lines is not a miss.)
+    await apiFile.locator("#L-RIGHT-9-api\\.py").click();
+    await apiFile.locator("#L-RIGHT-10-api\\.py").click({ modifiers: ["Shift"] });
     await page.getByLabel("New comment").fill("Should count_orders be cached?");
     // A heading makes it count as a miss for the agents that cover it.
     await page.getByLabel("Heading").selectOption("performance");
@@ -331,12 +332,12 @@ test.describe.serial("review a pull request end to end", () => {
     expect(comments.map((c) => [c.path, c.line, c.side])).toEqual([
       ["api.py", 5, "RIGHT"],
       ["api.py", 6, "RIGHT"],
-      ["api.py", 11, "RIGHT"],
+      ["api.py", 10, "RIGHT"],
     ]);
     expect(comments.find((c) => c.line === 6)?.body).toContain("```suggestion\n");
     // Each comment from a finding opens with severity and heading badges.
     expect(comments.find((c) => c.line === 6)?.body).toMatch(/^!\[\w+: [^\]]+\]\(https:\/\/img\.shields\.io\/badge\//);
-    expect(comments.find((c) => c.line === 11)).toMatchObject({ start_line: 10 });
+    expect(comments.find((c) => c.line === 10)).toMatchObject({ start_line: 9 });
 
     // Every GitHub read used the read-only token.
     const reads = (await githubRequests(page)).filter((r) => r.method === "GET");
@@ -640,6 +641,39 @@ test.describe.serial("review a pull request end to end", () => {
     await expect(labs).toContainText("scopes: gist, read:org, repo");
     // The token never reaches the page.
     expect(await page.content()).not.toContain("gho_");
+  });
+
+  test("reviews the linked PRs as one feature, with a focus note", async ({ page }) => {
+    await page.goto("/");
+    await page
+      .getByLabel("Pull request URLs")
+      .fill(`${PR_URL}\nhttps://github.com/acme/ledger/pull/9\nCheck the order total stays in cents end to end.`);
+    const summary = page.getByLabel("What will be analysed");
+    await expect(summary).toContainText("2 pull requests");
+    await expect(summary).toContainText("Focus: Check the order total stays in cents end to end.");
+    await page.getByLabel("Review as one feature").check();
+    await page.getByLabel("Feature name").fill("Order totals in cents");
+    await page.getByRole("button", { name: "Analyse feature" }).click();
+
+    await expect(page).toHaveURL(/\/features\/\d+$/);
+    await expect(page.getByRole("heading", { name: "Order totals in cents" })).toBeVisible();
+    await expect(page.getByLabel("Focus note")).toHaveValue("Check the order total stays in cents end to end.");
+    // Once both are analysed and cross-checked, the model writes the overview.
+    await expect(page.getByText("The shop renames the order total; the ledger reads it.")).toBeVisible();
+    await expect(page.getByText("— The consumer must accept the new field first.")).toBeVisible();
+    await expect(page.getByRole("region", { name: /Between the PRs/ })).toBeVisible();
+    await page.screenshot({ path: "test-results/feature-page.png", fullPage: true });
+
+    // The list shows the two PRs under the feature, and the PR page links back to it.
+    await page.getByRole("link", { name: "Pull requests" }).first().click();
+    const feature = page.locator(".feature-row");
+    await expect(feature.getByRole("link", { name: "Order totals in cents" })).toBeVisible();
+    // The shop PR was reviewed earlier, so the "To review" filter leaves only the ledger's.
+    await expect(page.locator(".is-feature-member")).toHaveCount(1);
+    await expect(feature).toContainText("1 more hidden by filters");
+    await page.screenshot({ path: "test-results/feature-list.png", fullPage: true });
+    await page.getByRole("row", { name: /acme\/ledger#9/ }).locator(".pr-link").click();
+    await expect(page.getByRole("link", { name: /Order totals in cents \(2 PRs\)/ })).toBeVisible();
   });
 
   test("refuses API calls without the session token or from another origin", async ({ page }) => {

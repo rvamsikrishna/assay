@@ -5,7 +5,9 @@ import { RiskBadge, RunState, SeverityCounts, VerdictBadge } from "../components
 import { Icon, type IconName } from "../components/Icon";
 import { DueDate, PriorityBadge } from "../components/Priority";
 import { TagPill } from "../components/Tags";
+import { featureStatus, featureTotals, groupRows, loadClosed, saveClosed, type ListRow } from "../lib/features";
 import { errorMessage, SEVERITY_ORDER } from "../lib/format";
+import { splitPaste } from "../lib/paste";
 import { navigate, useResource } from "../lib/hooks";
 import { useKeys } from "../lib/keys";
 import { settingsPath } from "../lib/settingsTabs";
@@ -85,6 +87,197 @@ function StatusCell({ pr, onChanged }: { pr: PrSummary; onChanged: () => void })
   );
 }
 
+interface PrRowProps {
+  pr: PrSummary;
+  inFeature: boolean;
+  selected: boolean;
+  today: string;
+  onTag: (tag: string) => void;
+  onRetry: (pr: PrSummary) => void;
+  onChanged: () => void;
+}
+
+/** One PR in the list; inside an open feature it is indented under the feature's row. */
+function PrRow({ pr, inFeature, selected, today, onTag, onRetry, onChanged }: PrRowProps) {
+  return (
+    <tr
+      aria-selected={selected ? true : undefined}
+      className={
+        [pr.run?.status === "waiting" ? "is-waiting" : "", inFeature ? "is-feature-member" : ""]
+          .filter(Boolean)
+          .join(" ") || undefined
+      }
+    >
+      <td className="col-risk">
+        <RiskBadge score={pr.risk_score} />
+      </td>
+      <td>
+        <div className="stack pr-cell">
+          <a href={`/prs/${pr.id}`} className="pr-link" onClick={open(pr)}>
+            {pr.title || "(not fetched yet)"}
+          </a>
+          <span className="row wrap xs muted">
+            <a
+              className="row mono pr-external"
+              href={pr.url}
+              target="_blank"
+              rel="noopener noreferrer"
+              title="Open on GitHub"
+            >
+              {pr.repo}#{pr.number}
+              <Icon name="external" size="sm" />
+            </a>
+            {pr.author && <span>· {pr.author}</span>}
+            {pr.ci_status === "failure" && <span className="state-error">· CI failing</span>}
+            {pr.state !== "open" && <span className="tag">{pr.state}</span>}
+            {pr.intake_at && (
+              <span className="tag" title="Added automatically: your review was requested">
+                review requested
+              </span>
+            )}
+            {pr.update && (
+              <span
+                className="tag tag-info"
+                title={`${pr.update.file_count} file(s) in the PR change differently since the analysis`}
+              >
+                <Icon name="commit" size="sm" />
+                {updateLabel(pr.update)}
+              </span>
+            )}
+            {pr.check_error && (
+              <span className="tag tag-warn" title={pr.check_error}>
+                check failed
+              </span>
+            )}
+          </span>
+          {pr.tags.length > 0 && (
+            <span className="row wrap tag-row">
+              {pr.tags.map((t) => (
+                <TagPill
+                  key={t}
+                  tag={t}
+                  title={`Show only PRs tagged ${t}`}
+                  onClick={() => {
+                    onTag(t);
+                  }}
+                />
+              ))}
+            </span>
+          )}
+          {pr.run?.status === "failed" && (
+            <div className="row wrap small">
+              <span className="state-error">{pr.run.error}</span>
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => {
+                  onRetry(pr);
+                }}
+              >
+                Retry
+              </button>
+            </div>
+          )}
+        </div>
+      </td>
+      <td>
+        <div className="stack priority-cell">
+          <PriorityBadge priority={pr.priority} />
+          <DueDate dueOn={pr.due_on} today={today} />
+        </div>
+      </td>
+      <td>
+        <RunState
+          status={pr.run?.status}
+          stage={pr.run?.stage}
+          stages={pr.run?.stages}
+          progress={pr.run?.progress}
+          job={pr.job}
+          queuePosition={pr.queue_position}
+        />
+      </td>
+      <td>
+        <VerdictBadge verdict={pr.verdict} />
+      </td>
+      <td>
+        <SeverityCounts counts={pr.severity_counts} href={(s) => `/prs/${pr.id}?severity=${s}`} />
+      </td>
+      <td className="mono xs">
+        <span className="state-ok">+{pr.additions}</span> <span className="state-error">−{pr.deletions}</span>
+      </td>
+      <td>
+        <StatusCell pr={pr} onChanged={onChanged} />
+      </td>
+    </tr>
+  );
+}
+
+/** A feature: its PRs together, with the worst verdict, the highest risk and the totals. */
+function FeatureRow({
+  row,
+  selected,
+  onToggle,
+}: {
+  row: Extract<ListRow, { kind: "feature" }>;
+  selected: boolean;
+  onToggle: () => void;
+}) {
+  const totals = featureTotals(row.prs);
+  const href = `/features/${row.feature.id}`;
+  const hidden = row.feature.member_count - row.prs.length;
+  return (
+    <tr className="feature-row" aria-selected={selected ? true : undefined}>
+      <td className="col-risk">
+        <RiskBadge score={totals.risk} />
+      </td>
+      <td>
+        <div className="stack pr-cell">
+          <span className="row feature-title">
+            <button
+              type="button"
+              className="btn btn-quiet btn-icon feature-toggle"
+              aria-expanded={row.expanded}
+              aria-label={`${row.expanded ? "Hide" : "List"} the pull requests of ${row.feature.label}`}
+              onClick={onToggle}
+            >
+              <Icon name={row.expanded ? "chevron-down" : "chevron-right"} size="sm" />
+            </button>
+            <span className="tag tag-feature">Feature</span>
+            <a
+              href={href}
+              className="pr-link"
+              onClick={(e) => {
+                e.preventDefault();
+                navigate(href);
+              }}
+            >
+              {row.feature.label}
+            </a>
+          </span>
+          <span className="xs muted">
+            {row.expanded
+              ? `${row.prs.length} PR${row.prs.length === 1 ? "" : "s"}`
+              : row.prs.map((pr) => `${pr.repo}#${pr.number}`).join(" · ")}
+            {hidden > 0 ? ` · ${hidden} more hidden by filters` : ""}
+          </span>
+        </div>
+      </td>
+      <td />
+      <td className="small sub">{featureStatus(totals, row.prs.length)}</td>
+      <td>
+        <VerdictBadge verdict={totals.verdict} />
+      </td>
+      <td>
+        <SeverityCounts counts={totals.severity} href={() => href} />
+      </td>
+      <td className="mono xs">
+        <span className="state-ok">+{totals.additions}</span> <span className="state-error">−{totals.deletions}</span>
+      </td>
+      <td />
+    </tr>
+  );
+}
+
 const POLL_CHOICES = [0, 5, 15, 30, 60] as const;
 
 const SORT_LABEL: Record<SortKey, string> = {
@@ -160,25 +353,36 @@ function UpdateChecks({ prs, version }: { prs: PrSummary[]; version: number }) {
   );
 }
 
-/** The paste field: PR links or owner/repo#123, several at once. */
+/**
+ * The paste field: PR links or owner/repo#123, several at once, with anything else you type as
+ * the reviewers' focus. Two or more PRs can be reviewed as one feature.
+ */
 function AddPrs({ onAdded, large = false }: { onAdded: () => void; large?: boolean }) {
   const [text, setText] = useState("");
+  const [asFeature, setAsFeature] = useState(false);
+  const [featureName, setFeatureName] = useState("");
   const [busy, setBusy] = useState(false);
   const [errors, setErrors] = useState<string[]>([]);
+  const pasted = splitPaste(text);
+  const feature = asFeature && pasted.links.length >= 2;
 
   const add = async (): Promise<void> => {
-    const urls = text
-      .split(/\s+/)
-      .map((u) => u.trim())
-      .filter(Boolean);
-    if (urls.length === 0) return;
+    if (pasted.links.length === 0) {
+      if (text.trim()) setErrors(["No pull request link found. Paste a github.com PR link or owner/repo#123."]);
+      return;
+    }
     setBusy(true);
     setErrors([]);
     try {
-      const result = await api.addPrs(urls);
+      const result = await api.addPrs(pasted.links, { note: pasted.note, feature, featureName });
       setErrors(result.errors.map((e) => `${e.url}: ${e.error}`));
-      if (result.errors.length === 0) setText("");
+      if (result.errors.length === 0) {
+        setText("");
+        setFeatureName("");
+        setAsFeature(false);
+      }
       onAdded();
+      if (result.feature_id !== null) navigate(`/features/${result.feature_id}`);
     } catch (err: unknown) {
       setErrors([errorMessage(err)]);
     } finally {
@@ -186,38 +390,78 @@ function AddPrs({ onAdded, large = false }: { onAdded: () => void; large?: boole
     }
   };
 
+  const lines = Math.min(6, text.split("\n").length);
   return (
     <div className="stack add-prs">
       <form
-        className={large ? "row add-prs-form is-large" : "card row add-prs-form"}
+        className={large ? "stack add-prs-form is-large" : "card stack add-prs-form"}
         onSubmit={(e) => {
           e.preventDefault();
           void add();
         }}
       >
-        <textarea
-          className="input paste"
-          aria-label="Pull request URLs"
-          placeholder={
-            large
-              ? "https://github.com/owner/repo/pull/123"
-              : "Paste PR links or owner/repo#123 — several at once, separated by spaces or new lines"
-          }
-          value={text}
-          rows={1}
-          onChange={(e) => {
-            setText(e.target.value);
-          }}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" && !e.shiftKey) {
-              e.preventDefault();
-              void add();
+        <div className="row add-prs-row">
+          <textarea
+            className="input paste"
+            aria-label="Pull request URLs"
+            placeholder={
+              large
+                ? "https://github.com/owner/repo/pull/123"
+                : "Paste PR links or owner/repo#123, several at once. Add a note on what to focus on; Shift+Enter for a new line."
             }
-          }}
-        />
-        <button type="submit" className="btn btn-primary btn-lg" disabled={busy || !text.trim()}>
-          Analyse
-        </button>
+            value={text}
+            rows={lines}
+            onChange={(e) => {
+              setText(e.target.value);
+            }}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && !e.shiftKey) {
+                e.preventDefault();
+                void add();
+              }
+            }}
+          />
+          <button type="submit" className="btn btn-primary btn-lg" disabled={busy || !text.trim()}>
+            {feature ? "Analyse feature" : "Analyse"}
+          </button>
+        </div>
+        {(pasted.note || pasted.links.length >= 2) && (
+          <div className="row wrap small paste-summary" aria-label="What will be analysed">
+            <span className="sub">
+              {pasted.links.length === 1 ? "1 pull request" : `${pasted.links.length} pull requests`}
+            </span>
+            {pasted.note && (
+              <span className="paste-note" title={pasted.note}>
+                <Icon name="eye" size="sm" />
+                Focus: {pasted.note.length > 90 ? `${pasted.note.slice(0, 90)}…` : pasted.note}
+              </span>
+            )}
+            {pasted.links.length >= 2 && (
+              <label className="check">
+                <input
+                  type="checkbox"
+                  checked={asFeature}
+                  onChange={(e) => {
+                    setAsFeature(e.target.checked);
+                  }}
+                />
+                Review as one feature
+              </label>
+            )}
+            {feature && (
+              <input
+                className="input input-sm feature-name"
+                aria-label="Feature name"
+                placeholder="Feature name (optional)"
+                maxLength={200}
+                value={featureName}
+                onChange={(e) => {
+                  setFeatureName(e.target.value);
+                }}
+              />
+            )}
+          </div>
+        )}
       </form>
       {errors.length > 0 && (
         <ul className="notice notice-error error-list" role="alert">
@@ -287,20 +531,30 @@ export function Dashboard({ version }: { version: number }) {
   const tags = allTags(all.map((pr) => pr.tags));
   const owners = ownerCounts(all, filters);
   const rows = visiblePrs(all, filters, sort);
+  const [closed, setClosed] = useState<Set<number>>(() => loadClosed());
+  const listRows = groupRows(rows, closed);
+  const toggle = (id: number): void => {
+    const next = new Set(closed);
+    if (!next.delete(id)) next.add(id);
+    setClosed(next);
+    saveClosed(next);
+  };
   const nextUp = visiblePrs(all, { ...DEFAULT_FILTERS }, "risk").find(
     (pr) => pr.risk_score !== null && pr.run?.status === "done",
   );
 
   useKeys({
     j: () => {
-      setCursor((c) => Math.min(rows.length - 1, c + 1));
+      setCursor((c) => Math.min(listRows.length - 1, c + 1));
     },
     k: () => {
       setCursor((c) => Math.max(0, c - 1));
     },
     Enter: () => {
-      const target = rows[cursor] ?? nextUp;
-      if (target) navigate(`/prs/${target.id}`);
+      const row = listRows[cursor];
+      if (row?.kind === "feature") navigate(`/features/${row.feature.id}`);
+      else if (row) navigate(`/prs/${row.pr.id}`);
+      else if (nextUp) navigate(`/prs/${nextUp.id}`);
     },
   });
 
@@ -368,7 +622,9 @@ export function Dashboard({ version }: { version: number }) {
         <UpdateChecks prs={all} version={version} />
       </div>
 
-      <AddPrs onAdded={prs.reload} />
+      {/* Only once the list has loaded: an empty list swaps in the empty state's own box, and
+          anything typed here before that would be lost. */}
+      {(prs.data !== null || prs.error !== null) && <AddPrs onAdded={prs.reload} />}
       {errors.length > 0 && (
         <p className="notice notice-error" role="alert">
           {errors.join(" ")}
@@ -509,114 +765,31 @@ export function Dashboard({ version }: { version: number }) {
               </tr>
             </thead>
             <tbody>
-              {rows.map((pr, index) => (
-                <tr
-                  key={pr.id}
-                  aria-selected={index === cursor ? true : undefined}
-                  className={pr.run?.status === "waiting" ? "is-waiting" : undefined}
-                >
-                  <td className="col-risk">
-                    <RiskBadge score={pr.risk_score} />
-                  </td>
-                  <td>
-                    <div className="stack pr-cell">
-                      <a href={`/prs/${pr.id}`} className="pr-link" onClick={open(pr)}>
-                        {pr.title || "(not fetched yet)"}
-                      </a>
-                      <span className="row wrap xs muted">
-                        <a
-                          className="row mono pr-external"
-                          href={pr.url}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          title="Open on GitHub"
-                        >
-                          {pr.repo}#{pr.number}
-                          <Icon name="external" size="sm" />
-                        </a>
-                        {pr.author && <span>· {pr.author}</span>}
-                        {pr.ci_status === "failure" && <span className="state-error">· CI failing</span>}
-                        {pr.state !== "open" && <span className="tag">{pr.state}</span>}
-                        {pr.intake_at && (
-                          <span className="tag" title="Added automatically: your review was requested">
-                            review requested
-                          </span>
-                        )}
-                        {pr.update && (
-                          <span
-                            className="tag tag-info"
-                            title={`${pr.update.file_count} file(s) in the PR change differently since the analysis`}
-                          >
-                            <Icon name="commit" size="sm" />
-                            {updateLabel(pr.update)}
-                          </span>
-                        )}
-                        {pr.check_error && (
-                          <span className="tag tag-warn" title={pr.check_error}>
-                            check failed
-                          </span>
-                        )}
-                      </span>
-                      {pr.tags.length > 0 && (
-                        <span className="row wrap tag-row">
-                          {pr.tags.map((t) => (
-                            <TagPill
-                              key={t}
-                              tag={t}
-                              title={`Show only PRs tagged ${t}`}
-                              onClick={() => {
-                                update({ tag: t });
-                              }}
-                            />
-                          ))}
-                        </span>
-                      )}
-                      {pr.run?.status === "failed" && (
-                        <div className="row wrap small">
-                          <span className="state-error">{pr.run.error}</span>
-                          <button
-                            type="button"
-                            className="btn btn-sm"
-                            onClick={() => {
-                              retry(pr);
-                            }}
-                          >
-                            Retry
-                          </button>
-                        </div>
-                      )}
-                    </div>
-                  </td>
-                  <td>
-                    <div className="stack priority-cell">
-                      <PriorityBadge priority={pr.priority} />
-                      <DueDate dueOn={pr.due_on} today={today} />
-                    </div>
-                  </td>
-                  <td>
-                    <RunState
-                      status={pr.run?.status}
-                      stage={pr.run?.stage}
-                      stages={pr.run?.stages}
-                      progress={pr.run?.progress}
-                      job={pr.job}
-                      queuePosition={pr.queue_position}
-                    />
-                  </td>
-                  <td>
-                    <VerdictBadge verdict={pr.verdict} />
-                  </td>
-                  <td>
-                    <SeverityCounts counts={pr.severity_counts} href={(s) => `/prs/${pr.id}?severity=${s}`} />
-                  </td>
-                  <td className="mono xs">
-                    <span className="state-ok">+{pr.additions}</span> <span className="state-error">−{pr.deletions}</span>
-                  </td>
-                  <td>
-                    <StatusCell pr={pr} onChanged={prs.reload} />
-                  </td>
-                </tr>
-              ))}
+              {listRows.map((row, index) =>
+                row.kind === "feature" ? (
+                  <FeatureRow
+                    key={`feature-${row.feature.id}`}
+                    row={row}
+                    selected={index === cursor}
+                    onToggle={() => {
+                      toggle(row.feature.id);
+                    }}
+                  />
+                ) : (
+                  <PrRow
+                    key={row.pr.id}
+                    pr={row.pr}
+                    inFeature={row.inFeature}
+                    selected={index === cursor}
+                    today={today}
+                    onTag={(t) => {
+                      update({ tag: t });
+                    }}
+                    onRetry={retry}
+                    onChanged={prs.reload}
+                  />
+                ),
+              )}
             </tbody>
           </table>
         </div>

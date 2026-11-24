@@ -129,6 +129,16 @@ export function Related({ prId, repo, version }: Props) {
             {data.group.relation === "stacked" ? "Stacked PRs" : "One change across services"}. Chat on this PR can read the
             other repositories.
           </p>
+          <a
+            className="small"
+            href={`/features/${data.group.id}`}
+            onClick={(e) => {
+              e.preventDefault();
+              if (data.group) navigate(`/features/${data.group.id}`);
+            }}
+          >
+            Review the feature as a whole
+          </a>
           <ul>
             {data.group.members.map((member) => (
               <li key={member.id}>

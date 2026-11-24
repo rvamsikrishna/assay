@@ -566,7 +566,11 @@ pre.code { margin: 0; padding: var(--sp-4) var(--sp-5); border: 1px solid var(--
 .dashboard { gap: var(--sp-7); }
 .update-checks { gap: var(--sp-5); }
 .add-prs { gap: var(--sp-4); }
-.add-prs-form { gap: var(--sp-5); padding: var(--sp-5); align-items: flex-start; }
+.add-prs-form { gap: var(--sp-4); padding: var(--sp-5); }
+.add-prs-row { gap: var(--sp-5); align-items: flex-start; }
+.paste-summary { gap: var(--sp-5); padding: 0 var(--sp-2); }
+.paste-note { display: inline-flex; align-items: center; gap: var(--sp-2); min-width: 0; max-width: 100%; color: var(--text-2); overflow-wrap: anywhere; }
+.feature-name { flex: 0 1 240px; }
 .add-prs-form .paste { flex: 1 1 auto; min-height: 40px; padding: 9px var(--sp-5); border-color: transparent; background: var(--surface-2); resize: none; field-sizing: content; max-height: 160px; }
 .add-prs-form .paste:focus { border-color: var(--focus); background: var(--surface); }
 .add-prs-form.is-large { width: 100%; max-width: 480px; padding: 0; }
@@ -591,6 +595,13 @@ pre.code { margin: 0; padding: var(--sp-4) var(--sp-5); border: 1px solid var(--
 .col-risk { width: 64px; }
 .sort-button { color: inherit; font-weight: 600; }
 .table tbody tr.is-waiting { background: var(--warn-weak); }
+.table tbody tr.feature-row { background: var(--surface-2); }
+.table tbody tr.feature-row:hover { background: var(--accent-weak); }
+.table tbody tr.is-feature-member > td:nth-child(2) { padding-left: var(--sp-10); }
+.table tbody tr.is-feature-member > td:first-child { box-shadow: inset 3px 0 0 var(--accent-weak); }
+.feature-title { gap: var(--sp-3); align-items: center; }
+.feature-toggle { min-height: 24px; height: 24px; width: 24px; padding: 0; justify-content: center; }
+.tag-feature { background: var(--accent-weak); color: var(--accent); }
 .counts { gap: var(--sp-2); }
 .empty-state { max-width: 720px; margin: var(--sp-10) auto; padding: var(--sp-11) var(--sp-10); display: flex; flex-direction: column; align-items: center; gap: var(--sp-6); text-align: center; }
 .empty-state h1 { font-size: var(--fs-20); }
@@ -1069,3 +1080,33 @@ details.run-progress > summary .run-progress-meta, details.run-progress > summar
 }
 @keyframes assay-pulse { 50% { opacity: .35; } }
 .running-now { display: flex; align-items: center; gap: var(--sp-3); margin-top: var(--sp-2); }
+
+/* Features: several PRs reviewed as one change. */
+.crumb-feature { gap: var(--sp-3); align-items: center; }
+.focus-note > summary { cursor: pointer; list-style: none; gap: var(--sp-3); color: var(--text-2); }
+.focus-note > summary::-webkit-details-marker { display: none; }
+.focus-note[open] .disclosure-icon { transform: rotate(90deg); }
+.focus-note .card { margin-top: var(--sp-4); gap: var(--sp-4); }
+.feature-layout { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: var(--sp-8); align-items: start; }
+.feature-main, .feature-side { gap: var(--sp-8); min-width: 0; }
+.feature-side { position: sticky; top: var(--sp-8); }
+.feature-details, .feature-overview { gap: var(--sp-5); }
+.feature-card-head { justify-content: space-between; gap: var(--sp-5); }
+.feature-members { gap: var(--sp-5); list-style: none; margin: 0; padding: 0; }
+.feature-member { display: flex; flex-direction: column; gap: var(--sp-4); padding: var(--sp-6); }
+.feature-member-head { gap: var(--sp-5); align-items: center; }
+.feature-member-summary p { margin: 0; }
+.feature-add { gap: var(--sp-4); }
+.feature-order, .feature-flow, .feature-risks { margin: 0; padding-left: var(--sp-8); display: flex; flex-direction: column; gap: var(--sp-3); }
+.feature-flow li { display: list-item; }
+.feature-flow .icon { vertical-align: middle; margin: 0 var(--sp-2); }
+.cross-findings { list-style: none; margin: 0; padding: 0; gap: var(--sp-6); }
+.cross-finding { display: flex; flex-direction: column; gap: var(--sp-3); }
+.feature-drafts-pr { gap: var(--sp-4); padding-top: var(--sp-5); border-top: 1px solid var(--border); }
+.feature-drafts-pr h3 { margin: 0; font-size: var(--fs-13); }
+.feature-drafts-pr ul { list-style: none; margin: 0; padding: 0; gap: var(--sp-5); }
+.feature-draft { gap: var(--sp-3); }
+@media (max-width: 900px) {
+  .feature-layout { grid-template-columns: minmax(0, 1fr); }
+  .feature-side { position: static; order: -1; }
+}

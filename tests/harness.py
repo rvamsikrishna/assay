@@ -296,6 +296,29 @@ def probe_interpretation() -> dict[str, Any]:
     }
 
 
+def feature_overview() -> dict[str, Any]:
+    """The overview of the shop and ledger PRs, with one PR label the feature does not have."""
+    return {
+        "summary": "The shop renames the order total; the ledger reads it.",
+        "order": [
+            {"pr": "acme/ledger#9", "reason": "The consumer must accept the new field first."},
+            {"pr": "acme/shop#1", "reason": "Then the producer can send it."},
+            {"pr": "acme/invented#3", "reason": "Not in the feature."},
+        ],
+        "flow": [
+            {"from_repo": "acme/shop", "to_repo": "acme/ledger", "what": "order.created event"},
+            {"from_repo": "acme/shop", "to_repo": "acme/ledger", "what": "  "},
+        ],
+        "risks": [
+            {
+                "text": "The ledger reads a field the shop no longer sends.",
+                "prs": ["acme/shop#1", "x#1"],
+            },
+            {"text": " ", "prs": []},
+        ],
+    }
+
+
 def agent_slug(body: dict[str, Any]) -> str | None:
     """The specialist agent a request is for, from its role block, or None."""
     for block in body.get("system", [])[1:]:
@@ -354,6 +377,8 @@ class Scenario:
     max_context_chars: int = 400_000
     # The small model's grouping of files (pipeline.grouping); by default, one group per folder.
     grouping_reply: Reply | None = None
+    # The feature overview (assay.features); by default feature_overview() below.
+    overview_reply: Reply | None = None
 
 
 class Harness:
@@ -442,7 +467,7 @@ class Harness:
         if "groups" in properties:
             return self.scenario.merge_reply or self.merge(body)
         if "risks" in properties:
-            return self.scenario.plan_reply or self.plan(body)
+            return self.risks_reply(body, properties)
         if "comments" in properties:
             if self.scenario.writer_reply is not None:
                 return self.scenario.writer_reply
@@ -502,6 +527,12 @@ class Harness:
                 cache_read=5000,
             )
         return self.small_reply(body, properties)
+
+    def risks_reply(self, body: dict[str, Any], properties: dict[str, Any]) -> Reply:
+        """The two answers with risks: a feature's overview (it has a flow) or a review plan."""
+        if "flow" in properties:
+            return self.scenario.overview_reply or Reply.json(feature_overview())
+        return self.scenario.plan_reply or self.plan(body)
 
     def small_reply(self, body: dict[str, Any], properties: dict[str, Any]) -> Reply:
         if "status" in properties:

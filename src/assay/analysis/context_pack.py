@@ -184,7 +184,11 @@ def _sort_files(
 
 
 def _trusted_sections(
-    repo_instructions: str, notes: list[str], rules: list[Convention], guidance: Guidance
+    repo_instructions: str,
+    notes: list[str],
+    rules: list[Convention],
+    guidance: Guidance,
+    focus: str = "",
 ) -> list[str]:
     """What the reviewer wrote, the checklists, then what the repository enforces: first,
     before PR data. The project's rule file is repository content, so it goes with the
@@ -196,6 +200,8 @@ def _trusted_sections(
             repo_instructions.strip(),
             "</reviewer_instructions>",
         ]
+    if focus.strip():
+        sections += ["<review_focus>", focus.strip(), "</review_focus>"]
     if notes:
         sections += ["<team_knowledge>", *(f"- {note}" for note in notes), "</team_knowledge>"]
     if guidance.checklists:
@@ -253,6 +259,10 @@ class PackExtras:
     ci: dict[str, Any] | None = None
     linked_issues: list[dict[str, Any]] = field(default_factory=list)
     linked_issues_problem: str | None = None
+    # What the reviewer asked to focus on for this PR and its feature (trusted).
+    review_focus: str = ""
+    # The other PRs of the same feature, summarised (assay.features.related_digest): data.
+    related_changes: str = ""
 
 
 def build_context_pack(
@@ -323,7 +333,7 @@ def build_context_pack(
         extras.project_rules,
         use_checklists=extras.checklists,
     )
-    sections = _trusted_sections(repo_instructions, notes, rules, guidance)
+    sections = _trusted_sections(repo_instructions, notes, rules, guidance, extras.review_focus)
     sections += [
         "<pull_request>",
         f"Repository: {pr.repo_full_name}",
@@ -334,6 +344,8 @@ def build_context_pack(
         pr.body.strip() or "(empty)",
         "</pull_request>",
     ]
+    if extras.related_changes.strip():
+        sections += ["<related_changes>", extras.related_changes.strip(), "</related_changes>"]
     sections += [
         section
         for section in (

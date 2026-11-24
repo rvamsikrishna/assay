@@ -229,6 +229,9 @@ class PullRequest(Base):
     review_body: Mapped[str] = mapped_column(Text, default="")
     # Agents the user added to or removed from this PR's analyses: {"add": [...], "remove": [...]}.
     agent_overrides: Mapped[dict[str, Any]] = mapped_column(default=dict, server_default="{}")
+    # What you asked the reviewers to focus on for this PR, typed with its link. Trusted text:
+    # it goes into the reviewers' prompts with the repository instructions.
+    review_note: Mapped[str] = mapped_column(Text, default="", server_default="")
     # Change tracking (assay.updates). `head_sha` above is the head the last ingest read; the
     # poller records the head GitHub reports now, and what changed since that ingest.
     remote_head_sha: Mapped[str | None] = mapped_column(String(64))
@@ -516,6 +519,11 @@ class PrGroup(Base):
     relation: Mapped[str] = mapped_column(String(32), default="cross-service")
     # "suggested" when confirmed from a suggestion, "manual" otherwise
     formed_by: Mapped[str] = mapped_column(String(16), default="manual")
+    # What you asked the reviewers to focus on across the feature; trusted, like review_note.
+    note: Mapped[str] = mapped_column(Text, default="", server_default="")
+    # The feature overview written by the model once every PR is analysed (assay.features):
+    # {"basis": [run ids], "summary", "order", "flow", "risks", "error", "written_at"}.
+    overview: Mapped[dict[str, Any]] = mapped_column(default=dict, server_default="{}")
     created_at: Mapped[datetime] = mapped_column(default=utcnow)
 
     members: Mapped[list[PrGroupMember]] = relationship(

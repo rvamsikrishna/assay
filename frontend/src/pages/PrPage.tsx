@@ -7,6 +7,7 @@ import { RiskBadge, RunState, VerdictBadge } from "../components/Badges";
 import { DiffView, type DiffFocus } from "../components/DiffView";
 import { EstimatePrompt } from "../components/EstimatePrompt";
 import { ExportButtons } from "../components/ExportButtons";
+import { FocusNote } from "../components/FocusNote";
 import { Icon } from "../components/Icon";
 import { Markdown } from "../components/Markdown";
 import { Overview } from "../components/Overview";
@@ -65,18 +66,32 @@ function severityParam(): Severity | null {
   return (SEVERITY_ORDER as readonly string[]).includes(value) ? (value as Severity) : null;
 }
 
+/** The ?tab= the page was opened with (the feature page links to a PR's Review tab). */
+function tabParam(): Tab | null {
+  const value = new URLSearchParams(window.location.search).get("tab");
+  if (value === null) return null;
+  window.history.replaceState(window.history.state, "", window.location.pathname);
+  return (TAB_ORDER as readonly string[]).includes(value) ? (value as Tab) : null;
+}
+
 export function PrPage({ prId, version }: { prId: number; version: number }) {
   const detail = useResource(() => api.getPr(prId), `${prId}:${version}`);
   // A severity badge on the list links here with ?severity=: open the first finding of it.
   const [jumpTo] = useState(() => severityParam());
-  const [tab, setTab] = useState<Tab>(jumpTo ? "assessment" : "overview");
+  const [tab, setTab] = useState<Tab>(() => tabParam() ?? (jumpTo ? "assessment" : "overview"));
   const [focus, setFocus] = useState<DiffFocus | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [chatContext, setChatContext] = useState<ChatContext | null>(null);
   const [probeFocus, setProbeFocus] = useState<ProbeFocus | null>(null);
   // A recorded probe run being replayed: in the Probe tab, and on the diagram.
-  const [probeReplay, setProbeReplay] = useState<{ runId: number; step: number } | null>(null);
-  const [diagramReplay, setDiagramReplay] = useState<{ run: ProbeRunView; step: number } | null>(null);
+  const [probeReplay, setProbeReplay] = useState<{
+    runId: number;
+    step: number;
+  } | null>(null);
+  const [diagramReplay, setDiagramReplay] = useState<{
+    run: ProbeRunView;
+    step: number;
+  } | null>(null);
   const [showKeys, setShowKeys] = useState(false);
   const [titleEnd, scrolledPast] = useScrolledPast();
   useKeys({
@@ -193,6 +208,22 @@ export function PrPage({ prId, version }: { prId: number; version: number }) {
               {pr.repo}#{pr.number}
               <Icon name="external" size="sm" />
             </a>
+            {pr.feature && (
+              <>
+                <span className="muted">·</span>
+                <a
+                  className="row crumb-feature"
+                  href={`/features/${pr.feature.id}`}
+                  onClick={(e) => {
+                    e.preventDefault();
+                    if (pr.feature) navigate(`/features/${pr.feature.id}`);
+                  }}
+                >
+                  <span className="tag tag-feature">Feature</span>
+                  {pr.feature.label} ({pr.feature.member_count} PRs)
+                </a>
+              </>
+            )}
             <a
               className="crumb-end"
               href={`/repos/${data.repo_id}`}
@@ -241,6 +272,7 @@ export function PrPage({ prId, version }: { prId: number; version: number }) {
                   </div>
                 </details>
               )}
+              <FocusNote key={pr.id} pr={pr} onChanged={detail.reload} />
               <PriorityFields pr={pr} today={localToday()} onChanged={detail.reload} />
               <TagEditor pr={pr} onChanged={detail.reload} />
               <div className="row wrap pr-actions">

@@ -7,6 +7,7 @@ import { navigate, useChangeVersion, usePath, useResource } from "./lib/hooks";
 import { Dashboard } from "./pages/Dashboard";
 import { AgentPage, Agents, NewAgentPage } from "./pages/Agents";
 import { Costs } from "./pages/Costs";
+import { FeaturePage } from "./pages/FeaturePage";
 import { PrPage } from "./pages/PrPage";
 import { Rules } from "./pages/Rules";
 import { RepoSettings, Settings } from "./pages/Settings";
@@ -20,7 +21,7 @@ const NAV = [
 ] as const;
 
 function section(path: string): string {
-  if (path.startsWith("/prs/") || path === "/") return "/";
+  if (path.startsWith("/prs/") || path.startsWith("/features/") || path === "/") return "/";
   if (path.startsWith("/repos/")) return "/settings";
   return NAV.find(([href]) => href !== "/" && path.startsWith(href))?.[0] ?? "/";
 }
@@ -43,11 +44,14 @@ export function App() {
   const [menuOpen, setMenuOpen] = useState(false);
   const match = /^\/prs\/(\d+)\/?$/.exec(path);
   const repoMatch = /^\/repos\/(\d+)\/?$/.exec(path);
+  const featureMatch = /^\/features\/(\d+)\/?$/.exec(path);
   const agentMatch = /^\/agents\/([a-z0-9-]+)\/?$/.exec(path);
   const current = section(path);
 
   let page;
   if (match?.[1]) page = <PrPage key={match[1]} prId={Number(match[1])} version={version} />;
+  else if (featureMatch?.[1])
+    page = <FeaturePage key={featureMatch[1]} featureId={Number(featureMatch[1])} version={version} />;
   else if (repoMatch?.[1]) page = <RepoSettings key={repoMatch[1]} repoId={Number(repoMatch[1])} version={version} />;
   else if (path === "/settings") page = <Settings version={version} />;
   else if (path === "/agents" || path === "/agents/") page = <Agents version={version} />;

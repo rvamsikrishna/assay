@@ -23,6 +23,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from assay.db.models import AgentRun, AgentRunStatus, AnalysisRun, PrSnapshot, RawFinding, RunStatus
+from assay.pipeline.feature_context import LINKED_MODE
 from assay.updates import changed_paths
 
 
@@ -60,7 +61,9 @@ def plan_for(session: Session, run: AnalysisRun, snapshot: PrSnapshot) -> Increm
     """What to review again, or None for a full analysis.
 
     Full when there is no finished run to build on, or when it analysed this very diff (asking
-    again for the same commits means "look again", after editing instructions, say).
+    again for the same commits means "look again", after editing instructions, say), except for
+    a cross-PR pass (LINKED_MODE): on the same diff it reviews nothing again, so only the
+    contract agent, whose input is the other PRs, runs.
     """
     baseline = session.scalar(
         select(AnalysisRun)
@@ -73,8 +76,13 @@ def plan_for(session: Session, run: AnalysisRun, snapshot: PrSnapshot) -> Increm
         .order_by(AnalysisRun.id.desc())
         .limit(1)
     )
-    if baseline is None or baseline.snapshot_id == snapshot.id:
+    if baseline is None:
         return None
+    if baseline.snapshot_id == snapshot.id:
+        if run.config.get("mode") != LINKED_MODE:
+            return None
+        paths = [str(f.get("new_path") or f.get("old_path")) for f in snapshot.files]
+        return IncrementalPlan(baseline_run_id=baseline.id, changed=[], unchanged=paths)
     before = session.get(PrSnapshot, baseline.snapshot_id)
     if before is None:  # pragma: no cover - foreign key
         return None
@@ -94,13 +102,26 @@ def record_changes(session: Session, run: AnalysisRun, snapshot: PrSnapshot) -> 
     also reviews only those files again ("incremental").
     """
     changes = plan_for(session, run, snapshot)
-    incremental = changes if run.config.get("mode") == "incremental" else None
-    run.kind = "re-analysis" if incremental is not None else "assessment"
+    mode = run.config.get("mode")
+    incremental = changes if mode in ("incremental", LINKED_MODE) else None
+    if incremental is not None and mode == LINKED_MODE and not incremental.changed:
+        run.kind = LINKED_MODE
+    else:
+        run.kind = "re-analysis" if incremental is not None else "assessment"
     run.config = {
         **run.config,
         "changes": changes.to_json() if changes else None,
         "incremental": incremental.to_json() if incremental else None,
     }
+
+
+def reused_baseline(config: dict[str, Any]) -> int | None:
+    """The run whose explanation and diagram a cross-check keeps: the diff is the same, so
+    they would be written again from the same input. None for any other run."""
+    plan = IncrementalPlan.from_json(config.get("incremental"))
+    if config.get("mode") != LINKED_MODE or plan is None or plan.changed:
+        return None
+    return plan.baseline_run_id
 
 
 @dataclass(frozen=True)

@@ -34,9 +34,18 @@ export interface RunView {
   /** The run stopped calling models because it reached its cap. */
   cap_reached?: boolean;
   /** A re-analysis that reviewed only what changed since an earlier run. */
-  incremental?: { baseline_run_id: number; changed: string[]; unchanged_count: number } | null;
+  incremental?: {
+    baseline_run_id: number;
+    changed: string[];
+    unchanged_count: number;
+  } | null;
   /** Findings compared with the analysis before: counts. */
-  tracking?: { new: number; still_open: number; fixed: number; rechecked: number } | null;
+  tracking?: {
+    new: number;
+    still_open: number;
+    fixed: number;
+    rechecked: number;
+  } | null;
   /** A large PR reviewed in groups of related files; null when it fit one review. */
   groups?: RunGroups | null;
   created_at: string | null;
@@ -86,7 +95,12 @@ export interface PrUpdate {
 export interface PrUpdateDetail extends PrUpdate {
   commits: { sha: string; author: string; subject: string }[];
   files: string[];
-  range_diff: { counts: RangeDiffCounts; pairs: [string, string][]; text: string; truncated: boolean } | null;
+  range_diff: {
+    counts: RangeDiffCounts;
+    pairs: [string, string][];
+    text: string;
+    truncated: boolean;
+  } | null;
 }
 
 export interface PrSummary {
@@ -123,6 +137,71 @@ export interface PrSummary {
   check_error: string | null;
   /** When the app added it because your review was requested; null if you added it. */
   intake_at: string | null;
+  /** What you asked the reviewers to focus on for this PR; used from the next analysis. */
+  review_note: string;
+  /** The feature the PR is reviewed with, if any. */
+  feature: FeatureBrief | null;
+}
+
+/** A PR's feature, as the list and the PR page show it. */
+export interface FeatureBrief {
+  id: number;
+  label: string;
+  member_count: number;
+  note: string;
+}
+
+/** A PR of a feature, on the feature page. */
+export interface FeatureMember extends PrSummary {
+  /** The model's one-paragraph summary from the latest finished analysis. Untrusted text. */
+  summary: string | null;
+  verdict_reason: string | null;
+  /** Other PRs of the feature changed since this one was last checked against them. */
+  needs_cross_check: boolean;
+  review_body: string;
+  drafts: Draft[];
+}
+
+/** A contract finding on one PR of a feature, about how it fits with another. */
+export interface CrossFinding extends Finding {
+  pr_id: number;
+  pr_label: string;
+}
+
+/** The model's overview of a feature. Every text field is untrusted model output. */
+export interface FeatureOverview {
+  summary: string;
+  order: { pr: string; reason: string }[];
+  flow: { from_repo: string; to_repo: string; what: string }[];
+  risks: { text: string; prs: string[] }[];
+  error: string | null;
+  written_at: string | null;
+  /** Written from analyses that are no longer each PR's latest. */
+  stale: boolean;
+  /** Being written now. */
+  writing: boolean;
+}
+
+export interface FeatureDetail {
+  id: number;
+  name: string;
+  /** The name, else a ticket the PRs share, else the first PR's title. */
+  label: string;
+  note: string;
+  relation: "cross-service" | "stacked";
+  formed_by: "suggested" | "manual";
+  created_at: string;
+  verdict: Verdict | null;
+  risk_score: number | null;
+  counts: {
+    members: number;
+    analysed: number;
+    running: number;
+    needs_changes: number;
+  };
+  members: FeatureMember[];
+  cross_findings: CrossFinding[];
+  overview: FeatureOverview;
 }
 
 export interface Finding {
@@ -140,7 +219,12 @@ export interface Finding {
   end_line: number | null;
   in_diff: boolean;
   anchor_status: "exact" | "relocated" | "unanchored";
-  evidence: { path: string; start_line: number | null; end_line: number | null; quote: string }[];
+  evidence: {
+    path: string;
+    start_line: number | null;
+    end_line: number | null;
+    quote: string;
+  }[];
   assumptions: string[];
   suggested_fix: { start_line: number; end_line: number; code: string } | null;
   sources: { agent: string; agent_version?: number }[];
@@ -151,7 +235,13 @@ export interface Finding {
     reason?: string;
     error?: string | null;
     original_severity?: Severity;
-    evidence?: { path: string; version: "head" | "base"; start_line: number; end_line: number; quote: string }[];
+    evidence?: {
+      path: string;
+      version: "head" | "base";
+      start_line: number;
+      end_line: number;
+      quote: string;
+    }[];
     /** A protected subject the verifier named (memory_safety, concurrency, ...); absent on older records. */
     subject?: string;
     /** Set when the app overruled a refutation of a protected subject: what the verifier said, and why it was kept. */
@@ -263,7 +353,12 @@ export interface AgentSummary {
   path_rules: string[];
   extra_context: string[];
   /** Running analyses where this agent is at work now. */
-  running_on?: { pr_id: number; run_id: number; label: string; title: string }[];
+  running_on?: {
+    pr_id: number;
+    run_id: number;
+    label: string;
+    title: string;
+  }[];
 }
 
 export interface AgentVersionView {
@@ -413,7 +508,12 @@ export interface DiagramView {
   error: string | null;
   nodes: DiagramNode[];
   edges: DiagramEdge[];
-  dropped: { nodes?: number; edges?: number; locations?: number; statuses?: number };
+  dropped: {
+    nodes?: number;
+    edges?: number;
+    locations?: number;
+    statuses?: number;
+  };
 }
 
 /** "Don't raise this here again" (src/assay/rules.py). */
@@ -482,7 +582,12 @@ export interface IntakeSettings {
 }
 
 export interface CostReport {
-  totals: { today: number; last_7_days: number; last_30_days: number; all_time: number };
+  totals: {
+    today: number;
+    last_7_days: number;
+    last_30_days: number;
+    all_time: number;
+  };
   /** By where calls went: "api" (billed to the key) or "claude_code" (estimated plan usage). */
   by_source?: Partial<Record<"api" | "claude_code", { cost: number; calls: number }>>;
   by_pr: {
@@ -495,7 +600,14 @@ export interface CostReport {
     trials: number;
     total: number;
   }[];
-  by_agent: { agent: string; runs: number; reviews: number; trials: number; average: number | null; total: number }[];
+  by_agent: {
+    agent: string;
+    runs: number;
+    reviews: number;
+    trials: number;
+    average: number | null;
+    total: number;
+  }[];
   by_purpose: { purpose: string; cost: number; calls: number }[];
   by_model: { model: string; cost: number; calls: number }[];
   /** The last 30 days, oldest first, in UTC. */
@@ -612,7 +724,11 @@ export interface PrDetail {
   risk: { reason: string; points: number }[];
   repo_id: number;
   /** Context the finished review had beyond the PR itself. */
-  context_used: { conventions_read: string[]; knowledge_notes: number; checklists_used: string[] };
+  context_used: {
+    conventions_read: string[];
+    knowledge_notes: number;
+    checklists_used: string[];
+  };
   /** The plan written before the reviewers started, or why there was none; null for older runs. */
   review_plan: ReviewPlanView | null;
   /** The flow diagram of the latest analysis; null before one was drawn. */
@@ -652,11 +768,18 @@ export interface PrDetail {
   /** The latest run's agents, live while it runs; the same agents as `agents` once it is done. */
   live_agents?: LiveAgentView[];
   /** Contract findings raised on a linked PR whose other side is in this one. */
-  linked_findings: (Finding & { from_pr: { id: number; label: string; title: string } })[];
+  linked_findings: (Finding & {
+    from_pr: { id: number; label: string; title: string };
+  })[];
   /** The repository's strictness: what is shown and drafted. */
   strictness: StrictnessLevel;
   /** How overlapping findings from different checks were merged; null before Phase 3 runs. */
-  merge: { same_code: number; groups: number; merged: number; error: string | null } | null;
+  merge: {
+    same_code: number;
+    groups: number;
+    merged: number;
+    error: string | null;
+  } | null;
   findings: Finding[];
   threads: Thread[];
   drafts: Draft[];
@@ -813,9 +936,24 @@ export interface ServiceLinkView {
 }
 
 export interface RelatedView {
-  group: { id: number; relation: string; formed_by: string; members: PrBrief[] } | null;
-  suggestions: { pr: PrBrief; relation: "cross-service" | "stacked"; reasons: string[] }[];
-  references: { kind: "http" | "queue"; value: string; path: string; line: number; mapped: boolean }[];
+  group: {
+    id: number;
+    relation: string;
+    formed_by: string;
+    members: PrBrief[];
+  } | null;
+  suggestions: {
+    pr: PrBrief;
+    relation: "cross-service" | "stacked";
+    reasons: string[];
+  }[];
+  references: {
+    kind: "http" | "queue";
+    value: string;
+    path: string;
+    line: number;
+    mapped: boolean;
+  }[];
   service_links: ServiceLinkView[];
 }
 
@@ -849,13 +987,24 @@ export interface ReviewPlanResponse {
     commit_id: string;
     event: ReviewEvent;
     body: string;
-    comments: { path: string; body: string; line: number; side: Side; start_line?: number }[];
+    comments: {
+      path: string;
+      body: string;
+      line: number;
+      side: Side;
+      start_line?: number;
+    }[];
   };
   /** Identity of exactly what would be sent; posting must quote it. */
   fingerprint: string;
   problems: string[];
   moved_to_body: number[];
-  duplicates: { draft_id: number; thread_author: string; thread_url: string; similarity: number }[];
+  duplicates: {
+    draft_id: number;
+    thread_author: string;
+    thread_url: string;
+    similarity: number;
+  }[];
 }
 
 /** Settings > Credentials: what the OS credential store holds, masked. Values never come back. */
@@ -946,13 +1095,29 @@ export interface ProbeResult {
   protocol: number;
   status: "returned" | "raised" | "timeout" | "crashed";
   phase: "start" | "load" | "call";
-  value: { repr: string; type: string; has_json: boolean; json: unknown } | null;
-  exception: { type: string; message: string; traceback: string; where: ProbeWhere | null } | null;
+  value: {
+    repr: string;
+    type: string;
+    has_json: boolean;
+    json: unknown;
+  } | null;
+  exception: {
+    type: string;
+    message: string;
+    traceback: string;
+    where: ProbeWhere | null;
+  } | null;
   stdout: string;
   stderr: string;
   duration_ms: number;
   calls: { stub: string; call: string }[];
-  blocked: { host: string; port: number | null; via: string; where: ProbeWhere | null; function: string }[];
+  blocked: {
+    host: string;
+    port: number | null;
+    via: string;
+    where: ProbeWhere | null;
+    function: string;
+  }[];
   /** Left out of the Probe tab's data; fetch the run for it. */
   trace: ProbeTrace | null;
   has_trace: boolean;

@@ -219,6 +219,7 @@ class TestApi:
             "priority": "normal",
             "due_on": None,
             "tags": [],
+            "review_note": "",
         }
         assert client.patch(f"/api/prs/{pr_id}", json={"my_status": "posted"}).status_code == 422
         run = client.post(f"/api/prs/{pr_id}/analyse").json()
@@ -262,6 +263,7 @@ class TestApi:
             "my_status": "analysed",
             **set_both,
             "tags": [],
+            "review_note": "",
         }
         # Fields left out stay as they are.
         client.patch(f"/api/prs/{pr_id}", json={"my_status": "in_review"})

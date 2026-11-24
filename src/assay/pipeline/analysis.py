@@ -66,8 +66,9 @@ from assay.pipeline.common import (
     run_effort,
 )
 from assay.pipeline.diagram import stage_diagram
+from assay.pipeline.feature_context import LINKED_MODE, pending_siblings
 from assay.pipeline.grouping import estimate_groups
-from assay.pipeline.incremental import IncrementalPlan, record_changes
+from assay.pipeline.incremental import IncrementalPlan, record_changes, reused_baseline
 from assay.pipeline.merge import stage_merge
 from assay.pipeline.planning import stage_plan
 from assay.pipeline.progress import stage_finished, stage_started, stop_unfinished
@@ -148,12 +149,18 @@ def get_or_create_pr(session: Session, services: Services, ref: PrRef) -> PullRe
 
 
 def queue_analysis(
-    session: Session, services: Services, pr: PullRequest, *, full: bool = False
+    session: Session,
+    services: Services,
+    pr: PullRequest,
+    *,
+    full: bool = False,
+    cross_check: bool = False,
 ) -> AnalysisRun:
     """Queue a run, unless one is already queued or running for this PR.
 
     After an earlier analysis, a run reviews only what changed since (pipeline.incremental)
-    unless `full` asks for everything to be reviewed again.
+    unless `full` asks for everything to be reviewed again. A `cross_check` keeps everything
+    and runs the contract agent again, because another PR of the feature changed.
     """
     active = session.scalar(
         select(AnalysisRun).where(
@@ -178,7 +185,7 @@ def queue_analysis(
             },
             "effort": settings.review_effort,
             "review_effort": review_effort(session, pr.repo_id, settings.default_repo_effort),
-            "mode": "full" if full else "incremental",
+            "mode": LINKED_MODE if cross_check else "full" if full else "incremental",
         },
     )
     session.add(run)
@@ -237,10 +244,11 @@ def _waits_for_approval(services: Services, run_id: int) -> bool:
         signals = dict(snapshot.signals) if snapshot is not None else {}
         agents = load_agents(session)
         linked = len(analysed_members(session, run.pr_id))
+        waiting = len(pending_siblings(session, run.pr_id))
         incremental = run.config.get("incremental")
         level = run_effort(session, services, run)
     decided, candidates = plan_selection(
-        agents, reviewable_files(view.files), signals, overrides, linked
+        agents, reviewable_files(view.files), signals, overrides, linked, waiting
     )
     plan = IncrementalPlan.from_json(incremental)
     scope = plan.review_only if plan else None
@@ -477,6 +485,8 @@ def order_walkthrough(
 def stage_explain(services: Services, run_id: int) -> None:
     """Never fails the run: without an explanation the review is still complete."""
     snapshot_id = _snapshot_id(services, run_id)
+    if _keep_explanation(services, run_id):
+        return
     if over_cap(services, run_id):
         with session_scope(services.sessions) as session:
             session.execute(delete(Explanation).where(Explanation.run_id == run_id))
@@ -520,6 +530,31 @@ def stage_explain(services: Services, run_id: int) -> None:
         session.add(explanation)
         if explanation.error is None:
             _get_run(session, run_id).summary = summary
+
+
+def _keep_explanation(services: Services, run_id: int) -> bool:
+    """A cross-check keeps the explanation and summary of the run it builds on."""
+    with session_scope(services.sessions) as session:
+        run = _get_run(session, run_id)
+        baseline_id = reused_baseline(run.config)
+        if baseline_id is None:
+            return False
+        earlier = session.scalar(select(Explanation).where(Explanation.run_id == baseline_id))
+        baseline = session.get(AnalysisRun, baseline_id)
+        if earlier is None or baseline is None:
+            return False
+        session.execute(delete(Explanation).where(Explanation.run_id == run_id))
+        session.add(
+            Explanation(
+                run_id=run_id,
+                why=earlier.why,
+                how=earlier.how,
+                walkthrough=list(earlier.walkthrough),
+                error=earlier.error,
+            )
+        )
+        run.summary = baseline.summary
+    return True
 
 
 # --- stage 6: anchor check ------------------------------------------------------------------

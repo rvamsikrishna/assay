@@ -18,6 +18,7 @@ import type {
   ServiceLinkView,
   ChatView,
   DiffResponse,
+  FeatureDetail,
   FileContent,
   PrDetail,
   PrSummary,
@@ -123,12 +124,25 @@ async function requestMarkdown(path: string): Promise<MarkdownExport> {
 
 export const api = {
   listPrs: () => request<PrSummary[]>("GET", "/api/prs"),
-  addPrs: (urls: string[]) =>
-    request<{ added: { pr_id: number; run_id: number }[]; errors: { url: string; error: string }[] }>(
-      "POST",
-      "/api/prs",
-      { urls },
-    ),
+  /** Links to analyse, with what you typed besides them; `feature` reviews them as one change. */
+  addPrs: (
+    urls: string[],
+    options: {
+      note?: string;
+      feature?: boolean;
+      featureName?: string;
+    } = {},
+  ) =>
+    request<{
+      added: { pr_id: number; run_id: number }[];
+      errors: { url: string; error: string }[];
+      feature_id: number | null;
+    }>("POST", "/api/prs", {
+      urls,
+      note: options.note ?? "",
+      feature: options.feature ?? false,
+      feature_name: options.featureName ?? "",
+    }),
   getPr: (id: number) => request<PrDetail>("GET", `/api/prs/${id}`),
   exportMarkdown: (id: number) => requestMarkdown(`/api/prs/${id}/export.md`),
   setStatus: (id: number, myStatus: string) => request<unknown>("PATCH", `/api/prs/${id}`, { my_status: myStatus }),
@@ -137,6 +151,11 @@ export const api = {
   setDue: (id: number, dueOn: string | null) => request<unknown>("PATCH", `/api/prs/${id}`, { due_on: dueOn }),
   /** The whole list; it replaces the PR's tags. */
   setTags: (id: number, tags: string[]) => request<{ tags: string[] }>("PATCH", `/api/prs/${id}`, { tags }),
+  /** What the reviewers should focus on in this PR, from the next analysis. */
+  setReviewNote: (id: number, reviewNote: string) =>
+    request<{ review_note: string }>("PATCH", `/api/prs/${id}`, {
+      review_note: reviewNote,
+    }),
   /** The tags on your PRs, most used first. */
   listTags: () => request<{ tag: string; count: number }[]>("GET", "/api/tags"),
   /** After an earlier analysis, only what changed is reviewed unless `full`. */
@@ -215,6 +234,21 @@ export const relatedApi = {
   deleteServiceLink: (id: number) => request<unknown>("DELETE", `/api/service-links/${id}`),
 };
 
+export const featuresApi = {
+  get: (id: number) => request<FeatureDetail>("GET", `/api/features/${id}`),
+  save: (id: number, details: { name?: string; note?: string }) =>
+    request<{ id: number; name: string; note: string }>("PATCH", `/api/features/${id}`, details),
+  /** Analyse every PR again; after an earlier analysis only what changed, unless `full`. */
+  analyse: (id: number, full = false) =>
+    request<{ run_ids: number[] }>("POST", `/api/features/${id}/analyse${full ? "?full=true" : ""}`),
+  addMembers: (id: number, urls: string[]) =>
+    request<{ added: number[]; errors: { url: string; error: string }[] }>("POST", `/api/features/${id}/members`, {
+      urls,
+    }),
+  writeOverview: (id: number) => request<{ queued: boolean }>("POST", `/api/features/${id}/overview`),
+  generateDrafts: (id: number) => request<{ pr_ids: number[] }>("POST", `/api/features/${id}/review/generate`),
+};
+
 export const agentsApi = {
   list: () => request<AgentList>("GET", "/api/agents"),
   get: (slug: string) => request<AgentDetail>("GET", `/api/agents/${encodeURIComponent(slug)}`),
@@ -245,8 +279,15 @@ export const rulesApi = {
   /** Make a rule from a finding; the finding is dismissed. */
   create: (findingId: number, rule: NewRule) =>
     request<DismissalRuleView>("POST", `/api/findings/${findingId}/rule`, rule),
-  update: (id: number, changes: { enabled?: boolean; path_glob?: string; pattern?: string; reason?: string }) =>
-    request<DismissalRuleView>("PATCH", `/api/rules/${id}`, changes),
+  update: (
+    id: number,
+    changes: {
+      enabled?: boolean;
+      path_glob?: string;
+      pattern?: string;
+      reason?: string;
+    },
+  ) => request<DismissalRuleView>("PATCH", `/api/rules/${id}`, changes),
   remove: (id: number) => request<unknown>("DELETE", `/api/rules/${id}`),
 };
 
@@ -287,10 +328,10 @@ export const modelSourceApi = {
   save: (source: ModelSource["source"]) => request<ModelSource>("PUT", "/api/settings/model-source", { source }),
   /** A tiny call to each model the app uses. */
   test: () =>
-    request<{ ok: boolean; models: { model: string; ok: boolean; error: string | null }[] }>(
-      "POST",
-      "/api/settings/model-source/test",
-    ),
+    request<{
+      ok: boolean;
+      models: { model: string; ok: boolean; error: string | null }[];
+    }>("POST", "/api/settings/model-source/test"),
 };
 
 export const updatesApi = {

@@ -64,7 +64,27 @@ export function useResource<T>(load: () => Promise<T>, key: string): Resource<T>
   const reload = useCallback(() => {
     setNonce((n) => n + 1);
   }, []);
-  return { data: loaded.data, error: loaded.error, loading: loaded.request !== request, reload };
+  return {
+    data: loaded.data,
+    error: loaded.error,
+    loading: loaded.request !== request,
+    reload,
+  };
+}
+
+/**
+ * The same object for as long as its content stays the same. A page refetches on every change
+ * anywhere in the app (another PR's analysis moving along, say); views that are costly to
+ * redraw, like the diagram, keep their state when what they show did not change.
+ */
+export function useStable<T>(value: T): T {
+  const key = JSON.stringify(value);
+  const [kept, setKept] = useState({ key, value });
+  if (kept.key !== key) {
+    setKept({ key, value });
+    return value;
+  }
+  return kept.value;
 }
 
 function subscribe(callback: () => void): () => void {

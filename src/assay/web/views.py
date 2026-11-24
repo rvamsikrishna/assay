@@ -37,6 +37,7 @@ from assay.outcomes import comment_view
 from assay.pipeline.analysis import SECRET_AGENT, STAGES, agent_facts
 from assay.pipeline.common import latest_run, review_snapshot
 from assay.pipeline.diagram import attach_findings
+from assay.pipeline.feature_context import feature_label, group_for, members_of
 from assay.pipeline.grouping import GROUPING_KEY, GROUPS_KEY
 from assay.pipeline.verify import DECIDED, SPENDING_REASON, VERIFIER_SLUG
 from assay.review.agents import REQUIRED_SLUGS
@@ -233,6 +234,23 @@ def pr_summary(
         "checked_at": _time(pr.checked_at),
         "check_error": pr.check_error,
         "intake_at": _time(pr.intake_at),
+        "review_note": pr.review_note,
+        "feature": feature_brief(pr),
+    }
+
+
+def feature_brief(pr: PullRequest) -> dict[str, Any] | None:
+    """The feature the PR belongs to (assay.features), for the list and the PR page."""
+    session = object_session(pr)
+    group = group_for(session, pr.id) if session is not None else None
+    if session is None or group is None:
+        return None
+    members = members_of(session, group)
+    return {
+        "id": group.id,
+        "label": feature_label(group, members),
+        "member_count": len(members),
+        "note": group.note,
     }
 
 

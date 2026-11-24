@@ -29,7 +29,8 @@ export function matches(pr: PrSummary, filters: ListFilters): boolean {
     !pr.title.toLowerCase().includes(needle) &&
     !pr.repo.toLowerCase().includes(needle) &&
     !pr.author.toLowerCase().includes(needle) &&
-    !`${pr.repo}#${pr.number}`.toLowerCase().includes(needle)
+    !`${pr.repo}#${pr.number}`.toLowerCase().includes(needle) &&
+    !(pr.feature?.label.toLowerCase().includes(needle) ?? false)
   ) {
     return false;
   }
@@ -121,7 +122,10 @@ export function parseListView(raw: string | null): ListView {
     return DEFAULT_VIEW;
   }
   if (typeof saved !== "object" || saved === null) return DEFAULT_VIEW;
-  const { filters, sort } = saved as { filters?: Partial<Record<keyof ListFilters, unknown>>; sort?: unknown };
+  const { filters, sort } = saved as {
+    filters?: Partial<Record<keyof ListFilters, unknown>>;
+    sort?: unknown;
+  };
   const f = filters ?? {};
   const pick = <T>(value: unknown, allowed: readonly T[], fallback: T): T =>
     allowed.includes(value as T) ? (value as T) : fallback;

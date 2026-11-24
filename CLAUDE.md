@@ -68,6 +68,8 @@ tsc, ESLint (no warnings), Vitest, the production build, and Playwright in Edge.
 
 Backend, `src/assay/`:
 - `cli.py` (entry point `assay`), `config.py` (Settings, data dir, legacy `prwb` carry-over),
+  `features.py` (a change set reviewed as one feature: cross-checks after any PR changes, the
+  overview job, the feature page's JSON; `groups.py` holds linking and chat scope),
   `services.py` (Services container, ChangeFeed for SSE), `jobs.py` (worker), `secrets.py`
   (tokens and gh links; the only token getters), `github_cli.py` (runs gh with GH_TOKEN and the
   like removed), `secrets_check.py` (Test buttons and `assay secrets check`).
@@ -77,6 +79,8 @@ Backend, `src/assay/`:
 - `pipeline/`: the analysis stages (`analysis.py`: ingest, triage, review, explain, anchor,
   merge, track, rules, verify, diagram, verdict), `specialists.py`, `merge.py`, `verify.py`,
   `incremental.py`, `tracking.py`, `drafts.py`, `draft_carry.py`, `budget.py`, `trial.py`,
+  `feature_context.py` (the focus note and the sibling-PR digest every pack carries; no pipeline
+  imports, so `common.py` can use it),
   `grouping.py` (large PRs: related-file groups, by rules then one small-model call if needed;
   stored in `run.config["groups"]`, each agent's group results on `AgentRun.group_results`).
 - `review/`: prompts, JSON schemas, agents and categories (the nine headings), anchoring,
@@ -94,8 +98,8 @@ Backend, `src/assay/`:
   linters leave them alone), `service.py` (jobs, runs, views, drafts), `planner.py` (model
   suggestions and typed words), `testcode.py` (a run as pytest or Vitest, and as a comment).
 
-Frontend, `frontend/src/`: `pages/` (Dashboard, PrPage, Agents, Rules, Costs, Settings),
-`components/`, `lib/` (pure logic with unit tests: `prList.ts`, `format.ts`, `diff.ts`,
+Frontend, `frontend/src/`: `pages/` (Dashboard, PrPage, FeaturePage, Agents, Rules, Costs, Settings),
+`components/`, `lib/` (pure logic with unit tests: `prList.ts`, `features.ts`, `paste.ts`, `format.ts`, `diff.ts`,
 `shields.ts`, ...), `api.ts` (every call sends `x-assay-token`), `types.ts`, `styles.css`
 (design tokens with light and dark themes; no CSS framework). Probing: `components/ProbeTab.tsx`,
 `ProbeEditor.tsx`, `ProbeResult.tsx`, `ProbeReplay.tsx`, `ProbingForm.tsx`; `lib/probe.ts`,

@@ -1,0 +1,471 @@
+"""Features: PRs pasted with a note and reviewed as one change (assay.features)."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import select
+
+from assay.db.engine import session_scope
+from assay.db.models import (
+    AgentRun,
+    AgentRunStatus,
+    AnalysisRun,
+    Explanation,
+    Job,
+    JobStatus,
+    PrGroup,
+    PullRequest,
+    RunStatus,
+    Verdict,
+)
+from assay.features import coordinate, needs_cross_check, worst_verdict, write_overview
+from assay.github.urls import parse_pr_ref
+from assay.groups import link
+from assay.jobs import DEFAULT_HANDLERS, claim_next, run_job
+from assay.pipeline.analysis import get_or_create_pr, queue_analysis
+from assay.pipeline.feature_context import (
+    focus_for,
+    is_interface_path,
+    linked_basis,
+    pending_siblings,
+    related_digest,
+)
+from assay.web.app import create_app
+from assay.web.security import SecurityConfig
+from tests.harness import Harness, Scenario, agent_slug
+from tests.llm_fake import Reply
+from tests.test_contract import LEDGER, SHOP, TITLE, _harness
+
+TOKEN = "test-session-token"
+ORIGIN = "http://testserver"
+NOTE = "Check the order total stays in cents end to end."
+
+
+@pytest.fixture
+def h(tmp_path: Path) -> Harness:
+    return _harness(tmp_path)
+
+
+def _client(h: Harness) -> TestClient:
+    static = Path(h.services.settings.data_dir) / "dist"
+    static.mkdir(exist_ok=True)
+    (static / "index.html").write_text("<!doctype html>", encoding="utf-8")
+    config = SecurityConfig(TOKEN, frozenset({"testserver"}), frozenset({ORIGIN}))
+    return TestClient(
+        create_app(h.services, config, static_dir=static),
+        headers={"x-assay-token": TOKEN, "origin": ORIGIN},
+    )
+
+
+def _drain(h: Harness) -> list[str]:
+    """Run queued jobs one at a time, oldest first, as the worker does. Returns their types."""
+    done: list[str] = []
+    while (claimed := claim_next(h.services)) is not None:
+        run_job(h.services, DEFAULT_HANDLERS, *claimed)
+        done.append(claimed[1])
+    return done
+
+
+def _paste(client: TestClient, **extra: Any) -> dict[str, Any]:
+    body = {"urls": [SHOP, LEDGER], "note": NOTE, "feature": True, **extra}
+    response = client.post("/api/prs", json=body)
+    assert response.status_code == 200
+    result: dict[str, Any] = response.json()
+    return result
+
+
+def _ids(h: Harness) -> tuple[int, int]:
+    with h.sessions() as session:
+        shop = get_or_create_pr(session, h.services, parse_pr_ref(SHOP)).id
+        ledger = get_or_create_pr(session, h.services, parse_pr_ref(LEDGER)).id
+    return shop, ledger
+
+
+def _runs(h: Harness, pr_id: int) -> list[AnalysisRun]:
+    with h.sessions() as session:
+        return list(
+            session.scalars(
+                select(AnalysisRun).where(AnalysisRun.pr_id == pr_id).order_by(AnalysisRun.id)
+            )
+        )
+
+
+def _schema_count(h: Harness, key: str) -> int:
+    """How many model requests asked for an answer with this property."""
+    return sum(
+        1
+        for r in h.anthropic.requests
+        if key
+        in r.get("output_config", {}).get("format", {}).get("schema", {}).get("properties", {})
+    )
+
+
+def _contract_row(h: Harness, run_id: int) -> AgentRun:
+    with h.sessions() as session:
+        row = session.scalar(
+            select(AgentRun).where(AgentRun.run_id == run_id, AgentRun.agent_slug == "contract")
+        )
+        assert row is not None
+        return row
+
+
+class TestPaste:
+    def test_a_feature_links_the_prs_and_keeps_the_note(self, h: Harness) -> None:
+        client = _client(h)
+        result = _paste(client, feature_name=" Order totals ")
+        assert len(result["added"]) == 2
+        assert result["errors"] == []
+        with h.sessions() as session:
+            group = session.get(PrGroup, result["feature_id"])
+            assert group is not None
+            assert (group.name, group.note, group.formed_by) == ("Order totals", NOTE, "manual")
+            assert len(group.members) == 2
+            # The note is the feature's, not each PR's.
+            assert {pr.review_note for pr in session.scalars(select(PullRequest))} == {""}
+
+    def test_without_feature_the_note_goes_on_each_pr(self, h: Harness) -> None:
+        client = _client(h)
+        result = _paste(client, feature=False, urls=[SHOP, LEDGER, "not a link"])
+        assert result["feature_id"] is None
+        assert [e["url"] for e in result["errors"]] == ["not a link"]
+        with h.sessions() as session:
+            assert {pr.review_note for pr in session.scalars(select(PullRequest))} == {NOTE}
+            assert session.scalars(select(PrGroup)).all() == []
+
+    def test_one_pr_is_not_a_feature(self, h: Harness) -> None:
+        client = _client(h)
+        result = _paste(client, urls=[SHOP, SHOP])
+        assert len(result["added"]) == 1
+        assert result["feature_id"] is None
+        with h.sessions() as session:
+            (pr,) = session.scalars(select(PullRequest))
+            assert pr.review_note == NOTE
+
+    def test_the_note_on_a_pr_can_be_edited(self, h: Harness) -> None:
+        client = _client(h)
+        pr_id = _paste(client, feature=False, urls=[SHOP])["added"][0]["pr_id"]
+        patched = client.patch(f"/api/prs/{pr_id}", json={"review_note": "  Look at SQL.  "})
+        assert patched.json()["review_note"] == "Look at SQL."
+        assert client.get(f"/api/prs/{pr_id}").json()["pr"]["review_note"] == "Look at SQL."
+
+
+class TestContext:
+    def test_every_reviewer_gets_the_focus_and_the_other_pr(self, h: Harness) -> None:
+        _paste(_client(h))
+        _drain(h)
+        packs = [
+            r["system"][0]["text"] for r in h.anthropic.requests if agent_slug(r) == "security"
+        ]
+        # The shop first, while the ledger was still queued; then the ledger, after the shop.
+        # The shop's cross-check kept the security result, so asked nothing more.
+        first, second = packs
+        for pack in packs:
+            assert f"<review_focus>\nFor the whole feature:\n{NOTE}\n</review_focus>" in pack
+            assert "<related_changes>" in pack
+        assert "## acme/ledger#9" in first
+        assert "Not analysed yet" in first
+        assert "## acme/shop#1 Sortable orders" in second
+        assert "Changed files:\n- api.py (modified" in second
+
+    def test_focus_combines_the_feature_and_the_pr(self, h: Harness) -> None:
+        result = _paste(_client(h))
+        shop, ledger = _ids(h)
+        with session_scope(h.sessions) as session:
+            pr = session.get(PullRequest, shop)
+            assert pr is not None
+            pr.review_note = "And the SQL."
+        with h.sessions() as session:
+            assert focus_for(session, shop) == (
+                f"For the whole feature:\n{NOTE}\n\nFor this PR:\nAnd the SQL."
+            )
+            assert focus_for(session, ledger) == f"For the whole feature:\n{NOTE}"
+        with session_scope(h.sessions) as session:
+            group = session.get(PrGroup, result["feature_id"])
+            assert group is not None
+            group.note = ""
+        with h.sessions() as session:
+            assert focus_for(session, shop) == "And the SQL."
+
+    def test_digest_before_and_after_analysis(self, h: Harness) -> None:
+        _paste(_client(h), feature_name="Totals")
+        shop, _ledger = _ids(h)
+        with h.sessions() as session:
+            before = related_digest(session, shop)
+        assert '("Totals"), across services.' in before
+        assert "Not analysed yet" in before
+        _drain(h)
+        with h.sessions() as session:
+            after = related_digest(session, shop)
+            small = related_digest(session, shop, max_chars=10)
+            assert related_digest(session, 999) == ""
+        assert "## acme/ledger#9 PAY-7 (pay-7 -> main)" in after
+        assert "- ledger/consumer.py (modified, +1 -1)" in after
+        assert "Summary: Adds sorting to the orders list." in after
+        # ledger/consumer.py is not an interface path, so its diff is not shown.
+        assert "Diffs of the files" not in after
+        assert "Diffs of the files" not in small
+
+    def test_interface_paths(self) -> None:
+        for path in (
+            "api/orders.py",
+            "src/routes/pay.ts",
+            "proto/order.proto",
+            "schema.graphql",
+            "app/models/order.rb",
+            "db/migrations/0001_x.sql",
+            "types/index.d.ts",
+            "docs/openapi.yaml",
+        ):
+            assert is_interface_path(path), path
+        for path in ("src/utils/math.py", "README.md", "ledger/consumer.py"):
+            assert not is_interface_path(path), path
+
+    def test_interface_diffs_are_shown_within_the_budget(self, h: Harness) -> None:
+        _paste(_client(h))
+        _drain(h)
+        _shop, ledger = _ids(h)
+        with h.sessions() as session:
+            digest = related_digest(session, ledger)
+        # api.py is an interface path: the shop's diff of it reaches the ledger's reviewers.
+        assert "Diffs of the files most likely to be seen by other services:" in digest
+        assert "api.py" in digest
+
+
+class TestCrossChecks:
+    def test_contract_waits_then_a_cross_check_runs_it(self, h: Harness) -> None:
+        _paste(_client(h))
+        shop, ledger = _ids(h)
+        jobs = _drain(h)
+        assert jobs == ["analyse", "analyse", "analyse", "feature-overview"]
+
+        first_shop, cross_check = _runs(h, shop)
+        (only_ledger,) = _runs(h, ledger)
+        waited = _contract_row(h, first_shop.id)
+        assert waited.status is AgentRunStatus.SKIPPED
+        assert waited.selection_reason.startswith("waits for 1 other PR(s) of the feature")
+        assert first_shop.config["linked_basis"] is None
+        # The ledger ran after the shop finished: it compared with the shop straight away.
+        assert _contract_row(h, only_ledger.id).status is AgentRunStatus.DONE
+        assert only_ledger.config["linked_basis"] == [[shop, first_shop.snapshot_id]]
+
+        assert (cross_check.kind, cross_check.status) == ("cross-check", RunStatus.DONE)
+        assert cross_check.config["mode"] == "cross-check"
+        assert cross_check.snapshot_id == first_shop.snapshot_id
+        assert _contract_row(h, cross_check.id).status is AgentRunStatus.DONE
+        with h.sessions() as session:
+            rows = session.scalars(select(AgentRun).where(AgentRun.run_id == cross_check.id))
+            kept = {r.agent_slug: r for r in rows if r.agent_slug in ("security", "correctness")}
+            assert set(kept) == {"security", "correctness"}
+            assert all("results kept" in r.selection_reason for r in kept.values())
+            explained = session.scalar(
+                select(Explanation).where(Explanation.run_id == cross_check.id)
+            )
+            assert explained is not None
+            assert explained.why == "Lets clients sort the orders list."
+            assert cross_check.summary == first_shop.summary
+            assert not needs_cross_check(session, session.get(PullRequest, shop))  # type: ignore[arg-type]
+            assert not needs_cross_check(session, session.get(PullRequest, ledger))  # type: ignore[arg-type]
+        # The cross-check kept the explanation and the diagram: one of each per PR, from the
+        # first analyses only.
+        assert _schema_count(h, "reading_order") == 2
+        assert _schema_count(h, "nodes") == 2
+
+    def test_nothing_happens_while_a_pr_is_being_analysed(self, h: Harness) -> None:
+        result = _paste(_client(h))
+        with session_scope(h.sessions) as session:
+            group = session.get(PrGroup, result["feature_id"])
+            assert group is not None
+            assert coordinate(session, h.services, group) == []
+            shop, ledger = _ids(h)
+            assert [p.id for p in pending_siblings(session, shop)] == [ledger]
+
+    def test_cross_checks_do_not_wait_for_each_other(self, h: Harness) -> None:
+        _paste(_client(h))
+        _drain(h)
+        shop, ledger = _ids(h)
+        with session_scope(h.sessions) as session:
+            pr = session.get(PullRequest, ledger)
+            assert pr is not None
+            queue_analysis(session, h.services, pr, cross_check=True)
+        with h.sessions() as session:
+            assert pending_siblings(session, shop) == []
+
+    def test_linking_analysed_prs_queues_cross_checks(self, h: Harness) -> None:
+        client = _client(h)
+        for url in (SHOP, LEDGER):
+            client.post("/api/prs", json={"urls": [url]})
+            _drain(h)
+        shop, ledger = _ids(h)
+        created = client.post("/api/groups", json={"pr_ids": [shop, ledger]})
+        assert created.status_code == 200
+        with h.sessions() as session:
+            queued = session.scalars(
+                select(AnalysisRun).where(AnalysisRun.status == RunStatus.QUEUED)
+            )
+            assert sorted(r.pr_id for r in queued) == [shop, ledger]
+            assert linked_basis(session, shop)[0][0] == ledger
+        assert _drain(h) == ["analyse", "analyse", "feature-overview"]
+
+    def test_a_removed_contract_agent_needs_no_cross_check(self, h: Harness) -> None:
+        client = _client(h)
+        for url in (SHOP, LEDGER):
+            client.post("/api/prs", json={"urls": [url]})
+            _drain(h)
+        shop, ledger = _ids(h)
+        with session_scope(h.sessions) as session:
+            for pr in session.scalars(select(PullRequest)):
+                pr.agent_overrides = {"remove": ["contract"]}
+            link(session, [shop, ledger], relation="cross-service", formed_by="manual")
+        with h.sessions() as session:
+            assert not needs_cross_check(session, session.get(PullRequest, shop))  # type: ignore[arg-type]
+
+    def test_leaving_the_feature(self, h: Harness) -> None:
+        client = _client(h)
+        _paste(client)
+        _drain(h)
+        shop, _ledger = _ids(h)
+        assert client.delete(f"/api/prs/{shop}/group").status_code == 200
+        with h.sessions() as session:
+            assert session.scalars(select(PrGroup)).all() == []
+
+
+class TestOverview:
+    def test_written_once_everything_is_cross_checked(self, h: Harness) -> None:
+        result = _paste(_client(h))
+        _drain(h)
+        with h.sessions() as session:
+            group = session.get(PrGroup, result["feature_id"])
+            assert group is not None
+            overview = dict(group.overview)
+        assert overview["summary"] == "The shop renames the order total; the ledger reads it."
+        assert [s["pr"] for s in overview["order"]] == ["acme/ledger#9", "acme/shop#1"]
+        assert [s["what"] for s in overview["flow"]] == ["order.created event"]
+        assert overview["risks"] == [
+            {"text": "The ledger reads a field the shop no longer sends.", "prs": ["acme/shop#1"]}
+        ]
+        assert len(overview["basis"]) == 2
+        request = next(
+            r
+            for r in h.anthropic.requests
+            if "flow"
+            in r.get("output_config", {}).get("format", {}).get("schema", {}).get("properties", {})
+        )
+        material = request["messages"][0]["content"]
+        assert '"pr": "acme/ledger#9"' in material
+        assert TITLE in material  # the contract finding, with its other side
+
+    def test_a_refusal_is_kept_as_the_error(self, tmp_path: Path) -> None:
+        h = _harness(tmp_path, Scenario(overview_reply=Reply(blocks=[], stop_reason="refusal")))
+        result = _paste(_client(h))
+        _drain(h)
+        with h.sessions() as session:
+            group = session.get(PrGroup, result["feature_id"])
+            assert group is not None
+            assert group.overview["error"] == "the model declined to write the overview"
+
+    def test_a_missing_group_is_ignored(self, h: Harness) -> None:
+        write_overview(h.services, 12345)
+
+
+class TestApi:
+    def test_detail_patch_and_actions(self, h: Harness) -> None:
+        client = _client(h)
+        feature_id = _paste(client, feature_name="Totals")["feature_id"]
+        assert client.post(f"/api/features/{feature_id}/overview").status_code == 409
+        assert client.post(f"/api/features/{feature_id}/review/generate").status_code == 409
+        _drain(h)
+        shop, ledger = _ids(h)
+
+        detail = client.get(f"/api/features/{feature_id}").json()
+        assert (detail["label"], detail["note"], detail["relation"]) == (
+            "Totals",
+            NOTE,
+            "cross-service",
+        )
+        verdicts = [m["verdict"] for m in detail["members"]]
+        assert detail["counts"] == {
+            "members": 2,
+            "analysed": 2,
+            "running": 0,
+            "needs_changes": verdicts.count("needs_changes"),
+        }
+        assert detail["verdict"] == "needs_changes"
+        assert [m["id"] for m in detail["members"]] == [shop, ledger]
+        assert detail["members"][0]["summary"] == "Adds sorting to the orders list."
+        assert detail["members"][0]["needs_cross_check"] is False
+        assert detail["members"][0]["drafts"] == []
+        # Each side's contract check raises the mismatch on its own PR.
+        cross = detail["cross_findings"]
+        assert {c["title"] for c in cross} == {TITLE}
+        assert "acme/shop#1" in {c["pr_label"] for c in cross}
+        overview = detail["overview"]
+        assert (overview["stale"], overview["writing"], overview["error"]) == (False, False, None)
+
+        listed = client.get("/api/prs").json()
+        assert {pr["feature"]["id"] for pr in listed} == {feature_id}
+        assert listed[0]["feature"]["label"] == "Totals"
+        assert client.get("/api/features").json() == [
+            {"id": feature_id, "label": "Totals", "member_count": 2}
+        ]
+
+        patched = client.patch(f"/api/features/{feature_id}", json={"name": "", "note": " New "})
+        assert patched.json() == {"id": feature_id, "name": "", "note": "New"}
+        # Without a name, a ticket both PRs share names the feature.
+        assert client.get(f"/api/features/{feature_id}").json()["label"] in (
+            "PAY-7",
+            "Sortable orders",
+        )
+
+        assert client.post(f"/api/features/{feature_id}/overview").json() == {"queued": True}
+        assert client.get(f"/api/features/{feature_id}").json()["overview"]["writing"] is True
+        generated = client.post(f"/api/features/{feature_id}/review/generate").json()
+        assert generated == {"pr_ids": [shop, ledger]}
+        assert len(client.post(f"/api/features/{feature_id}/analyse").json()["run_ids"]) == 2
+        _drain(h)
+        drafts = client.get(f"/api/features/{feature_id}").json()["members"][0]["drafts"]
+        assert drafts
+
+        assert client.get("/api/features/999").status_code == 404
+
+    def test_adding_members(self, h: Harness) -> None:
+        client = _client(h)
+        feature_id = client.post("/api/prs", json={"urls": [SHOP, LEDGER], "feature": True}).json()[
+            "feature_id"
+        ]
+        with h.sessions() as session:
+            group = session.get(PrGroup, feature_id)
+            assert group is not None
+            assert group.note == ""
+        added = client.post(
+            f"/api/features/{feature_id}/members",
+            json={"urls": [SHOP, "https://github.com/acme/web/pull/4", "nope"]},
+        ).json()
+        assert len(added["added"]) == 1
+        assert [e["url"] for e in added["errors"]] == ["nope"]
+        assert client.get(f"/api/features/{feature_id}").json()["counts"]["members"] == 3
+
+
+class TestViews:
+    def test_worst_verdict(self) -> None:
+        assert worst_verdict([]) is None
+        assert worst_verdict([None, Verdict.SAFE, Verdict.CAREFUL_LOOK]) == "careful_look"
+
+    def test_overview_stale_after_a_new_analysis(self, h: Harness) -> None:
+        client = _client(h)
+        feature_id = _paste(client)["feature_id"]
+        _drain(h)
+        shop, _ledger = _ids(h)
+        with session_scope(h.sessions) as session:
+            pr = session.get(PullRequest, shop)
+            assert pr is not None
+            queue_analysis(session, h.services, pr, full=True)
+        for claimed in iter(lambda: claim_next(h.services), None):
+            run_job(h.services, {**DEFAULT_HANDLERS, "feature-overview": lambda *_: None}, *claimed)
+        assert client.get(f"/api/features/{feature_id}").json()["overview"]["stale"] is True
+        with h.sessions() as session:
+            jobs = session.scalars(select(Job).where(Job.type == "feature-overview"))
+            assert any(j.status is JobStatus.DONE for j in jobs)

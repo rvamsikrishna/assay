@@ -1,4 +1,4 @@
-import { render, screen, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -299,21 +299,114 @@ describe("Dashboard", () => {
     expect(screen.getByRole("button", { name: "My review" })).toBeInTheDocument();
   });
 
-  it("adds several URLs at once and shows the ones it could not parse", async () => {
+  it("adds the links it finds, with the rest as the focus note, and shows what failed", async () => {
     const user = userEvent.setup();
     vi.spyOn(api, "listPrs").mockResolvedValue([]);
     const add = vi.spyOn(api, "addPrs").mockResolvedValue({
       added: [{ pr_id: 1, run_id: 1 }],
-      errors: [{ url: "nope", error: "not a pull request URL" }],
+      errors: [{ url: "acme/gone#9", error: "not found" }],
+      feature_id: null,
     });
     render(<Dashboard version={0} />);
     // Enter submits the bar, so several lines arrive by pasting.
     await screen.findByText("Nothing to review yet");
     await user.click(screen.getByLabelText("Pull request URLs"));
-    await user.paste("https://github.com/o/r/pull/1\nnope");
+    await user.paste("https://github.com/o/r/pull/1\nacme/gone#9\nFocus on the totals.");
+    expect(screen.getByLabelText("What will be analysed")).toHaveTextContent("2 pull requests");
+    expect(screen.getByLabelText("What will be analysed")).toHaveTextContent("Focus: Focus on the totals.");
     await user.click(screen.getByRole("button", { name: "Analyse" }));
-    expect(add).toHaveBeenCalledWith(["https://github.com/o/r/pull/1", "nope"]);
+    expect(add).toHaveBeenCalledWith(["https://github.com/o/r/pull/1", "acme/gone#9"], {
+      note: "Focus on the totals.",
+      feature: false,
+      featureName: "",
+    });
     const alert = await screen.findByRole("alert");
-    expect(within(alert).getByText("nope: not a pull request URL")).toBeInTheDocument();
+    expect(within(alert).getByText("acme/gone#9: not found")).toBeInTheDocument();
+  });
+
+  it("says so when there is no link in the text", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api, "listPrs").mockResolvedValue([]);
+    const add = vi.spyOn(api, "addPrs");
+    render(<Dashboard version={0} />);
+    await screen.findByText("Nothing to review yet");
+    await user.click(screen.getByLabelText("Pull request URLs"));
+    await user.paste("just words");
+    await user.click(screen.getByRole("button", { name: "Analyse" }));
+    expect(add).not.toHaveBeenCalled();
+    expect(await screen.findByRole("alert")).toHaveTextContent("No pull request link found.");
+  });
+
+  it("reviews several PRs as one feature and opens it", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api, "listPrs").mockResolvedValue([]);
+    const add = vi.spyOn(api, "addPrs").mockResolvedValue({ added: [], errors: [], feature_id: 4 });
+    const go = vi.spyOn(hooks, "navigate").mockImplementation(() => undefined);
+    render(<Dashboard version={0} />);
+    await screen.findByText("Nothing to review yet");
+    await user.click(screen.getByLabelText("Pull request URLs"));
+    await user.paste("acme/api#1 acme/web#2 Check the refund flow.");
+    await user.click(screen.getByLabelText("Review as one feature"));
+    await user.type(screen.getByLabelText("Feature name"), "Refunds");
+    await user.click(screen.getByRole("button", { name: "Analyse feature" }));
+    expect(add).toHaveBeenCalledWith(["acme/api#1", "acme/web#2"], {
+      note: "Check the refund flow.",
+      feature: true,
+      featureName: "Refunds",
+    });
+    await waitFor(() => {
+      expect(go).toHaveBeenCalledWith("/features/4");
+    });
+  });
+
+  it("lists a feature's PRs under one row that opens and closes", async () => {
+    const user = userEvent.setup();
+    const feature = {
+      id: 4,
+      label: "Refunds",
+      member_count: 2,
+      note: "",
+    };
+    vi.spyOn(api, "listPrs").mockResolvedValue([
+      row({
+        id: 1,
+        number: 1,
+        title: "API side",
+        feature,
+        verdict: "safe",
+        risk_score: 20,
+      }),
+      row({
+        id: 2,
+        number: 2,
+        title: "Web side",
+        feature,
+        verdict: "needs_changes",
+        risk_score: 60,
+      }),
+      row({ id: 3, number: 3, title: "Alone", risk_score: 10 }),
+    ]);
+    render(<Dashboard version={0} />);
+    const table = await screen.findByRole("table", { name: "Pull requests" });
+    expect(within(table).getByRole("link", { name: "Refunds" })).toHaveAttribute("href", "/features/4");
+    // Open at first: the feature's PRs follow its row.
+    expect(within(table).getByText("API side")).toBeInTheDocument();
+    expect(within(table).getByText("Web side")).toBeInTheDocument();
+    expect(within(table).getByText("Alone")).toBeInTheDocument();
+    expect(within(table).getByText("2 of 2 analysed · 1 needs changes")).toBeInTheDocument();
+    await user.click(
+      within(table).getByRole("button", {
+        name: "Hide the pull requests of Refunds",
+      }),
+    );
+    expect(within(table).queryByText("API side")).toBeNull();
+    // Closed, the row names its PRs, riskiest first as the list is sorted.
+    expect(within(table).getByText("acme/shop#2 · acme/shop#1")).toBeInTheDocument();
+    await user.click(
+      within(table).getByRole("button", {
+        name: "List the pull requests of Refunds",
+      }),
+    );
+    expect(within(table).getByText("API side")).toBeInTheDocument();
   });
 });

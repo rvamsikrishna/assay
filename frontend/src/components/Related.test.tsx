@@ -46,6 +46,7 @@ describe("Related", () => {
     render(<Related prId={1} repo="acme/shop" version={0} />);
     expect(await screen.findByText("(this PR)", { exact: false })).toBeInTheDocument();
     expect(screen.getByRole("link", { name: /acme\/ledger#9/ })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Review the feature as a whole" })).toHaveAttribute("href", "/features/3");
     await user.click(screen.getByRole("button", { name: "Unlink this PR" }));
     expect(leave).toHaveBeenCalledWith(1);
   });
@@ -55,10 +56,30 @@ describe("Related", () => {
     vi.spyOn(relatedApi, "get").mockResolvedValue({
       ...empty,
       references: [
-        { kind: "queue", value: "order.created", path: "app/events.py", line: 4, mapped: false },
-        { kind: "http", value: "PAYMENTS_URL", path: "app/config.py", line: 2, mapped: true },
+        {
+          kind: "queue",
+          value: "order.created",
+          path: "app/events.py",
+          line: 4,
+          mapped: false,
+        },
+        {
+          kind: "http",
+          value: "PAYMENTS_URL",
+          path: "app/config.py",
+          line: 2,
+          mapped: true,
+        },
       ],
-      service_links: [{ id: 5, from_repo: "acme/shop", to_repo: "acme/payments", kind: "http", hint: "PAYMENTS_URL" }],
+      service_links: [
+        {
+          id: 5,
+          from_repo: "acme/shop",
+          to_repo: "acme/payments",
+          kind: "http",
+          hint: "PAYMENTS_URL",
+        },
+      ],
     });
     const add = vi.spyOn(relatedApi, "addServiceLink").mockResolvedValue({
       id: 6,

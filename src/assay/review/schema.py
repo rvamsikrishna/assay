@@ -471,3 +471,39 @@ def parse_items[T: BaseModel](model: type[T], items: list[dict[str, Any]]) -> tu
         except ValidationError:
             dropped += 1
     return valid, dropped
+
+
+FEATURE_OVERVIEW_SCHEMA = _strict_object(
+    {
+        "summary": _STRING,
+        "order": {"type": "array", "items": _strict_object({"pr": _STRING, "reason": _STRING})},
+        "flow": {
+            "type": "array",
+            "items": _strict_object({"from_repo": _STRING, "to_repo": _STRING, "what": _STRING}),
+        },
+        "risks": {"type": "array", "items": _strict_object({"text": _STRING, "prs": _STRINGS})},
+    }
+)
+
+
+class OrderStep(_Model):
+    pr: str = ""
+    reason: str = ""
+
+
+class FlowStep(_Model):
+    from_repo: str = ""
+    to_repo: str = ""
+    what: str = ""
+
+
+class FeatureRisk(_Model):
+    text: str = ""
+    prs: list[str] = Field(default_factory=list)
+
+
+class FeatureOverviewOutput(_Model):
+    summary: str = ""
+    order: list[OrderStep] = Field(default_factory=list)
+    flow: list[FlowStep] = Field(default_factory=list)
+    risks: list[FeatureRisk] = Field(default_factory=list)

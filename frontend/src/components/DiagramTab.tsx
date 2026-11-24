@@ -4,6 +4,7 @@ import { Background, BackgroundVariant, Controls, Handle, Position, ReactFlow, t
 import { useMemo, useState } from "react";
 
 import { anchorLabel, kindLabel, worstSeverity } from "../lib/diagram";
+import { useStable } from "../lib/hooks";
 import { toFlow, type CardData } from "../lib/flow";
 import { diagramReplay, edgeKey, nextCall, stepText, stubbedNodes, type StackEntry } from "../lib/replay";
 import type { DiagramLocation, DiagramNode, DiagramView, ProbeRunView, TraceStep } from "../types";
@@ -202,7 +203,9 @@ function ReplayBar({ steps, step, others, outside, onStep, onBack, onClose }: Re
 }
 
 /** The flow the PR changes: a left-to-right graph, the part you picked, and the same as a list. */
-export function DiagramTab({ diagram, onOpen, onAsk, replay }: Props) {
+export function DiagramTab({ diagram: given, onOpen, onAsk, replay }: Props) {
+  // Refetched on every change in the app: lay the graph out again only when it changed.
+  const diagram = useStable(given);
   const flow = useMemo(() => (diagram?.applicable && diagram.nodes.length > 0 ? toFlow(diagram) : null), [diagram]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const run = replay?.run;
@@ -212,6 +215,48 @@ export function DiagramTab({ diagram, onOpen, onAsk, replay }: Props) {
   const stubbed = useMemo(
     () => (run && diagram ? stubbedNodes(diagram.nodes, run.result?.calls ?? []) : new Map<string, string[]>()),
     [run, diagram],
+  );
+  // New node objects make React Flow measure the nodes again before it draws edges, so they
+  // are built only when what they show changes.
+  const nodes = useMemo(
+    () =>
+      (flow?.nodes ?? []).map((n) => {
+        const shown = { ...n, selected: n.id === selectedId };
+        if (!followed) return shown;
+        const state = followed.current === n.id ? "now" : followed.reached.has(n.id) ? "ran" : "idle";
+        return {
+          ...shown,
+          data: {
+            ...n.data,
+            replay: {
+              state,
+              order: followed.reached.get(n.id) ?? null,
+              stubbed: stubbed.get(n.id) ?? [],
+            },
+          },
+        };
+      }),
+    [flow, selectedId, followed, stubbed],
+  );
+  const edges = useMemo(
+    () =>
+      followed
+        ? (flow?.edges ?? []).map((edge) => {
+            const passed = followed.edges.get(edgeKey(edge.source, edge.target));
+            return passed === undefined
+              ? {
+                  ...edge,
+                  className: `${edge.className ?? ""} flow-replay-idle`,
+                }
+              : {
+                  ...edge,
+                  label: passed,
+                  className: `${edge.className ?? ""} flow-replay-ran`,
+                  animated: true,
+                };
+          })
+        : (flow?.edges ?? []),
+    [flow, followed],
   );
   if (!diagram) return <p className="muted">No diagram for this analysis. Re-analyse to draw one.</p>;
   if (diagram.error) return <p className="muted">No diagram: {diagram.error}</p>;
@@ -246,25 +291,8 @@ export function DiagramTab({ diagram, onOpen, onAsk, replay }: Props) {
       <div className="two-col">
         <div className="card col-main diagram-canvas" data-testid="diagram-canvas">
           <ReactFlow
-            nodes={flow.nodes.map((n) => {
-              const shown = { ...n, selected: n.id === selectedId };
-              if (!followed) return shown;
-              const state = followed.current === n.id ? "now" : followed.reached.has(n.id) ? "ran" : "idle";
-              return {
-                ...shown,
-                data: { ...n.data, replay: { state, order: followed.reached.get(n.id) ?? null, stubbed: stubbed.get(n.id) ?? [] } },
-              };
-            })}
-            edges={
-              followed
-                ? flow.edges.map((edge) => {
-                    const passed = followed.edges.get(edgeKey(edge.source, edge.target));
-                    return passed === undefined
-                      ? { ...edge, className: `${edge.className ?? ""} flow-replay-idle` }
-                      : { ...edge, label: passed, className: `${edge.className ?? ""} flow-replay-ran`, animated: true };
-                  })
-                : flow.edges
-            }
+            nodes={nodes}
+            edges={edges}
             nodeTypes={NODE_TYPES}
             onNodeClick={(_event, node) => {
               setSelectedId(node.id);

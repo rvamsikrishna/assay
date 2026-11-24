@@ -23,7 +23,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any, Final
 
-from sqlalchemy import delete
+from sqlalchemy import delete, select
 
 from assay.db.engine import session_scope
 from assay.db.models import AnalysisRun, Diagram, Finding, FindingState
@@ -37,6 +37,7 @@ from assay.pipeline.common import (
     load_snapshot_view,
     local_mirror,
 )
+from assay.pipeline.incremental import reused_baseline
 from assay.review.prompts import DIAGRAM, DIAGRAM_TASK, SHARED_PREAMBLE
 from assay.review.schema import CHANGE_STATUSES, DIAGRAM_SCHEMA, EDGE_KINDS, NODE_KINDS
 from assay.services import Services
@@ -214,8 +215,20 @@ def stage_diagram(services: Services, run_id: int) -> None:
         if run is None or run.snapshot_id is None:
             raise PipelineError(f"analysis run {run_id} has no snapshot")
         view = load_snapshot_view(session, run.snapshot_id)
+        baseline_id = reused_baseline(run.config)
+        earlier = (
+            session.scalar(select(Diagram).where(Diagram.run_id == baseline_id))
+            if baseline_id is not None
+            else None
+        )
     diagram = Diagram(run_id=run_id)
-    if over_cap(services, run_id):
+    if earlier is not None:
+        # A cross-check reviews the same diff: the flow is the one drawn before.
+        diagram.applicable = earlier.applicable
+        diagram.reason = earlier.reason
+        diagram.graph = dict(earlier.graph)
+        diagram.error = earlier.error
+    elif over_cap(services, run_id):
         diagram.error = f"skipped: {OVER_CAP}"
     else:
         _draw(services, run_id, view, diagram)
