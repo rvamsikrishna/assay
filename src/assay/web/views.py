@@ -255,6 +255,29 @@ def feature_brief(pr: PullRequest) -> dict[str, Any] | None:
     }
 
 
+def feature_tab(pr: PullRequest, run: AnalysisRun | None) -> dict[str, Any]:
+    """A PR of a feature, as the switcher above the feature and PR pages shows it."""
+    return {
+        "id": pr.id,
+        "repo": pr.repo.full_name,
+        "number": pr.number,
+        "title": pr.title,
+        "risk_score": int(pr.risk_score) if pr.risk_score is not None else None,
+        "verdict": pr.verdict.value if pr.verdict else None,
+        "status": run.status.value if run is not None else None,
+    }
+
+
+def feature_tabs(session: Session, pr: PullRequest) -> list[dict[str, Any]]:
+    """The PRs of the PR's feature, in the feature's order; empty outside a feature."""
+    group = group_for(session, pr.id)
+    if group is None:
+        return []
+    return [
+        feature_tab(member, latest_run(session, member.id)) for member in members_of(session, group)
+    ]
+
+
 def update_view(info: dict[str, Any] | None, *, full: bool = False) -> dict[str, Any] | None:
     """What changed on GitHub since the last analysis (see assay.updates). The dashboard gets
     the summary; the PR page also gets the commits and the range-diff."""
@@ -680,6 +703,7 @@ def pr_detail(session: Session, pr: PullRequest) -> dict[str, Any]:
         },
         "done_run": run_view(done),
         "repo_id": pr.repo_id,
+        "feature_members": feature_tabs(session, pr),
         "context_used": {
             "conventions_read": list((done.config or {}).get("conventions_read", []))
             if done

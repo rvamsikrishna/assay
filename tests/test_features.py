@@ -21,6 +21,7 @@ from assay.db.models import (
     PrGroup,
     PullRequest,
     RunStatus,
+    Severity,
     Verdict,
 )
 from assay.features import (
@@ -572,3 +573,36 @@ class TestBatch:
             assert not is_dependency_path(path), path
         assert feature_label(PrGroup(id=5, name="", relation="batch"), []) == "Batch 5"
         assert feature_label(PrGroup(id=5, name="", relation="stacked"), []) == "Feature 5"
+
+
+class TestWorkspace:
+    def test_findings_and_switcher(self, h: Harness) -> None:
+        client = _client(h)
+        feature_id = _paste(client)["feature_id"]
+        _drain(h)
+        shop, ledger = _ids(h)
+
+        detail = client.get(f"/api/features/{feature_id}").json()
+        findings = detail["findings"]
+        assert findings
+        # Worst first, every one in a PR of the feature, none of them about the other PR.
+        ranks = [Severity(f["severity"]).rank for f in findings]
+        assert ranks == sorted(ranks, reverse=True)
+        assert {f["pr_id"] for f in findings} <= {shop, ledger}
+        assert all(f["related"] is None and not f["below_strictness"] for f in findings)
+        assert TITLE not in {f["title"] for f in findings}
+
+        # The PR page lists the feature's PRs for the switcher.
+        tabs = client.get(f"/api/prs/{ledger}").json()["feature_members"]
+        assert [t["id"] for t in tabs] == [shop, ledger]
+        assert tabs[0]["repo"] == "acme/shop"
+        assert tabs[0]["status"] == "done"
+        assert set(tabs[0]) == {"id", "repo", "number", "title", "risk_score", "verdict", "status"}
+
+    def test_a_lone_pr_has_no_switcher(self, h: Harness) -> None:
+        client = _client(h)
+        _paste(client)
+        _drain(h)
+        shop, _ledger = _ids(h)
+        assert client.delete(f"/api/prs/{shop}/group").status_code == 200
+        assert client.get(f"/api/prs/{shop}").json()["feature_members"] == []

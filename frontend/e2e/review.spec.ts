@@ -662,7 +662,25 @@ test.describe.serial("review a pull request end to end", () => {
     await expect(page.getByText("The shop renames the order total; the ledger reads it.")).toBeVisible();
     await expect(page.getByText("— The consumer must accept the new field first.")).toBeVisible();
     await expect(page.getByRole("region", { name: /Between the PRs/ })).toBeVisible();
+    await expect(page.getByRole("region", { name: /Findings in the PRs/ })).toBeVisible();
     await page.screenshot({ path: "test-results/feature-page.png", fullPage: true });
+
+    // The switcher: the feature and its PRs one click or one key apart, each PR on the tab you left it.
+    const switcher = page.getByRole("navigation", { name: "Pull requests in this feature" });
+    await expect(switcher.getByRole("link", { name: /Order totals in cents/ })).toHaveAttribute("aria-current", "page");
+    await switcher.getByRole("link", { name: /ledger#9/ }).click();
+    await expect(page).toHaveURL(/\/prs\/\d+$/);
+    const onPr = page.getByRole("navigation", { name: "Pull requests in this feature" });
+    await expect(onPr.getByRole("link", { name: /ledger#9/ })).toHaveAttribute("aria-current", "page");
+    await page.getByRole("tab", { name: /Changes/ }).click();
+    await page.screenshot({ path: "test-results/feature-pr-page.png" });
+    await page.keyboard.press("[");
+    await expect(onPr.getByRole("link", { name: /shop#1/ })).toHaveAttribute("aria-current", "page");
+    await page.keyboard.press("]");
+    await expect(onPr.getByRole("link", { name: /ledger#9/ })).toHaveAttribute("aria-current", "page");
+    await expect(page.getByRole("tab", { name: /Changes/ })).toHaveAttribute("aria-selected", "true");
+    await onPr.getByRole("link", { name: /Order totals in cents/ }).click();
+    await expect(page.getByRole("heading", { name: "Order totals in cents" })).toBeVisible();
 
     // The list shows the two PRs under the feature, and the PR page links back to it.
     await page.getByRole("link", { name: "Pull requests" }).first().click();

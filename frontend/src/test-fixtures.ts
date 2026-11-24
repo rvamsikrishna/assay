@@ -1,6 +1,8 @@
 import type {
   AgentView,
   Draft,
+  FeatureDetail,
+  FeatureMember,
   Finding,
   PrDetail,
   PrUpdateDetail,
@@ -137,6 +139,7 @@ export function makeDetail(overrides: Partial<PrDetail> = {}): PrDetail {
     },
     risk: [{ reason: "1 open finding(s)", points: 15 }],
     repo_id: 1,
+    feature_members: [],
     review_plan: null,
     context_used: { conventions_read: ["CONTRIBUTING.md"], knowledge_notes: 2, checklists_used: ["Python", "SQL"] },
     explanation: {
@@ -302,6 +305,104 @@ export function makeProbePanel(overrides: Partial<ProbePanel> = {}): ProbePanel 
     languages: { python: { label: "Python", can_trace: true } },
     functions: [makeProbeFunction()],
     targets: [],
+    ...overrides,
+  };
+}
+
+/** A feature's draft, as the feature page tests use them. */
+function featureDraft(overrides: Partial<Draft>): Draft {
+  return {
+    id: 1,
+    source_finding_id: null,
+    origin: "finding",
+    path: "api.py",
+    side: "RIGHT",
+    start_line: 5,
+    end_line: 5,
+    generated_body: "Validate the sort.",
+    body: "Validate the sort.",
+    edited: false,
+    suggestion_code: null,
+    severity: "high",
+    category: "security",
+    state: "draft",
+    outdated_reason: null,
+    ...overrides,
+  };
+}
+
+export function makeFeatureMember(id: number, repo: string, overrides: Partial<FeatureMember> = {}): FeatureMember {
+  return {
+    ...makeDetail().pr,
+    id,
+    repo,
+    number: id,
+    title: `PR ${String(id)}`,
+    summary: `Summary of **${repo}**.`,
+    verdict_reason: null,
+    needs_cross_check: false,
+    review_body: "",
+    drafts: [],
+    ...overrides,
+  };
+}
+
+export function makeFeature(overrides: Partial<FeatureDetail> = {}): FeatureDetail {
+  return {
+    id: 4,
+    name: "Refunds",
+    label: "Refunds",
+    note: "Refunds stay idempotent.",
+    kind: "feature",
+    relation: "cross-service",
+    formed_by: "manual",
+    created_at: "2026-11-23T10:00:00",
+    verdict: "needs_changes",
+    risk_score: 60,
+    counts: { members: 2, analysed: 2, running: 0, needs_changes: 1 },
+    members: [
+      makeFeatureMember(1, "acme/api", {
+        drafts: [featureDraft({ id: 11 }), featureDraft({ id: 12, state: "selected", path: null })],
+      }),
+      makeFeatureMember(2, "acme/web", { needs_cross_check: true }),
+    ],
+    cross_findings: [
+      {
+        ...makeFinding(),
+        id: 99,
+        title: "Field renamed on one side only",
+        severity: "high",
+        why_it_matters: "The web reads `total`.",
+        related: {
+          repo: "acme/web",
+          pr_id: 2,
+          number: 2,
+          path: "web/total.ts",
+          start_line: 3,
+          end_line: 3,
+          quote: "total",
+          anchored: true,
+          in_diff: true,
+          fix_in: "other",
+        },
+        pr_id: 1,
+        pr_label: "acme/api#1",
+      },
+    ],
+    overview: {
+      kind: "feature",
+      changes: [],
+      outliers: [],
+      summary: "The API adds refunds; the web shows them.",
+      order: [{ pr: "acme/api#1", reason: "The endpoint comes first." }],
+      flow: [{ from_repo: "acme/web", to_repo: "acme/api", what: "POST /refunds" }],
+      risks: [{ text: "The web retries without a key.", prs: ["acme/web#2"] }],
+      error: null,
+      written_at: "2026-11-23T10:00:00",
+      stale: false,
+      writing: false,
+    },
+    findings: [],
     ...overrides,
   };
 }

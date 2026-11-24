@@ -99,7 +99,8 @@ Backend, `src/assay/`:
   linters leave them alone), `service.py` (jobs, runs, views, drafts), `planner.py` (model
   suggestions and typed words), `testcode.py` (a run as pytest or Vitest, and as a comment).
 
-Frontend, `frontend/src/`: `pages/` (Dashboard, PrPage, FeaturePage, Agents, Rules, Costs, Settings),
+Frontend, `frontend/src/`: `pages/` (Dashboard, PrPage, FeaturePage, Agents, Rules, Costs, Settings;
+the feature workspace is `components/FeatureSwitcher.tsx` with `lib/workspace.ts`),
 `components/`, `lib/` (pure logic with unit tests: `prList.ts`, `features.ts`, `paste.ts`, `format.ts`, `diff.ts`,
 `shields.ts`, ...), `api.ts` (every call sends `x-assay-token`), `types.ts`, `styles.css`
 (design tokens with light and dark themes; no CSS framework). Probing: `components/ProbeTab.tsx`,

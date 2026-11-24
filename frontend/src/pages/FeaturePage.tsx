@@ -2,12 +2,15 @@ import { useState, type MouseEvent } from "react";
 
 import { api, featuresApi, relatedApi } from "../api";
 import { RiskBadge, RunState, SeverityBadge, VerdictBadge } from "../components/Badges";
+import { FeatureSwitcher, SwitcherWhileLoading, type SwitcherFeature } from "../components/FeatureSwitcher";
 import { Icon } from "../components/Icon";
 import { Markdown } from "../components/Markdown";
 import { errorMessage } from "../lib/format";
 import { navigate, useResource } from "../lib/hooks";
 import { splitPaste } from "../lib/paste";
+import { findingHref } from "../lib/workspace";
 import type { CrossFinding, Draft, FeatureDetail, FeatureKind, FeatureMember, FeatureOverview } from "../types";
+
 
 function go(href: string) {
   return (e: MouseEvent) => {
@@ -27,7 +30,7 @@ function nounOf(kind: FeatureKind): string {
 }
 
 function prHref(member: { id: number }, tab?: string): string {
-  return tab ? `/prs/${member.id}?tab=${tab}` : `/prs/${member.id}`;
+  return tab ? `/prs/${String(member.id)}?tab=${tab}` : `/prs/${String(member.id)}`;
 }
 
 /** The feature's name and focus note, edited together. */
@@ -352,9 +355,9 @@ function CrossFindings({ findings, kind }: { findings: CrossFinding[]; kind: Fea
               <div className="row wrap">
                 <SeverityBadge severity={finding.severity} />
                 <a
-                  href={`/prs/${finding.pr_id}?severity=${finding.severity}`}
+                  href={findingHref(finding.pr_id, finding.id)}
                   className="pr-link"
-                  onClick={go(`/prs/${finding.pr_id}?severity=${finding.severity}`)}
+                  onClick={go(findingHref(finding.pr_id, finding.id))}
                 >
                   {finding.title}
                 </a>
@@ -524,6 +527,64 @@ function Drafts({ feature, onChanged }: { feature: FeatureDetail; onChanged: () 
   );
 }
 
+function FindingsCard({ findings }: { findings: CrossFinding[] }) {
+  // The serious ones are listed; low and nit ones wait behind a click, as on a PR's page.
+  const main = findings.filter((f) => f.severity !== "low" && f.severity !== "nit");
+  const minor = findings.filter((f) => f.severity === "low" || f.severity === "nit");
+  const item = (finding: CrossFinding) => (
+    <li key={finding.id} className="cross-finding">
+      <div className="row wrap">
+        <SeverityBadge severity={finding.severity} />
+        <a href={findingHref(finding.pr_id, finding.id)} className="pr-link" onClick={go(findingHref(finding.pr_id, finding.id))}>
+          {finding.title}
+        </a>
+      </div>
+      <span className="xs muted mono">
+        {finding.pr_label}
+        {finding.path ? ` ${finding.path}${finding.start_line === null ? "" : `:${String(finding.start_line)}`}` : ""}
+      </span>
+    </li>
+  );
+  return (
+    <section className="card card-pad stack" aria-labelledby="feature-findings">
+      <h2 id="feature-findings">Findings in the PRs ({findings.length})</h2>
+      {findings.length === 0 ? (
+        <p className="small muted">No open findings in any PR.</p>
+      ) : (
+        <>
+          {main.length > 0 && <ul className="stack cross-findings">{main.map(item)}</ul>}
+          {minor.length > 0 && (
+            <details>
+              <summary className="small">
+                <Icon name="chevron-right" size="sm" className="disclosure-icon" />
+                {minor.length} low or nit finding{minor.length === 1 ? "" : "s"}
+              </summary>
+              <ul className="stack cross-findings">{minor.map(item)}</ul>
+            </details>
+          )}
+        </>
+      )}
+    </section>
+  );
+}
+
+function switcherFeature(data: FeatureDetail): SwitcherFeature {
+  return {
+    id: data.id,
+    label: data.label,
+    kind: data.kind,
+    members: data.members.map((m) => ({
+      id: m.id,
+      repo: m.repo,
+      number: m.number,
+      title: m.title,
+      risk_score: m.risk_score,
+      verdict: m.verdict,
+      status: m.run?.status ?? null,
+    })),
+  };
+}
+
 export function FeaturePage({ featureId, version }: { featureId: number; version: number }) {
   const feature = useResource(() => featuresApi.get(featureId), `${String(featureId)}:${String(version)}`);
   const [error, setError] = useState<string | null>(null);
@@ -535,7 +596,14 @@ export function FeaturePage({ featureId, version }: { featureId: number; version
       </main>
     );
   }
-  if (!data) return <main className="page" aria-busy="true" />;
+  if (!data) {
+    return (
+      <>
+        <SwitcherWhileLoading featureId={featureId} />
+        <main className="page" aria-busy="true" />
+      </>
+    );
+  }
 
   const analyse = (full: boolean): void => {
     setError(null);
@@ -545,58 +613,62 @@ export function FeaturePage({ featureId, version }: { featureId: number; version
   };
   const { counts } = data;
   return (
-    <main className="page stack feature-page">
-      <nav className="row small crumbs" aria-label="Breadcrumb">
-        <a href="/" onClick={go("/")}>
-          Pull requests
-        </a>
-        <span className="muted">/</span>
-        <span>{data.kind === "batch" ? "Batch" : "Feature"}</span>
-      </nav>
-      <div className="row wrap page-head">
-        <div className="stack page-title">
-          <h1>{data.label}</h1>
-          <p className="sub small">
-            {relationText(data.relation)} · {counts.members} PRs · {counts.analysed} analysed
-            {counts.running > 0 ? ` · ${String(counts.running)} running` : ""}
-            {counts.needs_changes > 0 ? ` · ${String(counts.needs_changes)} need changes` : ""}
-          </p>
+    <>
+      <FeatureSwitcher feature={switcherFeature(data)} current="feature" />
+      <main className="page stack feature-page">
+        <nav className="row small crumbs" aria-label="Breadcrumb">
+          <a href="/" onClick={go("/")}>
+            Pull requests
+          </a>
+          <span className="muted">/</span>
+          <span>{data.kind === "batch" ? "Batch" : "Feature"}</span>
+        </nav>
+        <div className="row wrap page-head">
+          <div className="stack page-title">
+            <h1>{data.label}</h1>
+            <p className="sub small">
+              {relationText(data.relation)} · {counts.members} PRs · {counts.analysed} analysed
+              {counts.running > 0 ? ` · ${String(counts.running)} running` : ""}
+              {counts.needs_changes > 0 ? ` · ${String(counts.needs_changes)} need changes` : ""}
+            </p>
+          </div>
+          <div className="row wrap">
+            <RiskBadge score={data.risk_score} large />
+            <VerdictBadge verdict={data.verdict} />
+            <button
+              type="button"
+              className="btn"
+              onClick={() => {
+                analyse(false);
+              }}
+            >
+              <Icon name="refresh" />
+              Analyse again
+            </button>
+          </div>
         </div>
-        <div className="row wrap">
-          <RiskBadge score={data.risk_score} large />
-          <VerdictBadge verdict={data.verdict} />
-          <button
-            type="button"
-            className="btn"
-            onClick={() => {
-              analyse(false);
-            }}
-          >
-            <Icon name="refresh" />
-            Analyse again
-          </button>
+        {error && <p className="notice notice-error">{error}</p>}
+        <div className="feature-layout">
+          <div className="stack feature-main">
+            <OverviewCard feature={data} onAsked={feature.reload} />
+            <section className="stack" aria-labelledby="feature-prs">
+              <h2 id="feature-prs">Pull requests</h2>
+              <ul className="stack feature-members">
+                {data.members.map((member) => (
+                  <MemberRow key={member.id} member={member} onChanged={feature.reload} />
+                ))}
+              </ul>
+              <AddMembers featureId={data.id} onAdded={feature.reload} />
+            </section>
+            <FindingsCard findings={data.findings} />
+            <CrossFindings findings={data.cross_findings} kind={data.kind} />
+            <Drafts feature={data} onChanged={feature.reload} />
+          </div>
+          <aside className="stack feature-side">
+            <Details key={data.id} feature={data} onSaved={feature.reload} />
+          </aside>
         </div>
-      </div>
-      {error && <p className="notice notice-error">{error}</p>}
-      <div className="feature-layout">
-        <div className="stack feature-main">
-          <OverviewCard feature={data} onAsked={feature.reload} />
-          <section className="stack" aria-labelledby="feature-prs">
-            <h2 id="feature-prs">Pull requests</h2>
-            <ul className="stack feature-members">
-              {data.members.map((member) => (
-                <MemberRow key={member.id} member={member} onChanged={feature.reload} />
-              ))}
-            </ul>
-            <AddMembers featureId={data.id} onAdded={feature.reload} />
-          </section>
-          <CrossFindings findings={data.cross_findings} kind={data.kind} />
-          <Drafts feature={data} onChanged={feature.reload} />
-        </div>
-        <aside className="stack feature-side">
-          <Details key={data.id} feature={data} onSaved={feature.reload} />
-        </aside>
-      </div>
-    </main>
+      </main>
+    </>
   );
 }

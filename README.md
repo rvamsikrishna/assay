@@ -128,9 +128,12 @@ opens:
 - Once every PR is analysed and cross-checked, the model writes an overview: what the feature
   does end to end, the order to merge and deploy the PRs, the flow across services, and risks
   between the PRs.
-- The feature page lists the PRs, the mismatches found between them, and every PR's draft
-  comments, which you can edit and pick there. Each PR is still previewed and posted as its own
-  review from its own page; nothing is posted from the feature page.
+- A strip above the feature page and above each of its PRs' pages switches between them in one
+  click, or with `[` and `]`; each PR opens on the tab you left it on.
+- The feature page lists the PRs, every PR's findings (worst first), the mismatches found
+  between them, and every PR's draft comments, which you can edit and pick there.
+- Each PR is still previewed and posted as its own review from its own page; nothing is posted
+  from the feature page.
 - On the dashboard a feature is one row with its PRs under it (the highest risk, the worst
   verdict, the totals). Linking PRs from the Related changes card makes a feature too.
 

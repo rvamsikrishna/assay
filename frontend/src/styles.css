@@ -1128,3 +1128,20 @@ details.run-progress > summary .run-progress-meta, details.run-progress > summar
   .feature-layout { grid-template-columns: minmax(0, 1fr); }
   .feature-side { position: static; order: -1; }
 }
+
+/* The feature workspace: the feature and its PRs, one click apart, above each of their pages. */
+.feature-switcher { background: var(--surface); border-bottom: 1px solid var(--border); }
+.feature-switcher-inner { max-width: var(--content-max); margin: 0 auto; padding: var(--sp-4) var(--sp-8); display: flex; align-items: stretch; gap: var(--sp-3); overflow-x: auto; scrollbar-width: thin; }
+.switch-item { display: flex; align-items: center; gap: var(--sp-4); flex: 0 1 auto; min-width: 0; max-width: 300px; padding: var(--sp-3) var(--sp-5); border: 1px solid var(--border); border-radius: var(--radius); color: var(--text); text-decoration: none; }
+.switch-item:hover { background: var(--surface-2); text-decoration: none; }
+.switch-item[aria-current="page"] { border-color: var(--text); box-shadow: inset 0 -2px 0 var(--text); }
+.switch-feature { flex-shrink: 0; max-width: 260px; }
+.switch-text { gap: 0; min-width: 0; }
+.switch-label { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.switch-keys { align-self: center; margin-left: auto; padding-left: var(--sp-4); white-space: nowrap; }
+.verdict-compact { width: 24px; padding: 0; justify-content: center; flex-shrink: 0; }
+@media (max-width: 720px) {
+  .feature-switcher-inner { padding: var(--sp-4); }
+  .switch-keys { display: none; }
+  .switch-item { max-width: 220px; }
+}

@@ -7,6 +7,7 @@ import { RiskBadge, RunState, VerdictBadge } from "../components/Badges";
 import { DiffView, type DiffFocus } from "../components/DiffView";
 import { EstimatePrompt } from "../components/EstimatePrompt";
 import { ExportButtons } from "../components/ExportButtons";
+import { FeatureSwitcher, SwitcherWhileLoading } from "../components/FeatureSwitcher";
 import { FocusNote } from "../components/FocusNote";
 import { Icon } from "../components/Icon";
 import { Markdown } from "../components/Markdown";
@@ -18,17 +19,17 @@ import { Related } from "../components/Related";
 import { ReviewPanel } from "../components/ReviewPanel";
 import { RunProgress } from "../components/RunProgress";
 import { UpdateNotice } from "../components/UpdateNotice";
-import { inView, SEVERITY_ORDER, verdictTone } from "../lib/format";
+import { inView, verdictTone } from "../lib/format";
 import { navigate, useResource } from "../lib/hooks";
 import { useKeys } from "../lib/keys";
 import { localToday } from "../lib/prList";
-import type { ChatContext, Finding, ProbeRunView, Severity } from "../types";
+import { initialTab, parsePageParams, PR_TABS, rememberTab, type PageParams, type PrTab } from "../lib/workspace";
+import type { ChatContext, Finding, ProbeRunView } from "../types";
 
 // The diagram renderer is large and rarely needed: it loads when the tab is first opened.
 const DiagramTab = lazy(async () => ({ default: (await import("../components/DiagramTab")).DiagramTab }));
 
-type Tab = "overview" | "assessment" | "changes" | "chat" | "review" | "diagram" | "probe";
-const TAB_ORDER: Tab[] = ["overview", "assessment", "changes", "chat", "review", "diagram", "probe"];
+type Tab = PrTab;
 
 const CI_LABEL: Record<string, string> = {
   failure: "CI failing",
@@ -58,28 +59,23 @@ function useScrolledPast(): [RefObject<HTMLDivElement | null>, boolean] {
   return [ref, past];
 }
 
-/** The ?severity= the page was opened with, dropped from the address so it applies once. */
-function severityParam(): Severity | null {
-  const value = new URLSearchParams(window.location.search).get("severity");
-  if (value === null) return null;
-  window.history.replaceState(window.history.state, "", window.location.pathname);
-  return (SEVERITY_ORDER as readonly string[]).includes(value) ? (value as Severity) : null;
-}
-
-/** The ?tab= the page was opened with (the feature page links to a PR's Review tab). */
-function tabParam(): Tab | null {
-  const value = new URLSearchParams(window.location.search).get("tab");
-  if (value === null) return null;
-  window.history.replaceState(window.history.state, "", window.location.pathname);
-  return (TAB_ORDER as readonly string[]).includes(value) ? (value as Tab) : null;
+/**
+ * What the link that opened the page asked for (a tab, a finding, a place in the diff),
+ * dropped from the address so it applies once.
+ */
+function takePageParams(): PageParams {
+  const params = parsePageParams(window.location.search);
+  if (window.location.search) window.history.replaceState(window.history.state, "", window.location.pathname);
+  return params;
 }
 
 export function PrPage({ prId, version }: { prId: number; version: number }) {
   const detail = useResource(() => api.getPr(prId), `${prId}:${version}`);
-  // A severity badge on the list links here with ?severity=: open the first finding of it.
-  const [jumpTo] = useState(() => severityParam());
-  const [tab, setTab] = useState<Tab>(() => tabParam() ?? (jumpTo ? "assessment" : "overview"));
-  const [focus, setFocus] = useState<DiffFocus | null>(null);
+  // A severity badge on the list links here with ?severity=, the feature page with ?finding=,
+  // ?path= or ?tab=; the switcher with the tab you left the PR on.
+  const [params] = useState(takePageParams);
+  const [tab, setTab] = useState<Tab>(() => initialTab(params));
+  const [focus, setFocus] = useState<DiffFocus | null>(() => (params.focus ? { ...params.focus, nonce: Date.now() } : null));
   const [actionError, setActionError] = useState<string | null>(null);
   const [chatContext, setChatContext] = useState<ChatContext | null>(null);
   const [probeFocus, setProbeFocus] = useState<ProbeFocus | null>(null);
@@ -94,9 +90,12 @@ export function PrPage({ prId, version }: { prId: number; version: number }) {
   } | null>(null);
   const [showKeys, setShowKeys] = useState(false);
   const [titleEnd, scrolledPast] = useScrolledPast();
+  useEffect(() => {
+    rememberTab(prId, tab);
+  }, [prId, tab]);
   useKeys({
     ...Object.fromEntries(
-      TAB_ORDER.map((name, index) => [
+      PR_TABS.map((name, index) => [
         String(index + 1),
         () => {
           setTab(name);
@@ -120,10 +119,13 @@ export function PrPage({ prId, version }: { prId: number; version: number }) {
   }
   if (!detail.data) {
     return (
-      <main className="page" aria-busy="true">
-        <span className="skeleton skeleton-title" />
-        <p className="muted">Loading…</p>
-      </main>
+      <>
+        <SwitcherWhileLoading prId={prId} />
+        <main className="page" aria-busy="true">
+          <span className="skeleton skeleton-title" />
+          <p className="muted">Loading…</p>
+        </main>
+      </>
     );
   }
   const data = detail.data;
@@ -191,6 +193,12 @@ export function PrPage({ prId, version }: { prId: number; version: number }) {
 
   return (
     <>
+      {pr.feature && data.feature_members.length > 0 && (
+        <FeatureSwitcher
+          feature={{ id: pr.feature.id, label: pr.feature.label, kind: pr.feature.kind, members: data.feature_members }}
+          current={prId}
+        />
+      )}
       <section className="pr-head">
         <div className="pr-head-inner">
           <nav className="row wrap small crumbs" aria-label="Breadcrumb">
@@ -408,6 +416,11 @@ export function PrPage({ prId, version }: { prId: number; version: number }) {
               <li>
                 <kbd>Ctrl</kbd>+<kbd>Enter</kbd> send a chat question
               </li>
+              {data.feature_members.length > 0 && (
+                <li>
+                  <kbd>[</kbd> / <kbd>]</kbd> previous / next page of the {pr.feature?.kind === "batch" ? "batch" : "feature"}
+                </li>
+              )}
               <li>
                 <kbd>?</kbd> show or hide this, <kbd>Esc</kbd> close
               </li>
@@ -428,7 +441,13 @@ export function PrPage({ prId, version }: { prId: number; version: number }) {
           <RunProgress run={latest} agents={data.live_agents ?? []} />
         )}
         {tab === "assessment" && (
-          <Assessment detail={data} onChanged={detail.reload} onShowInDiff={showInDiff} jumpTo={jumpTo} />
+          <Assessment
+            detail={data}
+            onChanged={detail.reload}
+            onShowInDiff={showInDiff}
+            jumpTo={params.severity}
+            jumpToFinding={params.finding}
+          />
         )}
         {tab === "changes" &&
           (data.snapshot ? (

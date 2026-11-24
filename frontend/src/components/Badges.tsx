@@ -46,9 +46,27 @@ export function ConfidenceBadge({ confidence }: { confidence: Confidence }) {
   );
 }
 
-export function VerdictBadge({ verdict }: { verdict: Verdict | null }) {
-  if (verdict === null) return <span className="verdict verdict-none">Not assessed</span>;
+export function VerdictBadge({ verdict, compact = false }: { verdict: Verdict | null; compact?: boolean }) {
+  if (verdict === null) {
+    return compact ? (
+      <span className="verdict verdict-none verdict-compact" title="Not assessed">
+        <Icon name="dashed-circle" />
+        <span className="sr-only">Not assessed</span>
+      </span>
+    ) : (
+      <span className="verdict verdict-none">Not assessed</span>
+    );
+  }
   const { label, icon } = VERDICT[verdict];
+  if (compact) {
+    // The glyph alone, for tight rows; the word stays for screen readers and on hover.
+    return (
+      <span className={`verdict verdict-${verdictTone(verdict)} verdict-compact`} title={label}>
+        <Icon name={icon} />
+        <span className="sr-only">{label}</span>
+      </span>
+    );
+  }
   return (
     <span className={`verdict verdict-${verdictTone(verdict)}`}>
       <Icon name={icon} />

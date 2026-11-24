@@ -4,105 +4,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { api, featuresApi, relatedApi } from "../api";
 import * as hooks from "../lib/hooks";
-import { makeDetail, makeFinding } from "../test-fixtures";
-import type { Draft, FeatureDetail, FeatureMember } from "../types";
+import { makeFeature as feature, makeFinding } from "../test-fixtures";
 import { FeaturePage } from "./FeaturePage";
-
-function draft(overrides: Partial<Draft>): Draft {
-  return {
-    id: 1,
-    source_finding_id: null,
-    origin: "finding",
-    path: "api.py",
-    side: "RIGHT",
-    start_line: 5,
-    end_line: 5,
-    generated_body: "Validate the sort.",
-    body: "Validate the sort.",
-    edited: false,
-    suggestion_code: null,
-    severity: "high",
-    category: "security",
-    state: "draft",
-    outdated_reason: null,
-    ...overrides,
-  };
-}
-
-function member(id: number, repo: string, overrides: Partial<FeatureMember> = {}): FeatureMember {
-  return {
-    ...makeDetail().pr,
-    id,
-    repo,
-    number: id,
-    title: `PR ${String(id)}`,
-    summary: `Summary of **${repo}**.`,
-    verdict_reason: null,
-    needs_cross_check: false,
-    review_body: "",
-    drafts: [],
-    ...overrides,
-  };
-}
-
-function feature(overrides: Partial<FeatureDetail> = {}): FeatureDetail {
-  return {
-    id: 4,
-    name: "Refunds",
-    label: "Refunds",
-    note: "Refunds stay idempotent.",
-    kind: "feature",
-    relation: "cross-service",
-    formed_by: "manual",
-    created_at: "2026-11-23T10:00:00",
-    verdict: "needs_changes",
-    risk_score: 60,
-    counts: { members: 2, analysed: 2, running: 0, needs_changes: 1 },
-    members: [
-      member(1, "acme/api", {
-        drafts: [draft({ id: 11 }), draft({ id: 12, state: "selected", path: null })],
-      }),
-      member(2, "acme/web", { needs_cross_check: true }),
-    ],
-    cross_findings: [
-      {
-        ...makeFinding(),
-        id: 99,
-        title: "Field renamed on one side only",
-        severity: "high",
-        why_it_matters: "The web reads `total`.",
-        related: {
-          repo: "acme/web",
-          pr_id: 2,
-          number: 2,
-          path: "web/total.ts",
-          start_line: 3,
-          end_line: 3,
-          quote: "total",
-          anchored: true,
-          in_diff: true,
-          fix_in: "other",
-        },
-        pr_id: 1,
-        pr_label: "acme/api#1",
-      },
-    ],
-    overview: {
-      kind: "feature",
-      changes: [],
-      outliers: [],
-      summary: "The API adds refunds; the web shows them.",
-      order: [{ pr: "acme/api#1", reason: "The endpoint comes first." }],
-      flow: [{ from_repo: "acme/web", to_repo: "acme/api", what: "POST /refunds" }],
-      risks: [{ text: "The web retries without a key.", prs: ["acme/web#2"] }],
-      error: null,
-      written_at: "2026-11-23T10:00:00",
-      stale: false,
-      writing: false,
-    },
-    ...overrides,
-  };
-}
 
 describe("FeaturePage", () => {
   beforeEach(() => {
@@ -127,6 +30,34 @@ describe("FeaturePage", () => {
       "href",
       "/prs/1?tab=review",
     );
+  });
+
+  it("shows the switcher and every PR's findings, the minor ones folded away", async () => {
+    vi.spyOn(featuresApi, "get").mockResolvedValue(
+      feature({
+        findings: [
+          { ...makeFinding(), id: 7, severity: "high", title: "Refund not idempotent", path: "api.py", start_line: 9, pr_id: 1, pr_label: "acme/api#1" },
+          { ...makeFinding(), id: 8, severity: "nit", title: "Spelling", path: null, start_line: null, pr_id: 2, pr_label: "acme/web#2" },
+        ],
+      }),
+    );
+    render(<FeaturePage featureId={4} version={0} />);
+    const switcher = await screen.findByRole("navigation", { name: "Pull requests in this feature" });
+    expect(within(switcher).getByRole("link", { name: /Refunds/ })).toHaveAttribute("aria-current", "page");
+    expect(within(switcher).getByRole("link", { name: /web#2/ })).toHaveAttribute("href", "/prs/2");
+    const findings = screen.getByRole("region", { name: "Findings in the PRs (2)" });
+    expect(within(findings).getByRole("link", { name: "Refund not idempotent" })).toHaveAttribute("href", "/prs/1?finding=7");
+    expect(within(findings).getByText("acme/api#1 api.py:9")).toBeInTheDocument();
+    expect(within(findings).getByText("1 low or nit finding")).toBeInTheDocument();
+    // The findings between the PRs open the finding itself.
+    const between = screen.getByRole("region", { name: "Between the PRs (1)" });
+    expect(within(between).getByRole("link", { name: "Field renamed on one side only" })).toHaveAttribute("href", "/prs/1?finding=99");
+  });
+
+  it("says when no PR has findings", async () => {
+    vi.spyOn(featuresApi, "get").mockResolvedValue(feature());
+    render(<FeaturePage featureId={4} version={0} />);
+    expect(await screen.findByText("No open findings in any PR.")).toBeInTheDocument();
   });
 
   it("says when the overview is not written yet, failed or is out of date", async () => {

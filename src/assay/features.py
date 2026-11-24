@@ -45,6 +45,7 @@ from assay.db.models import (
     PrGroup,
     PullRequest,
     RunStatus,
+    Severity,
     Verdict,
 )
 from assay.db.types import utcnow
@@ -72,8 +73,15 @@ from assay.review.schema import (
     FeatureOverviewOutput,
     FeatureRisk,
 )
+from assay.review.strictness import strictness
 from assay.services import Services
-from assay.web.views import active_jobs, draft_view, finding_view, pr_summary, queue_positions
+from assay.web.views import (
+    active_jobs,
+    draft_view,
+    finding_view,
+    pr_summary,
+    queue_positions,
+)
 
 log = logging.getLogger(__name__)
 
@@ -83,6 +91,13 @@ _VERDICT_RANK: Final = {Verdict.NEEDS_CHANGES: 0, Verdict.CAREFUL_LOOK: 1, Verdi
 _FINDINGS_PER_PR: Final = 12
 _FILES_PER_PR: Final = 40
 _DEPENDENCY_DIFF_CHARS: Final = 6_000
+# Findings that leave a PR out of the set aside, as the PR page counts them (lib/format.ts inView).
+_SET_ASIDE: Final = (
+    FindingState.DISMISSED,
+    FindingState.REJECTED,
+    FindingState.FIXED,
+    FindingState.SUPPRESSED,
+)
 # The kinds you can choose for a change set, and the relation each one is stored as.
 KINDS: Final = {"feature": "cross-service", BATCH: BATCH}
 
@@ -378,13 +393,30 @@ def overview_view(session: Session, group: PrGroup, members: list[PullRequest]) 
     }
 
 
+def _in_pr_findings(session: Session, pr: PullRequest) -> list[dict[str, Any]]:
+    """The PR's findings as its own page shows them by default: not set aside, not below the
+    repository's strictness. Findings about another PR are listed apart (cross findings)."""
+    run = done_run(session, pr.id)
+    if run is None:
+        return []
+    level = strictness(pr.repo.strictness)
+    views = [
+        {**finding_view(f, level), "pr_id": pr.id, "pr_label": _label(pr)}
+        for f in run.findings
+        if f.related is None and f.state not in _SET_ASIDE
+    ]
+    return [v for v in views if not v["below_strictness"]]
+
+
 def feature_detail(session: Session, group: PrGroup) -> dict[str, Any]:
     jobs = active_jobs(session)
     positions = queue_positions(session)
     members = members_of(session, group)
     views: list[dict[str, Any]] = []
     cross: list[dict[str, Any]] = []
+    findings: list[dict[str, Any]] = []
     for pr in members:
+        findings.extend(_in_pr_findings(session, pr))
         run = latest_run(session, pr.id)
         done = done_run(session, pr.id)
         drafts = _drafts(session, pr)
@@ -407,6 +439,7 @@ def feature_detail(session: Session, group: PrGroup) -> dict[str, Any]:
         for finding in _contract_findings(session, pr):
             cross.append({**finding_view(finding), "pr_id": pr.id, "pr_label": _label(pr)})
     analysed = [pr for pr in members if done_run(session, pr.id) is not None]
+    overview = overview_view(session, group, members)
     return {
         "id": group.id,
         "name": group.name,
@@ -428,7 +461,9 @@ def feature_detail(session: Session, group: PrGroup) -> dict[str, Any]:
         },
         "members": views,
         "cross_findings": cross,
-        "overview": overview_view(session, group, members),
+        # Worst first; the sort is stable, so PRs keep their order within a severity.
+        "findings": sorted(findings, key=lambda f: -Severity(f["severity"]).rank),
+        "overview": overview,
     }
 
 

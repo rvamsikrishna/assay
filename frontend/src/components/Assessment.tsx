@@ -80,10 +80,18 @@ interface Props {
   onShowInDiff: (finding: Finding) => void;
   /** Start on the first finding of this severity, showing it even if it is speculative or below the strictness. */
   jumpTo?: Severity | null;
+  /** Start on this finding, the same way. */
+  jumpToFinding?: number | null;
 }
 
-export function Assessment({ detail, onChanged, onShowInDiff, jumpTo = null }: Props) {
-  const [target] = useState(() => (jumpTo ? firstOfSeverity(detail, jumpTo) : undefined));
+export function Assessment({ detail, onChanged, onShowInDiff, jumpTo = null, jumpToFinding = null }: Props) {
+  const [target] = useState(() =>
+    jumpToFinding !== null
+      ? detail.findings.find((f) => f.id === jumpToFinding)
+      : jumpTo
+        ? firstOfSeverity(detail, jumpTo)
+        : undefined,
+  );
   const [showSpeculative, setShowSpeculative] = useState(target?.confidence === "speculative");
   const findings = detail.findings;
   const [showBelow, setShowBelow] = useState(target?.below_strictness ?? false);

@@ -192,6 +192,18 @@ export interface FeatureOverview {
   writing: boolean;
 }
 
+/** A PR of a feature, as the switcher above the feature and PR pages shows it. */
+export interface FeatureTab {
+  id: number;
+  repo: string;
+  number: number;
+  title: string;
+  risk_score: number | null;
+  verdict: Verdict | null;
+  /** The latest analysis's status; null before the first. */
+  status: RunView["status"] | null;
+}
+
 export interface FeatureDetail {
   id: number;
   name: string;
@@ -212,6 +224,8 @@ export interface FeatureDetail {
   };
   members: FeatureMember[];
   cross_findings: CrossFinding[];
+  /** Every PR's findings, as each PR's page shows them, worst first; not the cross findings. */
+  findings: CrossFinding[];
   overview: FeatureOverview;
 }
 
@@ -734,6 +748,8 @@ export interface PrDetail {
   done_run: RunView | null;
   risk: { reason: string; points: number }[];
   repo_id: number;
+  /** The PRs of its feature, this one included; empty outside a feature. */
+  feature_members: FeatureTab[];
   /** Context the finished review had beyond the PR itself. */
   context_used: {
     conventions_read: string[];
