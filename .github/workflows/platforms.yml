@@ -1,11 +1,29 @@
-# Checks Assay on Windows, macOS and Linux, then builds the release wheel, installs it the way
-# a colleague would and starts it. Run by hand (Actions > Platforms > Run workflow) or by a
-# v* tag, not on every push: on a private repo, macOS minutes count ten times.
-# The full gate (coverage, ESLint, Playwright in Edge) stays local: scripts/check.sh.
+# Builds the release wheel, installs it the way a colleague would and starts it, on the systems
+# you tick in Actions > Platforms > Run workflow; optionally runs the tests there too.
+# Only the ticked systems start a runner. On a private repo a minute counts 1x on Linux, 2x on
+# Windows and 10x on macOS: the wheel check takes a few minutes, the tests about 25 more.
+# A v* tag runs Linux only, with the tests. The full gate stays local: scripts/check.sh.
 name: Platforms
 
 on:
   workflow_dispatch:
+    inputs:
+      linux:
+        description: Linux
+        type: boolean
+        default: true
+      windows:
+        description: Windows
+        type: boolean
+        default: false
+      macos:
+        description: macOS (counts 10x)
+        type: boolean
+        default: false
+      tests:
+        description: Also run the backend and frontend tests (about 25 minutes per system)
+        type: boolean
+        default: false
   push:
     tags: ["v*"]
 
@@ -13,13 +31,40 @@ permissions:
   contents: read
 
 jobs:
-  platforms:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      os: ${{ steps.pick.outputs.os }}
+    steps:
+      - id: pick
+        env:
+          EVENT: ${{ github.event_name }}
+          LINUX: ${{ inputs.linux }}
+          WINDOWS: ${{ inputs.windows }}
+          MACOS: ${{ inputs.macos }}
+        run: |
+          picked=()
+          if [ "$EVENT" = push ] || [ "$LINUX" = true ]; then picked+=('"ubuntu-latest"'); fi
+          if [ "$WINDOWS" = true ]; then picked+=('"windows-latest"'); fi
+          if [ "$MACOS" = true ]; then picked+=('"macos-latest"'); fi
+          if [ ${#picked[@]} -eq 0 ]; then
+            echo "::error::Tick at least one system."
+            exit 1
+          fi
+          list=$(IFS=,; echo "${picked[*]}")
+          echo "os=[$list]" >> "$GITHUB_OUTPUT"
+
+  platform:
+    needs: plan
+    name: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-latest, ubuntu-latest]
+        os: ${{ fromJSON(needs.plan.outputs.os) }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
+    env:
+      RUN_TESTS: ${{ github.event_name == 'push' || inputs.tests }}
     defaults:
       run:
         shell: bash
@@ -36,16 +81,19 @@ jobs:
           cache: npm
           cache-dependency-path: frontend/package-lock.json
 
-      - name: Backend tests
+      - name: Install dependencies
         run: |
           uv sync --locked
-          uv run pytest -q --no-cov
+          cd frontend && npm ci
+
+      - name: Backend tests
+        if: env.RUN_TESTS == 'true'
+        run: uv run pytest -q --no-cov
 
       - name: Frontend tests
+        if: env.RUN_TESTS == 'true'
         working-directory: frontend
-        run: |
-          npm ci
-          npm test
+        run: npm test
 
       - name: Build the release wheel
         run: uv run python scripts/build_release.py
@@ -56,7 +104,8 @@ jobs:
           uv run --no-project python scripts/smoke_release.py --command "$(uv tool dir --bin)/assay"
 
       - name: Keep the wheel and install guide
-        if: matrix.os == 'ubuntu-latest'
+        # The wheel is the same on every system: keep it once, from the first one picked.
+        if: matrix.os == fromJSON(needs.plan.outputs.os)[0]
         uses: actions/upload-artifact@v4
         with:
           name: assay-release

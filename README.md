@@ -312,9 +312,12 @@ so anyone who installs it can read the code.
 To check an installed copy starts and serves, use another port than 8765:
 `uv run python scripts/smoke_release.py --command <path to the installed assay>`.
 
-The **Platforms** workflow (`.github/workflows/platforms.yml`, run by hand or by a `v*` tag)
-runs the backend and frontend tests on Windows, macOS and Linux, builds the wheel, installs and
-starts it on each, and keeps the wheel and INSTALL.md as a download on the run's page.
+The **Platforms** workflow (`.github/workflows/platforms.yml`) builds the wheel, installs and
+starts it on the systems you tick in **Actions → Platforms → Run workflow** (Linux, Windows,
+macOS), and keeps the wheel and INSTALL.md as a download on the run's page. Tick **Also run
+the tests** to run the backend and frontend tests there too (about 25 minutes per system). Only
+ticked systems start a runner; on a private repo a minute counts 1× on Linux, 2× on Windows and
+10× on macOS. A `v*` tag runs Linux only, with the tests.
 
 ## Quality checks
 
