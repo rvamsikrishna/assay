@@ -319,6 +319,7 @@ describe("Dashboard", () => {
       note: "Focus on the totals.",
       feature: false,
       featureName: "",
+      kind: "feature",
     });
     const alert = await screen.findByRole("alert");
     expect(within(alert).getByText("acme/gone#9: not found")).toBeInTheDocument();
@@ -346,16 +347,57 @@ describe("Dashboard", () => {
     await screen.findByText("Nothing to review yet");
     await user.click(screen.getByLabelText("Pull request URLs"));
     await user.paste("acme/api#1 acme/web#2 Check the refund flow.");
-    await user.click(screen.getByLabelText("Review as one feature"));
+    await user.selectOptions(screen.getByLabelText("How to review them"), "feature");
     await user.type(screen.getByLabelText("Feature name"), "Refunds");
     await user.click(screen.getByRole("button", { name: "Analyse feature" }));
     expect(add).toHaveBeenCalledWith(["acme/api#1", "acme/web#2"], {
       note: "Check the refund flow.",
       feature: true,
       featureName: "Refunds",
+      kind: "feature",
     });
     await waitFor(() => {
       expect(go).toHaveBeenCalledWith("/features/4");
+    });
+  });
+
+  it("reviews the same change in several repositories as one batch", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api, "listPrs").mockResolvedValue([]);
+    const add = vi.spyOn(api, "addPrs").mockResolvedValue({ added: [], errors: [], feature_id: 5 });
+    vi.spyOn(hooks, "navigate").mockImplementation(() => undefined);
+    render(<Dashboard version={0} />);
+    await screen.findByText("Nothing to review yet");
+    await user.click(screen.getByLabelText("Pull request URLs"));
+    await user.paste("acme/api#1 acme/web#2 acme/jobs#3 Upgrade pydantic to v2.");
+    await user.selectOptions(screen.getByLabelText("How to review them"), "batch");
+    await user.type(screen.getByLabelText("Batch name"), "Pydantic 2");
+    await user.click(screen.getByRole("button", { name: "Analyse batch" }));
+    expect(add).toHaveBeenCalledWith(["acme/api#1", "acme/web#2", "acme/jobs#3"], {
+      note: "Upgrade pydantic to v2.",
+      feature: true,
+      featureName: "Pydantic 2",
+      kind: "batch",
+    });
+  });
+
+  it("analyses each PR on its own unless asked otherwise", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api, "listPrs").mockResolvedValue([]);
+    const add = vi.spyOn(api, "addPrs").mockResolvedValue({ added: [], errors: [], feature_id: null });
+    render(<Dashboard version={0} />);
+    await screen.findByText("Nothing to review yet");
+    await user.click(screen.getByLabelText("Pull request URLs"));
+    await user.paste("acme/api#1 acme/web#2");
+    await user.selectOptions(screen.getByLabelText("How to review them"), "batch");
+    await user.selectOptions(screen.getByLabelText("How to review them"), "separate");
+    expect(screen.queryByLabelText("Batch name")).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Analyse" }));
+    expect(add).toHaveBeenCalledWith(["acme/api#1", "acme/web#2"], {
+      note: "",
+      feature: false,
+      featureName: "",
+      kind: "feature",
     });
   });
 
@@ -364,6 +406,7 @@ describe("Dashboard", () => {
     const feature = {
       id: 4,
       label: "Refunds",
+      kind: "feature" as const,
       member_count: 2,
       note: "",
     };

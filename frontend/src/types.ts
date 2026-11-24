@@ -143,10 +143,14 @@ export interface PrSummary {
   feature: FeatureBrief | null;
 }
 
+/** A feature is one change split across PRs; a batch is the same change in several repositories. */
+export type FeatureKind = "feature" | "batch";
+
 /** A PR's feature, as the list and the PR page show it. */
 export interface FeatureBrief {
   id: number;
   label: string;
+  kind: FeatureKind;
   member_count: number;
   note: string;
 }
@@ -170,9 +174,15 @@ export interface CrossFinding extends Finding {
 
 /** The model's overview of a feature. Every text field is untrusted model output. */
 export interface FeatureOverview {
+  /** The kind the overview was written for. */
+  kind: FeatureKind;
   summary: string;
+  /** A feature's merge order and flow across services. */
   order: { pr: string; reason: string }[];
   flow: { from_repo: string; to_repo: string; what: string }[];
+  /** A batch's change in each PR, and the PRs that differ from the rest. */
+  changes: { pr: string; what: string }[];
+  outliers: { text: string; prs: string[] }[];
   risks: { text: string; prs: string[] }[];
   error: string | null;
   written_at: string | null;
@@ -188,7 +198,8 @@ export interface FeatureDetail {
   /** The name, else a ticket the PRs share, else the first PR's title. */
   label: string;
   note: string;
-  relation: "cross-service" | "stacked";
+  kind: FeatureKind;
+  relation: "cross-service" | "stacked" | "batch";
   formed_by: "suggested" | "manual";
   created_at: string;
   verdict: Verdict | null;

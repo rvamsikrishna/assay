@@ -19,6 +19,7 @@ import type {
   ChatView,
   DiffResponse,
   FeatureDetail,
+  FeatureKind,
   FileContent,
   PrDetail,
   PrSummary,
@@ -131,6 +132,7 @@ export const api = {
       note?: string;
       feature?: boolean;
       featureName?: string;
+      kind?: FeatureKind;
     } = {},
   ) =>
     request<{
@@ -142,6 +144,7 @@ export const api = {
       note: options.note ?? "",
       feature: options.feature ?? false,
       feature_name: options.featureName ?? "",
+      kind: options.kind ?? "feature",
     }),
   getPr: (id: number) => request<PrDetail>("GET", `/api/prs/${id}`),
   exportMarkdown: (id: number) => requestMarkdown(`/api/prs/${id}/export.md`),
@@ -236,8 +239,8 @@ export const relatedApi = {
 
 export const featuresApi = {
   get: (id: number) => request<FeatureDetail>("GET", `/api/features/${id}`),
-  save: (id: number, details: { name?: string; note?: string }) =>
-    request<{ id: number; name: string; note: string }>("PATCH", `/api/features/${id}`, details),
+  save: (id: number, details: { name?: string; note?: string; kind?: FeatureKind }) =>
+    request<{ id: number; name: string; note: string; kind: FeatureKind }>("PATCH", `/api/features/${id}`, details),
   /** Analyse every PR again; after an earlier analysis only what changed, unless `full`. */
   analyse: (id: number, full = false) =>
     request<{ run_ids: number[] }>("POST", `/api/features/${id}/analyse${full ? "?full=true" : ""}`),

@@ -30,6 +30,7 @@ describe("FocusNote", () => {
     const feature = {
       id: 4,
       label: "Refunds",
+      kind: "feature" as const,
       member_count: 2,
       note: "Refunds stay idempotent.",
     };

@@ -219,7 +219,7 @@ export function PrPage({ prId, version }: { prId: number; version: number }) {
                     if (pr.feature) navigate(`/features/${pr.feature.id}`);
                   }}
                 >
-                  <span className="tag tag-feature">Feature</span>
+                  <span className="tag tag-feature">{pr.feature.kind === "batch" ? "Batch" : "Feature"}</span>
                   {pr.feature.label} ({pr.feature.member_count} PRs)
                 </a>
               </>

@@ -486,6 +486,16 @@ FEATURE_OVERVIEW_SCHEMA = _strict_object(
 )
 
 
+BATCH_OVERVIEW_SCHEMA = _strict_object(
+    {
+        "summary": _STRING,
+        "changes": {"type": "array", "items": _strict_object({"pr": _STRING, "what": _STRING})},
+        "outliers": {"type": "array", "items": _strict_object({"text": _STRING, "prs": _STRINGS})},
+        "risks": {"type": "array", "items": _strict_object({"text": _STRING, "prs": _STRINGS})},
+    }
+)
+
+
 class OrderStep(_Model):
     pr: str = ""
     reason: str = ""
@@ -506,4 +516,16 @@ class FeatureOverviewOutput(_Model):
     summary: str = ""
     order: list[OrderStep] = Field(default_factory=list)
     flow: list[FlowStep] = Field(default_factory=list)
+    risks: list[FeatureRisk] = Field(default_factory=list)
+
+
+class BatchChange(_Model):
+    pr: str = ""
+    what: str = ""
+
+
+class BatchOverviewOutput(_Model):
+    summary: str = ""
+    changes: list[BatchChange] = Field(default_factory=list)
+    outliers: list[FeatureRisk] = Field(default_factory=list)
     risks: list[FeatureRisk] = Field(default_factory=list)

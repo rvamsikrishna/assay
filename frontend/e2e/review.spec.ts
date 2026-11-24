@@ -651,7 +651,7 @@ test.describe.serial("review a pull request end to end", () => {
     const summary = page.getByLabel("What will be analysed");
     await expect(summary).toContainText("2 pull requests");
     await expect(summary).toContainText("Focus: Check the order total stays in cents end to end.");
-    await page.getByLabel("Review as one feature").check();
+    await page.getByLabel("How to review them").selectOption("feature");
     await page.getByLabel("Feature name").fill("Order totals in cents");
     await page.getByRole("button", { name: "Analyse feature" }).click();
 
@@ -674,6 +674,15 @@ test.describe.serial("review a pull request end to end", () => {
     await page.screenshot({ path: "test-results/feature-list.png", fullPage: true });
     await page.getByRole("row", { name: /acme\/ledger#9/ }).locator(".pr-link").click();
     await expect(page.getByRole("link", { name: /Order totals in cents \(2 PRs\)/ })).toBeVisible();
+
+    // The same PRs as a batch: checked again for the PR that differs, with a batch overview.
+    await page.getByRole("link", { name: /Order totals in cents \(2 PRs\)/ }).click();
+    await page.getByLabel("Review as").selectOption("batch");
+    await expect(page.getByRole("heading", { name: "The batch as a whole" })).toBeVisible();
+    await expect(page.getByText("Both PRs move to the same client; the ledger leaves out its lockfile.")).toBeVisible();
+    await expect(page.getByRole("heading", { name: "PRs that differ from the rest" })).toBeVisible();
+    await expect(page.getByText("— Reads the new field.")).toBeVisible();
+    await page.screenshot({ path: "test-results/batch-page.png", fullPage: true });
   });
 
   test("refuses API calls without the session token or from another origin", async ({ page }) => {

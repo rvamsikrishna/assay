@@ -47,6 +47,7 @@ describe("token handling", () => {
         note: "",
         feature: false,
         feature_name: "",
+        kind: "feature",
       }),
     );
   });

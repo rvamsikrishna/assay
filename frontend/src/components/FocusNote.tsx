@@ -36,7 +36,7 @@ export function FocusNote({ pr, onChanged }: { pr: PrSummary; onChanged: () => v
       <div className="stack card card-pad">
         {featureNote && (
           <p className="small">
-            <span className="sub">From the feature: </span>
+            <span className="sub">From the {pr.feature?.kind === "batch" ? "batch" : "feature"}: </span>
             {featureNote}
           </p>
         )}

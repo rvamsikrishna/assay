@@ -7,6 +7,7 @@ import { featureStatus, featureTotals, groupRows, parseClosed } from "./features
 const FEATURE: FeatureBrief = {
   id: 7,
   label: "PAY-7",
+  kind: "feature",
   member_count: 2,
   note: "",
 };

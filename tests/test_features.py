@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import Any
 
@@ -22,18 +23,27 @@ from assay.db.models import (
     RunStatus,
     Verdict,
 )
-from assay.features import coordinate, needs_cross_check, worst_verdict, write_overview
+from assay.features import (
+    coordinate,
+    needs_cross_check,
+    set_kind,
+    worst_verdict,
+    write_overview,
+)
 from assay.github.urls import parse_pr_ref
 from assay.groups import link
 from assay.jobs import DEFAULT_HANDLERS, claim_next, run_job
 from assay.pipeline.analysis import get_or_create_pr, queue_analysis
 from assay.pipeline.feature_context import (
+    feature_label,
     focus_for,
+    is_dependency_path,
     is_interface_path,
     linked_basis,
     pending_siblings,
     related_digest,
 )
+from assay.pipeline.specialists import BATCH_CHECK
 from assay.web.app import create_app
 from assay.web.security import SecurityConfig
 from tests.harness import Harness, Scenario, agent_slug
@@ -409,11 +419,11 @@ class TestApi:
         assert {pr["feature"]["id"] for pr in listed} == {feature_id}
         assert listed[0]["feature"]["label"] == "Totals"
         assert client.get("/api/features").json() == [
-            {"id": feature_id, "label": "Totals", "member_count": 2}
+            {"id": feature_id, "label": "Totals", "kind": "feature", "member_count": 2}
         ]
 
         patched = client.patch(f"/api/features/{feature_id}", json={"name": "", "note": " New "})
-        assert patched.json() == {"id": feature_id, "name": "", "note": "New"}
+        assert patched.json() == {"id": feature_id, "name": "", "note": "New", "kind": "feature"}
         # Without a name, a ticket both PRs share names the feature.
         assert client.get(f"/api/features/{feature_id}").json()["label"] in (
             "PAY-7",
@@ -469,3 +479,96 @@ class TestViews:
         with h.sessions() as session:
             jobs = session.scalars(select(Job).where(Job.type == "feature-overview"))
             assert any(j.status is JobStatus.DONE for j in jobs)
+
+
+class TestBatch:
+    def test_a_batch_is_checked_for_prs_that_differ(self, h: Harness) -> None:
+        client = _client(h)
+        feature_id = _paste(client, kind="batch", feature_name="Bump the client")["feature_id"]
+        _drain(h)
+        shop, ledger = _ids(h)
+        with h.sessions() as session:
+            group = session.get(PrGroup, feature_id)
+            assert group is not None
+            assert group.relation == "batch"
+            digest = related_digest(session, ledger)
+            assert "make the same change" in digest
+            assert '("Bump the client")' in digest
+            assert "Diffs, dependency files first:" in digest
+            assert not needs_cross_check(session, session.get(PullRequest, shop))  # type: ignore[arg-type]
+        contract = [r for r in h.anthropic.requests if agent_slug(r) == "contract"]
+        assert contract
+        assert all(BATCH_CHECK.splitlines()[0] in json.dumps(r) for r in contract)
+        assert all(r.config.get("linked_kind") == "batch" for r in _runs(h, ledger))
+
+        detail = client.get(f"/api/features/{feature_id}").json()
+        assert detail["kind"] == "batch"
+        overview = detail["overview"]
+        assert overview["kind"] == "batch"
+        assert overview["summary"].startswith("Both PRs move to the same client")
+        assert [c["pr"] for c in overview["changes"]] == ["acme/shop#1", "acme/ledger#9"]
+        assert overview["outliers"] == [
+            {"text": "Only the ledger leaves its lockfile alone.", "prs": ["acme/ledger#9"]}
+        ]
+        assert (overview["order"], overview["flow"], overview["stale"]) == ([], [], False)
+        assert client.get("/api/prs").json()[0]["feature"]["kind"] == "batch"
+        request = next(
+            r
+            for r in h.anthropic.requests
+            if "outliers"
+            in r.get("output_config", {}).get("format", {}).get("schema", {}).get("properties", {})
+        )
+        material = request["messages"][0]["content"]
+        assert '"batch": "Bump the client"' in material
+        assert '"dependency_diffs": []' in material
+
+    def test_changing_the_kind_cross_checks_and_rewrites_the_overview(self, h: Harness) -> None:
+        client = _client(h)
+        feature_id = _paste(client)["feature_id"]
+        _drain(h)
+        shop, ledger = _ids(h)
+        patched = client.patch(f"/api/features/{feature_id}", json={"kind": "batch"})
+        assert patched.json()["kind"] == "batch"
+        assert _runs(h, ledger)[-1].config["mode"] == "cross-check"
+        assert client.get(f"/api/features/{feature_id}").json()["overview"]["stale"] is True
+        assert _drain(h) == ["analyse", "analyse", "feature-overview"]
+        overview = client.get(f"/api/features/{feature_id}").json()["overview"]
+        assert (overview["kind"], overview["stale"]) == ("batch", False)
+        with session_scope(h.sessions) as session:
+            group = session.get(PrGroup, feature_id)
+            assert group is not None
+            # Choosing the kind it already is changes nothing.
+            set_kind(session, h.services, group, "batch")
+            assert not needs_cross_check(session, session.get(PullRequest, shop))  # type: ignore[arg-type]
+        assert (
+            client.patch(f"/api/features/{feature_id}", json={"kind": "other"}).status_code == 422
+        )
+
+    def test_runs_from_before_batches_count_as_a_feature(self, h: Harness) -> None:
+        _paste(_client(h))
+        _drain(h)
+        shop, _ledger = _ids(h)
+        with session_scope(h.sessions) as session:
+            run = _runs(h, shop)[-1]
+            stored = session.get(AnalysisRun, run.id)
+            assert stored is not None
+            stored.config = {k: v for k, v in stored.config.items() if k != "linked_kind"}
+        with h.sessions() as session:
+            assert not needs_cross_check(session, session.get(PullRequest, shop))  # type: ignore[arg-type]
+
+    def test_dependency_paths_and_label(self) -> None:
+        for path in (
+            "package.json",
+            "svc/pyproject.toml",
+            "requirements-dev.txt",
+            "go.mod",
+            "Api/Api.csproj",
+            "Dockerfile",
+            ".nvmrc",
+            "build.gradle.kts",
+        ):
+            assert is_dependency_path(path), path
+        for path in ("src/package.json.bak", "app.py", "package-lock.json"):
+            assert not is_dependency_path(path), path
+        assert feature_label(PrGroup(id=5, name="", relation="batch"), []) == "Batch 5"
+        assert feature_label(PrGroup(id=5, name="", relation="stacked"), []) == "Feature 5"

@@ -80,6 +80,11 @@ function MapReference({
   );
 }
 
+function groupText(relation: string): string {
+  if (relation === "batch") return "The same change in several repositories";
+  return relation === "stacked" ? "Stacked PRs" : "One change across services";
+}
+
 export function ServiceLinkList({ links, onChanged }: { links: ServiceLinkView[]; onChanged: () => void }) {
   if (links.length === 0) return <p className="muted small">No service links yet.</p>;
   return (
@@ -126,8 +131,7 @@ export function Related({ prId, repo, version }: Props) {
       {data.group ? (
         <>
           <p className="small muted">
-            {data.group.relation === "stacked" ? "Stacked PRs" : "One change across services"}. Chat on this PR can read the
-            other repositories.
+            {groupText(data.group.relation)}. Chat on this PR can read the other repositories.
           </p>
           <a
             className="small"
@@ -137,7 +141,7 @@ export function Related({ prId, repo, version }: Props) {
               if (data.group) navigate(`/features/${data.group.id}`);
             }}
           >
-            Review the feature as a whole
+            Review the {data.group.relation === "batch" ? "batch" : "feature"} as a whole
           </a>
           <ul>
             {data.group.members.map((member) => (

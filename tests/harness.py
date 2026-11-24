@@ -296,6 +296,23 @@ def probe_interpretation() -> dict[str, Any]:
     }
 
 
+def batch_overview() -> dict[str, Any]:
+    """The overview of the shop and ledger PRs as a batch, with a label the batch does not have."""
+    return {
+        "summary": "Both PRs move to the same client; the ledger leaves out its lockfile.",
+        "changes": [
+            {"pr": "acme/shop#1", "what": "Adds the sort parameter."},
+            {"pr": "acme/ledger#9", "what": "Reads the new field."},
+            {"pr": "acme/invented#3", "what": "Not in the batch."},
+            {"pr": "acme/shop#1", "what": " "},
+        ],
+        "outliers": [
+            {"text": "Only the ledger leaves its lockfile alone.", "prs": ["acme/ledger#9", "x#1"]}
+        ],
+        "risks": [],
+    }
+
+
 def feature_overview() -> dict[str, Any]:
     """The overview of the shop and ledger PRs, with one PR label the feature does not have."""
     return {
@@ -529,9 +546,12 @@ class Harness:
         return self.small_reply(body, properties)
 
     def risks_reply(self, body: dict[str, Any], properties: dict[str, Any]) -> Reply:
-        """The two answers with risks: a feature's overview (it has a flow) or a review plan."""
+        """The answers with risks: a feature's overview (it has a flow), a batch's (it has
+        outliers) or a review plan."""
         if "flow" in properties:
             return self.scenario.overview_reply or Reply.json(feature_overview())
+        if "outliers" in properties:
+            return self.scenario.overview_reply or Reply.json(batch_overview())
         return self.scenario.plan_reply or self.plan(body)
 
     def small_reply(self, body: dict[str, Any], properties: dict[str, Any]) -> Reply:

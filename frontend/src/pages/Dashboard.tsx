@@ -25,7 +25,7 @@ import {
   type StatusFilter,
   type VerdictFilter,
 } from "../lib/prList";
-import type { PrSummary } from "../types";
+import type { FeatureKind, PrSummary } from "../types";
 
 // Statuses you can set by hand; the posted ones are set by posting.
 const SETTABLE = ["new", "analysed", "in_review", "ignored"] as const;
@@ -242,7 +242,7 @@ function FeatureRow({
             >
               <Icon name={row.expanded ? "chevron-down" : "chevron-right"} size="sm" />
             </button>
-            <span className="tag tag-feature">Feature</span>
+            <span className="tag tag-feature">{row.feature.kind === "batch" ? "Batch" : "Feature"}</span>
             <a
               href={href}
               className="pr-link"
@@ -355,16 +355,23 @@ function UpdateChecks({ prs, version }: { prs: PrSummary[]; version: number }) {
 
 /**
  * The paste field: PR links or owner/repo#123, several at once, with anything else you type as
- * the reviewers' focus. Two or more PRs can be reviewed as one feature.
+ * the reviewers' focus. Two or more PRs can be reviewed as one feature or one batch.
  */
+type Grouping = "separate" | FeatureKind;
+
+function parseGrouping(value: string): Grouping {
+  return value === "feature" || value === "batch" ? value : "separate";
+}
+
 function AddPrs({ onAdded, large = false }: { onAdded: () => void; large?: boolean }) {
   const [text, setText] = useState("");
-  const [asFeature, setAsFeature] = useState(false);
+  const [grouping, setGrouping] = useState<Grouping>("separate");
   const [featureName, setFeatureName] = useState("");
   const [busy, setBusy] = useState(false);
   const [errors, setErrors] = useState<string[]>([]);
   const pasted = splitPaste(text);
-  const feature = asFeature && pasted.links.length >= 2;
+  const kind = grouping !== "separate" && pasted.links.length >= 2 ? grouping : null;
+  const noun = kind === "batch" ? "Batch" : "Feature";
 
   const add = async (): Promise<void> => {
     if (pasted.links.length === 0) {
@@ -374,12 +381,17 @@ function AddPrs({ onAdded, large = false }: { onAdded: () => void; large?: boole
     setBusy(true);
     setErrors([]);
     try {
-      const result = await api.addPrs(pasted.links, { note: pasted.note, feature, featureName });
+      const result = await api.addPrs(pasted.links, {
+        note: pasted.note,
+        feature: kind !== null,
+        featureName,
+        kind: kind ?? "feature",
+      });
       setErrors(result.errors.map((e) => `${e.url}: ${e.error}`));
       if (result.errors.length === 0) {
         setText("");
         setFeatureName("");
-        setAsFeature(false);
+        setGrouping("separate");
       }
       onAdded();
       if (result.feature_id !== null) navigate(`/features/${result.feature_id}`);
@@ -422,7 +434,7 @@ function AddPrs({ onAdded, large = false }: { onAdded: () => void; large?: boole
             }}
           />
           <button type="submit" className="btn btn-primary btn-lg" disabled={busy || !text.trim()}>
-            {feature ? "Analyse feature" : "Analyse"}
+            {kind === null ? "Analyse" : `Analyse ${noun.toLowerCase()}`}
           </button>
         </div>
         {(pasted.note || pasted.links.length >= 2) && (
@@ -437,22 +449,24 @@ function AddPrs({ onAdded, large = false }: { onAdded: () => void; large?: boole
               </span>
             )}
             {pasted.links.length >= 2 && (
-              <label className="check">
-                <input
-                  type="checkbox"
-                  checked={asFeature}
-                  onChange={(e) => {
-                    setAsFeature(e.target.checked);
-                  }}
-                />
-                Review as one feature
-              </label>
+              <select
+                className="input input-sm"
+                aria-label="How to review them"
+                value={grouping}
+                onChange={(e) => {
+                  setGrouping(parseGrouping(e.target.value));
+                }}
+              >
+                <option value="separate">Each on its own</option>
+                <option value="feature">As one feature: one change split across PRs</option>
+                <option value="batch">As one batch: the same change in each repository</option>
+              </select>
             )}
-            {feature && (
+            {kind !== null && (
               <input
                 className="input input-sm feature-name"
-                aria-label="Feature name"
-                placeholder="Feature name (optional)"
+                aria-label={`${noun} name`}
+                placeholder={`${noun} name (optional)`}
                 maxLength={200}
                 value={featureName}
                 onChange={(e) => {

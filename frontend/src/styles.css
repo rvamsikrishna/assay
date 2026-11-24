@@ -1081,7 +1081,7 @@ details.run-progress > summary .run-progress-meta, details.run-progress > summar
 @keyframes assay-pulse { 50% { opacity: .35; } }
 .running-now { display: flex; align-items: center; gap: var(--sp-3); margin-top: var(--sp-2); }
 
-/* Features: several PRs reviewed as one change. */
+/* Features and batches: several PRs reviewed as one change. */
 .crumb-feature { gap: var(--sp-3); align-items: center; }
 .focus-note > summary { cursor: pointer; list-style: none; gap: var(--sp-3); color: var(--text-2); }
 .focus-note > summary::-webkit-details-marker { display: none; }

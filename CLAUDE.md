@@ -68,7 +68,7 @@ tsc, ESLint (no warnings), Vitest, the production build, and Playwright in Edge.
 
 Backend, `src/assay/`:
 - `cli.py` (entry point `assay`), `config.py` (Settings, data dir, legacy `prwb` carry-over),
-  `features.py` (a change set reviewed as one feature: cross-checks after any PR changes, the
+  `features.py` (a change set reviewed as one feature, or as a batch, relation "batch": cross-checks after any PR changes, the
   overview job, the feature page's JSON; `groups.py` holds linking and chat scope),
   `services.py` (Services container, ChangeFeed for SSE), `jobs.py` (worker), `secrets.py`
   (tokens and gh links; the only token getters), `github_cli.py` (runs gh with GH_TOKEN and the

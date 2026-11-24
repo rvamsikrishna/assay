@@ -7,13 +7,23 @@ import { Markdown } from "../components/Markdown";
 import { errorMessage } from "../lib/format";
 import { navigate, useResource } from "../lib/hooks";
 import { splitPaste } from "../lib/paste";
-import type { CrossFinding, Draft, FeatureDetail, FeatureMember, FeatureOverview } from "../types";
+import type { CrossFinding, Draft, FeatureDetail, FeatureKind, FeatureMember, FeatureOverview } from "../types";
 
 function go(href: string) {
   return (e: MouseEvent) => {
     e.preventDefault();
     navigate(href);
   };
+}
+
+function relationText(relation: FeatureDetail["relation"]): string {
+  if (relation === "batch") return "The same change in each repository";
+  return relation === "stacked" ? "Stacked PRs" : "One change across services";
+}
+
+/** "feature" or "batch", for headings and sentences. */
+function nounOf(kind: FeatureKind): string {
+  return kind === "batch" ? "batch" : "feature";
 }
 
 function prHref(member: { id: number }, tab?: string): string {
@@ -27,6 +37,12 @@ function Details({ feature, onSaved }: { feature: FeatureDetail; onSaved: () => 
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
   const changed = name !== feature.name || note !== feature.note;
+  const setKind = (kind: FeatureKind): void => {
+    setError(null);
+    featuresApi.save(feature.id, { kind }).then(onSaved, (err: unknown) => {
+      setError(errorMessage(err));
+    });
+  };
   const save = (): void => {
     setError(null);
     featuresApi.save(feature.id, { name, note }).then(
@@ -43,9 +59,29 @@ function Details({ feature, onSaved }: { feature: FeatureDetail; onSaved: () => 
     <section className="card card-pad stack feature-details" aria-labelledby="feature-focus">
       <h2 id="feature-focus">Focus for the reviewers</h2>
       <p className="small sub">
-        Every reviewer of every PR in this feature reads this, along with a summary of the other PRs. It applies from
-        the next analysis.
+        Every reviewer of every PR in this {nounOf(feature.kind)} reads this, along with a summary of the other PRs. It
+        applies from the next analysis.
       </p>
+      <div className="stack small">
+        <label htmlFor="feature-kind">Review as</label>
+        <select
+          id="feature-kind"
+          className="input"
+          value={feature.kind}
+          onChange={(e) => {
+            setKind(e.target.value === "batch" ? "batch" : "feature");
+          }}
+        >
+          <option value="feature">One feature</option>
+          <option value="batch">One batch</option>
+        </select>
+        <span className="xs muted">
+          {feature.kind === "batch"
+            ? "The PRs are compared with each other for versions, missed steps and extra changes."
+            : "The PRs are checked against each other where they call or depend on each other."}{" "}
+          Changing this checks the PRs again.
+        </span>
+      </div>
       <label className="stack small">
         Name
         <input
@@ -87,7 +123,13 @@ function Details({ feature, onSaved }: { feature: FeatureDetail; onSaved: () => 
 function OverviewCard({ feature, onAsked }: { feature: FeatureDetail; onAsked: () => void }) {
   const overview: FeatureOverview = feature.overview;
   const [error, setError] = useState<string | null>(null);
-  const hasText = overview.summary || overview.order.length > 0 || overview.flow.length > 0;
+  const hasText =
+    overview.summary ||
+    overview.order.length > 0 ||
+    overview.flow.length > 0 ||
+    overview.changes.length > 0 ||
+    overview.outliers.length > 0;
+  const batch = overview.kind === "batch";
   const rewrite = (): void => {
     setError(null);
     featuresApi.writeOverview(feature.id).then(onAsked, (err: unknown) => {
@@ -97,7 +139,7 @@ function OverviewCard({ feature, onAsked }: { feature: FeatureDetail; onAsked: (
   return (
     <section className="card card-pad stack feature-overview" aria-labelledby="feature-overview">
       <div className="row wrap feature-card-head">
-        <h2 id="feature-overview">The feature as a whole</h2>
+        <h2 id="feature-overview">The {nounOf(feature.kind)} as a whole</h2>
         {overview.writing ? (
           <span className="small sub">Writing…</span>
         ) : (
@@ -119,6 +161,31 @@ function OverviewCard({ feature, onAsked }: { feature: FeatureDetail; onAsked: (
         <p className="small muted">Written by the model once every PR is analysed and checked against the others.</p>
       )}
       {overview.summary && <Markdown text={overview.summary} />}
+      {overview.outliers.length > 0 && (
+        <>
+          <h3>PRs that differ from the rest</h3>
+          <ul className="feature-risks">
+            {overview.outliers.map((outlier) => (
+              <li key={outlier.text}>
+                {outlier.text}
+                {outlier.prs.length > 0 && <span className="xs muted mono"> ({outlier.prs.join(", ")})</span>}
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+      {overview.changes.length > 0 && (
+        <>
+          <h3>What each PR changes</h3>
+          <ul className="feature-order">
+            {overview.changes.map((change) => (
+              <li key={change.pr}>
+                <span className="mono">{change.pr}</span> <span className="sub">— {change.what}</span>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
       {overview.order.length > 0 && (
         <>
           <h3>Merge and deploy order</h3>
@@ -148,7 +215,7 @@ function OverviewCard({ feature, onAsked }: { feature: FeatureDetail; onAsked: (
       )}
       {overview.risks.length > 0 && (
         <>
-          <h3>Risks between the PRs</h3>
+          <h3>{batch ? "Risks across the batch" : "Risks between the PRs"}</h3>
           <ul className="feature-risks">
             {overview.risks.map((risk) => (
               <li key={risk.text}>
@@ -270,12 +337,14 @@ function AddMembers({ featureId, onAdded }: { featureId: number; onAdded: () => 
   );
 }
 
-function CrossFindings({ findings }: { findings: CrossFinding[] }) {
+function CrossFindings({ findings, kind }: { findings: CrossFinding[]; kind: FeatureKind }) {
   return (
     <section className="card card-pad stack" aria-labelledby="cross-findings">
       <h2 id="cross-findings">Between the PRs ({findings.length})</h2>
       {findings.length === 0 ? (
-        <p className="small muted">No mismatches found between the PRs.</p>
+        <p className="small muted">
+          {kind === "batch" ? "No PR differs from the others." : "No mismatches found between the PRs."}
+        </p>
       ) : (
         <ul className="stack cross-findings">
           {findings.map((finding) => (
@@ -482,14 +551,13 @@ export function FeaturePage({ featureId, version }: { featureId: number; version
           Pull requests
         </a>
         <span className="muted">/</span>
-        <span>Feature</span>
+        <span>{data.kind === "batch" ? "Batch" : "Feature"}</span>
       </nav>
       <div className="row wrap page-head">
         <div className="stack page-title">
           <h1>{data.label}</h1>
           <p className="sub small">
-            {data.relation === "stacked" ? "Stacked PRs" : "One change across services"} · {counts.members} PRs ·{" "}
-            {counts.analysed} analysed
+            {relationText(data.relation)} · {counts.members} PRs · {counts.analysed} analysed
             {counts.running > 0 ? ` · ${String(counts.running)} running` : ""}
             {counts.needs_changes > 0 ? ` · ${String(counts.needs_changes)} need changes` : ""}
           </p>
@@ -522,7 +590,7 @@ export function FeaturePage({ featureId, version }: { featureId: number; version
             </ul>
             <AddMembers featureId={data.id} onAdded={feature.reload} />
           </section>
-          <CrossFindings findings={data.cross_findings} />
+          <CrossFindings findings={data.cross_findings} kind={data.kind} />
           <Drafts feature={data} onChanged={feature.reload} />
         </div>
         <aside className="stack feature-side">

@@ -47,7 +47,15 @@ from assay.db.models import (
 )
 from assay.db.types import utcnow
 from assay.export import export_filename, pr_markdown
-from assay.features import OVERVIEW_JOB, coordinate, feature_detail, list_features, set_details
+from assay.features import (
+    KINDS,
+    OVERVIEW_JOB,
+    coordinate,
+    feature_detail,
+    list_features,
+    set_details,
+    set_kind,
+)
 from assay.git.diff_parse import DiffFile, DiffSide
 from assay.git.mirror import Mirror, MirrorError
 from assay.github.posting import PostingBlockedError, ReviewPlan, plan_review, post_review
@@ -71,7 +79,7 @@ from assay.pipeline.common import (
     review_snapshot,
 )
 from assay.pipeline.drafts import GENERATE_JOB
-from assay.pipeline.feature_context import NOTE_MAX_CHARS, members_of
+from assay.pipeline.feature_context import NOTE_MAX_CHARS, kind_of, members_of
 from assay.review.anchor import split_lines
 from assay.review.categories import CATEGORY_SLUGS
 from assay.review.effort import PRESETS as EFFORT_PRESETS
@@ -117,11 +125,14 @@ class AddPrsBody(BaseModel):
     # Review the PRs as one feature (assay.features): they are linked into one change set.
     feature: bool = False
     feature_name: str = Field(default="", max_length=200)
+    # A feature split across PRs, or a batch: the same change in several repositories.
+    kind: Literal["feature", "batch"] = "feature"
 
 
 class FeaturePatchBody(BaseModel):
     name: str | None = Field(default=None, max_length=200)
     note: str | None = Field(default=None, max_length=NOTE_MAX_CHARS)
+    kind: Literal["feature", "batch"] | None = None
 
 
 class FeatureMembersBody(BaseModel):
@@ -239,7 +250,10 @@ def add_prs(
     feature_id: int | None = None
     if body.feature and len(prs) >= 2:
         # Linked before the analyses are queued, so each one knows the others are coming.
-        group = link(session, [pr.id for pr in prs], relation="cross-service", formed_by="manual")
+        relation = KINDS[body.kind]
+        group = link(session, [pr.id for pr in prs], relation=relation, formed_by="manual")
+        # PRs that were already linked keep their change set, which takes the kind you chose.
+        group.relation = relation
         set_details(group, name=body.feature_name or None, note=note or None)
         feature_id = group.id
     elif note:
@@ -949,9 +963,11 @@ def patch_feature(
 ) -> dict[str, Any]:
     group = _get_feature(session, feature_id)
     set_details(group, name=body.name, note=body.note)
+    if body.kind is not None:
+        set_kind(session, services, group, body.kind)
     session.commit()
     _changed(services)
-    return {"id": group.id, "name": group.name, "note": group.note}
+    return {"id": group.id, "name": group.name, "note": group.note, "kind": kind_of(group)}
 
 
 @router.post("/features/{feature_id}/analyse")

@@ -14,6 +14,10 @@ any PR, with the feature's note and a digest of the other PRs in their context
   and the risks between PRs. It is kept on the group with the runs it was written from, and
   written again when any PR's analysis changes.
 
+A batch (the same change in several repositories, pipeline.feature_context) is coordinated the
+same way; its cross-check looks for PRs that differ from the rest, and its overview says what
+each PR changes and which ones stand out.
+
 Nothing here posts anything: drafts and reviews stay per PR, posted from each PR's page.
 """
 
@@ -27,6 +31,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from assay.agent_registry import load_agents
+from assay.analysis.context_pack import render_file_diff, skip_reason
 from assay.db.engine import session_scope
 from assay.db.models import (
     AnalysisRun,
@@ -43,20 +48,30 @@ from assay.db.models import (
     Verdict,
 )
 from assay.db.types import utcnow
+from assay.git.diff_parse import DiffFile
 from assay.llm.gateway import LlmError, LlmRequest, SystemBlock
 from assay.pipeline.analysis import queue_analysis
 from assay.pipeline.common import latest_run, review_snapshot
 from assay.pipeline.feature_context import (
+    BATCH,
     NOTE_MAX_CHARS,
     done_run,
     feature_label,
     group_for,
+    is_dependency_path,
+    kind_of,
     linked_basis,
     members_of,
 )
 from assay.pipeline.specialists import CONTRACT_SLUG
-from assay.review.prompts import FEATURE_OVERVIEW
-from assay.review.schema import FEATURE_OVERVIEW_SCHEMA, FeatureOverviewOutput
+from assay.review.prompts import BATCH_OVERVIEW, FEATURE_OVERVIEW
+from assay.review.schema import (
+    BATCH_OVERVIEW_SCHEMA,
+    FEATURE_OVERVIEW_SCHEMA,
+    BatchOverviewOutput,
+    FeatureOverviewOutput,
+    FeatureRisk,
+)
 from assay.services import Services
 from assay.web.views import active_jobs, draft_view, finding_view, pr_summary, queue_positions
 
@@ -67,6 +82,9 @@ _ACTIVE: Final = (RunStatus.QUEUED, RunStatus.RUNNING, RunStatus.WAITING)
 _VERDICT_RANK: Final = {Verdict.NEEDS_CHANGES: 0, Verdict.CAREFUL_LOOK: 1, Verdict.SAFE: 2}
 _FINDINGS_PER_PR: Final = 12
 _FILES_PER_PR: Final = 40
+_DEPENDENCY_DIFF_CHARS: Final = 6_000
+# The kinds you can choose for a change set, and the relation each one is stored as.
+KINDS: Final = {"feature": "cross-service", BATCH: BATCH}
 
 
 def _active(session: Session, pr_id: int) -> bool:
@@ -94,7 +112,12 @@ def needs_cross_check(session: Session, pr: PullRequest) -> bool:
     if run is None or not _contract_runs(session, pr):
         return False
     basis = linked_basis(session, pr.id)
-    return bool(basis) and run.config.get("linked_basis") != basis
+    if not basis:
+        return False
+    # Runs from before batches were added carry no kind: they were checked as a feature.
+    checked_as = run.config.get("linked_kind", "feature")
+    kind = kind_of(group_for(session, pr.id))
+    return run.config.get("linked_basis") != basis or checked_as != kind
 
 
 def overview_basis(session: Session, members: list[PullRequest]) -> list[int]:
@@ -110,6 +133,21 @@ def _overview_queued(session: Session, group_id: int) -> bool:
         )
     )
     return any(int(job.payload.get("group_id", 0)) == group_id for job in jobs)
+
+
+def _overview_current(group: PrGroup, basis: list[int]) -> bool:
+    stored = group.overview or {}
+    return stored.get("basis") == basis and stored.get("kind", "feature") == kind_of(group)
+
+
+def set_kind(session: Session, services: Services, group: PrGroup, kind: str) -> None:
+    """Make the change set a feature or a batch. The contract checks and the overview were
+    made for the other kind, so coordinate queues cross-checks, then a new overview."""
+    if kind_of(group) == kind:
+        return
+    group.relation = KINDS[kind]
+    session.flush()
+    coordinate(session, services, group)
 
 
 def coordinate(session: Session, services: Services, group: PrGroup) -> list[int]:
@@ -128,7 +166,7 @@ def coordinate(session: Session, services: Services, group: PrGroup) -> list[int
     basis = overview_basis(session, members)
     if (
         len(basis) == len(members)
-        and group.overview.get("basis") != basis
+        and not _overview_current(group, basis)
         and not _overview_queued(session, group.id)
     ):
         session.add(Job(type=OVERVIEW_JOB, payload={"group_id": group.id}))
@@ -159,7 +197,22 @@ def _label(pr: PullRequest) -> str:
     return f"{pr.repo.full_name}#{pr.number}"
 
 
-def _member_material(session: Session, pr: PullRequest) -> dict[str, Any]:
+def _dependency_diffs(files: list[dict[str, Any]]) -> list[str]:
+    """A batch's overview sees the dependency files' diffs: they hold the versions."""
+    shown: list[str] = []
+    used = 0
+    for diff_file in (DiffFile.from_json(f) for f in files):
+        if not is_dependency_path(diff_file.path) or skip_reason(diff_file) is not None:
+            continue
+        rendered = render_file_diff(diff_file)
+        if used + len(rendered) > _DEPENDENCY_DIFF_CHARS:
+            continue
+        used += len(rendered)
+        shown.append(rendered)
+    return shown
+
+
+def _member_material(session: Session, pr: PullRequest, *, batch: bool) -> dict[str, Any]:
     run = done_run(session, pr.id)
     item: dict[str, Any] = {
         "pr": _label(pr),
@@ -174,6 +227,8 @@ def _member_material(session: Session, pr: PullRequest) -> dict[str, Any]:
     snapshot = review_snapshot(session, pr.id)
     open_findings = [f for f in run.findings if f.state is FindingState.OPEN]
     files = list(snapshot.files) if snapshot is not None else []
+    if batch:
+        item["dependency_diffs"] = _dependency_diffs(files)
     return {
         **item,
         "analysed": True,
@@ -202,6 +257,31 @@ def _member_material(session: Session, pr: PullRequest) -> dict[str, Any]:
     }
 
 
+def _notes(items: list[FeatureRisk], labels: set[str]) -> list[dict[str, Any]]:
+    return [
+        {"text": r.text, "prs": [p for p in r.prs if p in labels]} for r in items if r.text.strip()
+    ]
+
+
+def _overview_fields(data: dict[str, Any], labels: set[str], *, batch: bool) -> dict[str, Any]:
+    """The model's overview, kept to the PRs it was given."""
+    if batch:
+        out = BatchOverviewOutput.model_validate(data)
+        return {
+            "summary": out.summary.strip(),
+            "changes": [c.model_dump() for c in out.changes if c.pr in labels and c.what.strip()],
+            "outliers": _notes(out.outliers, labels),
+            "risks": _notes(out.risks, labels),
+        }
+    output = FeatureOverviewOutput.model_validate(data)
+    return {
+        "summary": output.summary.strip(),
+        "order": [s.model_dump() for s in output.order if s.pr in labels],
+        "flow": [s.model_dump() for s in output.flow if s.what.strip()],
+        "risks": _notes(output.risks, labels),
+    }
+
+
 def write_overview(services: Services, group_id: int) -> None:
     """One call that writes the feature overview; a failure is kept as the overview's error."""
     with services.sessions() as session:
@@ -210,23 +290,24 @@ def write_overview(services: Services, group_id: int) -> None:
             return
         members = members_of(session, group)
         basis = overview_basis(session, members)
-        items = [_member_material(session, pr) for pr in members]
+        kind = kind_of(group)
+        items = [_member_material(session, pr, batch=kind == BATCH) for pr in members]
         material = {
-            "feature": feature_label(group, members),
+            kind: feature_label(group, members),
             "relation": group.relation,
             "pull_requests": items,
         }
     request = LlmRequest(
         purpose="feature-overview",
         model=services.model("specialist"),
-        system=[SystemBlock(FEATURE_OVERVIEW)],
+        system=[SystemBlock(BATCH_OVERVIEW if kind == BATCH else FEATURE_OVERVIEW)],
         user=json.dumps(material, indent=1),
-        schema=FEATURE_OVERVIEW_SCHEMA,
+        schema=BATCH_OVERVIEW_SCHEMA if kind == BATCH else FEATURE_OVERVIEW_SCHEMA,
         max_tokens=12000,
         effort="medium",
         run_id=None,
     )
-    overview: dict[str, Any] = {"basis": basis, "written_at": utcnow().isoformat()}
+    overview: dict[str, Any] = {"basis": basis, "kind": kind, "written_at": utcnow().isoformat()}
     try:
         result = services.llm.complete_json(request)
     except LlmError as exc:
@@ -235,18 +316,8 @@ def write_overview(services: Services, group_id: int) -> None:
         if result.refused or result.data is None:
             overview["error"] = "the model declined to write the overview"
         else:
-            output = FeatureOverviewOutput.model_validate(result.data)
             labels = {str(m["pr"]) for m in items}
-            overview |= {
-                "summary": output.summary.strip(),
-                "order": [s.model_dump() for s in output.order if s.pr in labels],
-                "flow": [s.model_dump() for s in output.flow if s.what.strip()],
-                "risks": [
-                    {"text": r.text, "prs": [p for p in r.prs if p in labels]}
-                    for r in output.risks
-                    if r.text.strip()
-                ],
-            }
+            overview |= _overview_fields(result.data, labels, batch=kind == BATCH)
     with session_scope(services.sessions) as session:
         group = session.get(PrGroup, group_id)
         if group is not None:
@@ -290,15 +361,19 @@ def _contract_findings(session: Session, pr: PullRequest) -> list[Finding]:
 
 def overview_view(session: Session, group: PrGroup, members: list[PullRequest]) -> dict[str, Any]:
     stored = group.overview or {}
+    current = _overview_current(group, overview_basis(session, members))
     return {
+        "kind": str(stored.get("kind") or "feature"),
         "summary": str(stored.get("summary") or ""),
         "order": list(stored.get("order") or []),
         "flow": list(stored.get("flow") or []),
+        "changes": list(stored.get("changes") or []),
+        "outliers": list(stored.get("outliers") or []),
         "risks": list(stored.get("risks") or []),
         "error": stored.get("error"),
         "written_at": stored.get("written_at"),
-        # Written from runs that are no longer each PR's latest.
-        "stale": bool(stored) and stored.get("basis") != overview_basis(session, members),
+        # Written from runs that are no longer each PR's latest, or for the other kind.
+        "stale": bool(stored) and not current,
         "writing": _overview_queued(session, group.id),
     }
 
@@ -337,6 +412,7 @@ def feature_detail(session: Session, group: PrGroup) -> dict[str, Any]:
         "name": group.name,
         "label": feature_label(group, members),
         "note": group.note,
+        "kind": kind_of(group),
         "relation": group.relation,
         "formed_by": group.formed_by,
         "created_at": group.created_at.isoformat(),
@@ -372,6 +448,7 @@ def list_features(session: Session) -> list[dict[str, Any]]:
             {
                 "id": group.id,
                 "label": feature_label(group, members),
+                "kind": kind_of(group),
                 "member_count": len(members),
             }
         )

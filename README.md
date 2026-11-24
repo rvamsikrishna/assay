@@ -105,16 +105,18 @@ each. It is off until you turn it on. At most five PRs are added per check, draf
 they are ready, PRs already in the app are left alone, and each analysis follows the spending
 limits. You can limit it to a list of repositories.
 
-## A focus note, and features across several PRs
+## A focus note, and features or batches across several PRs
 
 Type anything besides the links in the Analyse box and it becomes a focus note: "check the
 refund flow stays idempotent". Every reviewer, the verifier and chat read it with the
 repository instructions. Change it later on the PR page under "Focus for the reviewers"; it
 applies from the next analysis.
 
-With two or more links, tick "Review as one feature" (and give it a name if you like) to review
-them together, for a change split across services or stacked branches. The PRs are linked, the
-note goes to the whole feature, and the feature page opens:
+With two or more links, choose how to review them under "How to review them" (and give the
+group a name if you like). "As one feature" is for one change split across services or stacked
+branches; "As one batch" is for the same change made in several repositories, such as a
+dependency upgrade (below). The PRs are linked, the note goes to the whole group, and its page
+opens:
 
 - Each PR is still analysed on its own, but every reviewer also gets a summary of the other
   PRs (their summaries, changed files, and the diffs of files that look like interfaces:
@@ -129,6 +131,20 @@ note goes to the whole feature, and the feature page opens:
   review from its own page; nothing is posted from the feature page.
 - On the dashboard a feature is one row with its PRs under it (the highest risk, the worst
   verdict, the totals). Linking PRs from the Related changes card makes a feature too.
+
+A batch works the same way, with three differences:
+
+- The summary of the other PRs shows their dependency files first (`package.json`,
+  `pyproject.toml`, requirements files, `go.mod`, `.csproj`, Dockerfiles, tool-version files and
+  the like), then other diffs while the budget lasts; lockfiles show up in the changed-file list.
+- The contract check looks for the PR that differs from the rest instead of mismatched
+  interfaces: another target version, a step the others take that it leaves out (a lockfile, a
+  second manifest, CI, a code change for a breaking change), or a change the others do not make.
+- The overview says what each PR changes, which PRs differ from the rest, and the risks across
+  the batch, instead of a merge order and a flow.
+
+Switch between a feature and a batch on the group's page under "Review as"; the PRs are
+cross-checked again and the overview is written again.
 
 ## Language checklists and repository rules
 

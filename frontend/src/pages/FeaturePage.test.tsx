@@ -51,6 +51,7 @@ function feature(overrides: Partial<FeatureDetail> = {}): FeatureDetail {
     name: "Refunds",
     label: "Refunds",
     note: "Refunds stay idempotent.",
+    kind: "feature",
     relation: "cross-service",
     formed_by: "manual",
     created_at: "2026-11-23T10:00:00",
@@ -87,6 +88,9 @@ function feature(overrides: Partial<FeatureDetail> = {}): FeatureDetail {
       },
     ],
     overview: {
+      kind: "feature",
+      changes: [],
+      outliers: [],
       summary: "The API adds refunds; the web shows them.",
       order: [{ pr: "acme/api#1", reason: "The endpoint comes first." }],
       flow: [{ from_repo: "acme/web", to_repo: "acme/api", what: "POST /refunds" }],
@@ -143,6 +147,46 @@ describe("FeaturePage", () => {
     expect(screen.getByText("The overview could not be written: model unavailable")).toBeInTheDocument();
   });
 
+  it("shows a batch: what each PR changes and the PRs that differ", async () => {
+    const overview = {
+      ...feature().overview,
+      kind: "batch" as const,
+      summary: "All three move to pydantic 2.",
+      order: [],
+      flow: [],
+      changes: [{ pr: "acme/api#1", what: "pydantic 1.10 to 2.5" }],
+      outliers: [{ text: "The web leaves its lockfile alone.", prs: ["acme/web#2"] }],
+      risks: [],
+    };
+    vi.spyOn(featuresApi, "get").mockResolvedValue(
+      feature({
+        kind: "batch",
+        relation: "batch",
+        overview,
+        cross_findings: [],
+      }),
+    );
+    render(<FeaturePage featureId={4} version={0} />);
+    expect(await screen.findByRole("heading", { name: "The batch as a whole" })).toBeInTheDocument();
+    expect(screen.getByText(/^The same change in each repository ·/)).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "What each PR changes" })).toBeInTheDocument();
+    expect(screen.getByText("— pydantic 1.10 to 2.5")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "PRs that differ from the rest" })).toBeInTheDocument();
+    expect(screen.getByText("The web leaves its lockfile alone.")).toBeInTheDocument();
+    expect(screen.getByText("No PR differs from the others.")).toBeInTheDocument();
+    expect(screen.getByLabelText("Review as")).toHaveValue("batch");
+  });
+
+  it("switches between a feature and a batch", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(featuresApi, "get").mockResolvedValue(feature());
+    const save = vi.spyOn(featuresApi, "save").mockResolvedValue({ id: 4, name: "Refunds", note: "", kind: "batch" });
+    render(<FeaturePage featureId={4} version={0} />);
+    expect(await screen.findByText(/where they call or depend on each other/)).toBeInTheDocument();
+    await user.selectOptions(screen.getByLabelText("Review as"), "batch");
+    expect(save).toHaveBeenCalledWith(4, { kind: "batch" });
+  });
+
   it("saves the name and the focus note", async () => {
     const user = userEvent.setup();
     vi.spyOn(featuresApi, "get").mockResolvedValue(feature());
@@ -150,6 +194,7 @@ describe("FeaturePage", () => {
       id: 4,
       name: "Refunds",
       note: "x",
+      kind: "feature",
     });
     render(<FeaturePage featureId={4} version={0} />);
     const note = await screen.findByLabelText("Focus note");
