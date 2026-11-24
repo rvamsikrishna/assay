@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 import { api } from "../api";
 import * as hooks from "../lib/hooks";
 import { makeFinding } from "../test-fixtures";
-import { FindingCard } from "./FindingCard";
+import { FindingAnnotation, FindingCard } from "./FindingCard";
 
 describe("FindingCard", () => {
   it("shows the finding and its location", async () => {
@@ -161,5 +161,36 @@ describe("FindingCard", () => {
   it("marks findings outside the diff", () => {
     render(<FindingCard finding={makeFinding({ in_diff: false })} onChanged={vi.fn()} />);
     expect(screen.getByText(/outside the diff/)).toBeInTheDocument();
+  });
+});
+
+describe("FindingAnnotation", () => {
+  it("dismisses a finding from its line and tells the diff", async () => {
+    const user = userEvent.setup();
+    const setState = vi.spyOn(api, "setFindingState").mockResolvedValue({});
+    const changed = vi.fn();
+    const dismissedHere = vi.fn();
+    const finding = makeFinding({ title: "Sort injected" });
+    render(<FindingAnnotation finding={finding} onChanged={changed} onDismissedHere={dismissedHere} />);
+    await user.click(screen.getByRole("button", { name: "Dismiss: Sort injected" }));
+    expect(setState).toHaveBeenCalledWith(finding.id, "dismissed");
+    expect(dismissedHere).toHaveBeenCalledWith(finding.id, true);
+    expect(changed).toHaveBeenCalled();
+  });
+
+  it("offers Undo once dismissed, and shows a failure", async () => {
+    const user = userEvent.setup();
+    const setState = vi.spyOn(api, "setFindingState").mockRejectedValueOnce(new Error("offline")).mockResolvedValue({});
+    const dismissedHere = vi.fn();
+    const finding = makeFinding({ title: "Sort injected", state: "dismissed" });
+    render(<FindingAnnotation finding={finding} onChanged={vi.fn()} onDismissedHere={dismissedHere} />);
+    expect(screen.getByText("Dismissed")).toBeInTheDocument();
+    const undo = screen.getByRole("button", { name: "Undo dismissing: Sort injected" });
+    await user.click(undo);
+    expect(await screen.findByText("offline")).toBeInTheDocument();
+    expect(dismissedHere).not.toHaveBeenCalled();
+    await user.click(undo);
+    expect(setState).toHaveBeenLastCalledWith(finding.id, "open");
+    expect(dismissedHere).toHaveBeenCalledWith(finding.id, false);
   });
 });

@@ -56,6 +56,34 @@ describe("FeaturePage", () => {
     expect(within(between).getByRole("link", { name: "Field renamed on one side only" })).toHaveAttribute("href", "/prs/1?finding=99");
   });
 
+  it("dismisses a finding from the list, with Undo", async () => {
+    const user = userEvent.setup();
+    const found = { ...makeFinding(), id: 7, severity: "high" as const, title: "Refund not idempotent", pr_id: 1, pr_label: "acme/api#1" };
+    const get = vi.spyOn(featuresApi, "get").mockResolvedValue(feature({ findings: [found] }));
+    const setState = vi.spyOn(api, "setFindingState").mockResolvedValue({});
+    render(<FeaturePage featureId={4} version={0} />);
+    await user.click(await screen.findByRole("button", { name: "Dismiss: Refund not idempotent" }));
+    expect(setState).toHaveBeenCalledWith(7, "dismissed");
+    const recent = await screen.findByRole("list", { name: "Dismissed just now" });
+    expect(recent).toHaveTextContent("Dismissed: Refund not idempotent (acme/api#1)");
+    get.mockResolvedValue(feature({ findings: [] }));
+    await user.click(within(recent).getByRole("button", { name: "Undo dismissing: Refund not idempotent" }));
+    expect(setState).toHaveBeenLastCalledWith(7, "open");
+    await waitFor(() => {
+      expect(screen.queryByRole("list", { name: "Dismissed just now" })).toBeNull();
+    });
+  });
+
+  it("shows why a dismissal failed", async () => {
+    const user = userEvent.setup();
+    const found = { ...makeFinding(), id: 7, title: "Refund not idempotent", pr_id: 1, pr_label: "acme/api#1" };
+    vi.spyOn(featuresApi, "get").mockResolvedValue(feature({ findings: [found] }));
+    vi.spyOn(api, "setFindingState").mockRejectedValue(new Error("gone"));
+    render(<FeaturePage featureId={4} version={0} />);
+    await user.click(await screen.findByRole("button", { name: "Dismiss: Refund not idempotent" }));
+    expect(await screen.findByText("gone")).toBeInTheDocument();
+  });
+
   it("says when no PR has findings", async () => {
     vi.spyOn(featuresApi, "get").mockResolvedValue(feature());
     render(<FeaturePage featureId={4} version={0} />);

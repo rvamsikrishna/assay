@@ -1,6 +1,6 @@
 import { lazy, Suspense, useState, type MouseEvent } from "react";
 
-import { featuresApi, relatedApi } from "../api";
+import { api, featuresApi, relatedApi } from "../api";
 import { RiskBadge, RunState, SeverityBadge, VerdictBadge } from "../components/Badges";
 import { FeatureReviews } from "../components/FeatureReviews";
 import { FeatureSwitcher, SwitcherWhileLoading, type SwitcherFeature } from "../components/FeatureSwitcher";
@@ -386,17 +386,43 @@ function CrossFindings({ findings, kind }: { findings: CrossFinding[]; kind: Fea
   );
 }
 
-function FindingsCard({ findings }: { findings: CrossFinding[] }) {
+function FindingsCard({ findings, onChanged }: { findings: CrossFinding[]; onChanged: () => void }) {
+  // Dismissed from this list on this visit: shown under it with Undo, since they leave the list.
+  const [dismissed, setDismissed] = useState<CrossFinding[]>([]);
+  const [error, setError] = useState<string | null>(null);
   // The serious ones are listed; low and nit ones wait behind a click, as on a PR's page.
   const main = findings.filter((f) => f.severity !== "low" && f.severity !== "nit");
   const minor = findings.filter((f) => f.severity === "low" || f.severity === "nit");
+  const setState = (finding: CrossFinding, dismiss: boolean): void => {
+    setError(null);
+    api.setFindingState(finding.id, dismiss ? "dismissed" : "open").then(
+      () => {
+        setDismissed((all) => (dismiss ? [...all, finding] : all.filter((f) => f.id !== finding.id)));
+        onChanged();
+      },
+      (err: unknown) => {
+        setError(errorMessage(err));
+      },
+    );
+  };
   const item = (finding: CrossFinding) => (
     <li key={finding.id} className="cross-finding">
       <div className="row wrap">
         <SeverityBadge severity={finding.severity} />
-        <a href={findingHref(finding.pr_id, finding.id)} className="pr-link" onClick={go(findingHref(finding.pr_id, finding.id))}>
+        <a href={findingHref(finding.pr_id, finding.id)} className="pr-link grow" onClick={go(findingHref(finding.pr_id, finding.id))}>
           {finding.title}
         </a>
+        <button
+          type="button"
+          className="linkbtn xs"
+          aria-label={`Dismiss: ${finding.title}`}
+          title="Not a problem here: set it aside (reopen it from the PR's Assessment tab)"
+          onClick={() => {
+            setState(finding, true);
+          }}
+        >
+          Dismiss
+        </button>
       </div>
       <span className="xs muted mono">
         {finding.pr_label}
@@ -423,6 +449,28 @@ function FindingsCard({ findings }: { findings: CrossFinding[] }) {
           )}
         </>
       )}
+      {dismissed.length > 0 && (
+        <ul className="stack small sub dismissed-here" aria-label="Dismissed just now">
+          {dismissed.map((finding) => (
+            <li key={finding.id} className="row wrap">
+              <span>
+                Dismissed: {finding.title} <span className="xs muted mono">({finding.pr_label})</span>
+              </span>
+              <button
+                type="button"
+                className="linkbtn xs"
+                aria-label={`Undo dismissing: ${finding.title}`}
+                onClick={() => {
+                  setState(finding, false);
+                }}
+              >
+                Undo
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      {error && <p className="error small">{error}</p>}
     </section>
   );
 }
@@ -531,7 +579,7 @@ export function FeaturePage({ featureId, version }: { featureId: number; version
               </ul>
               <AddMembers featureId={data.id} onAdded={feature.reload} />
             </section>
-            <FindingsCard findings={data.findings} />
+            <FindingsCard findings={data.findings} onChanged={feature.reload} />
             <CrossFindings findings={data.cross_findings} kind={data.kind} />
             <FeatureReviews feature={data} onChanged={feature.reload} />
           </div>

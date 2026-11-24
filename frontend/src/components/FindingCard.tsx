@@ -273,9 +273,54 @@ export function FindingCard({ finding, onChanged, onShowInDiff, compact = false,
   );
 }
 
-/** One line under a diff line: severity, confidence, who raised it; the card opens on demand. */
-export function FindingAnnotation({ finding, onChanged }: { finding: Finding; onChanged: () => void }) {
+interface AnnotationProps {
+  finding: Finding;
+  onChanged: () => void;
+  /** Tells the diff a finding was dismissed or reopened from its row, so it can stay for an undo. */
+  onDismissedHere?: (id: number, dismissed: boolean) => void;
+}
+
+/**
+ * One line under a diff line: severity, confidence, who raised it; the card opens on demand.
+ * Dismiss works from the line itself; a finding dismissed here stays as a one-line note with
+ * Undo while you are on the diff.
+ */
+export function FindingAnnotation({ finding, onChanged, onDismissedHere }: AnnotationProps) {
   const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const dismissed = finding.state === "dismissed";
+  const setDismissed = async (value: boolean): Promise<void> => {
+    setBusy(true);
+    setError(null);
+    try {
+      await api.setFindingState(finding.id, value ? "dismissed" : "open");
+      onDismissedHere?.(finding.id, value);
+      onChanged();
+    } catch (err: unknown) {
+      setError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+  if (dismissed) {
+    return (
+      <div className="annot is-dismissed" data-testid={`finding-${finding.id}`}>
+        <span className="xs muted">Dismissed</span>
+        <span className="small annot-title muted">{finding.title}</span>
+        <button
+          type="button"
+          className="linkbtn xs"
+          disabled={busy}
+          aria-label={`Undo dismissing: ${finding.title}`}
+          onClick={() => void setDismissed(false)}
+        >
+          Undo
+        </button>
+        {error && <span className="error xs">{error}</span>}
+      </div>
+    );
+  }
   if (open) {
     return (
       <div className="annot-open">
@@ -309,6 +354,17 @@ export function FindingAnnotation({ finding, onChanged }: { finding: Finding; on
       >
         Details
       </button>
+      <button
+        type="button"
+        className="linkbtn xs"
+        disabled={busy}
+        aria-label={`Dismiss: ${finding.title}`}
+        title="Not a problem here: set it aside (reopen it from the Assessment tab)"
+        onClick={() => void setDismissed(true)}
+      >
+        Dismiss
+      </button>
+      {error && <span className="error xs">{error}</span>}
     </div>
   );
 }

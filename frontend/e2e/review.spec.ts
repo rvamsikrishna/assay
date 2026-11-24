@@ -150,6 +150,14 @@ test.describe.serial("review a pull request end to end", () => {
     await expect(apiFile.getByText("Sort parameter is injected into SQL")).toBeVisible();
     await expect(apiFile.getByText("bob commented on GitHub")).toBeVisible();
 
+    // A finding is dismissed from its line, stays in place with Undo, and comes back.
+    await apiFile.getByRole("button", { name: "Dismiss: Sort parameter is injected into SQL" }).click();
+    const undo = apiFile.getByRole("button", { name: "Undo dismissing: Sort parameter is injected into SQL" });
+    await expect(undo).toBeVisible();
+    await apiFile.locator(".annot.is-dismissed").first().screenshot({ path: "test-results/diff-dismissed.png" });
+    await undo.click();
+    await expect(apiFile.getByRole("button", { name: "Dismiss: Sort parameter is injected into SQL" })).toBeVisible();
+
     // The lock file is collapsed: it is never reviewed.
     await expect(page.locator('[data-path="package-lock.json"] table')).toHaveCount(0);
 

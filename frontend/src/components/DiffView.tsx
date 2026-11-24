@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { api } from "../api";
 import { filePath } from "../lib/diff";
@@ -53,6 +53,16 @@ export function DiffView({ detail, focus, onChanged, onAsk, onProbe }: Props) {
   const [viewedOverrides, setViewedOverrides] = useState<Map<string, boolean>>(new Map());
   const [current, setCurrent] = useState(0);
   const [error, setError] = useState<string | null>(null);
+  // Findings dismissed from their line while on this tab: kept in place with Undo.
+  const [dismissedHere, setDismissedHere] = useState<ReadonlySet<number>>(new Set());
+  const onDismissedHere = useCallback((id: number, dismissed: boolean) => {
+    setDismissedHere((all) => {
+      const next = new Set(all);
+      if (dismissed) next.add(id);
+      else next.delete(id);
+      return next;
+    });
+  }, []);
   const readOnly = shown !== "";
 
   const generated = detail.snapshot?.signals.generated ?? {};
@@ -231,6 +241,8 @@ export function DiffView({ detail, focus, onChanged, onAsk, onProbe }: Props) {
                 file={file}
                 mode={mode}
                 findings={detail.findings.filter((f) => f.path === path)}
+                dismissedHere={dismissedHere}
+                onDismissedHere={onDismissedHere}
                 threads={detail.threads.filter((t) => t.path === path)}
                 drafts={detail.drafts.filter((d) => d.path === path)}
                 generatedReason={generated[path] ?? null}

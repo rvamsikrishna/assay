@@ -301,6 +301,7 @@ details > summary::-webkit-details-marker { display: none; }
 /* Inline finding inside the diff */
 .annot { display: flex; align-items: center; gap: var(--sp-4); margin: var(--sp-2) var(--sp-5) var(--sp-2) 104px; padding: var(--sp-4) var(--sp-5); border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); font-size: var(--fs-13); }
 .annot.is-speculative { border-style: dashed; }
+.annot.is-dismissed { background: var(--surface-2); }
 
 /* ---------- Diff ---------- */
 .diff { font: 400 var(--fs-13)/var(--lh-code) var(--font-mono); background: var(--diff-context-bg); }
@@ -1120,6 +1121,7 @@ details.run-progress > summary .run-progress-meta, details.run-progress > summar
 .feature-flow .icon { vertical-align: middle; margin: 0 var(--sp-2); }
 .cross-findings { list-style: none; margin: 0; padding: 0; gap: var(--sp-6); }
 .cross-finding { display: flex; flex-direction: column; gap: var(--sp-3); }
+.dismissed-here { list-style: none; margin: 0; padding: var(--sp-4) 0 0; border-top: 1px solid var(--border); gap: var(--sp-3); }
 .feature-drafts-pr { gap: var(--sp-4); padding-top: var(--sp-5); border-top: 1px solid var(--border); }
 .feature-drafts-pr h3 { margin: 0; font-size: var(--fs-13); }
 .feature-drafts-pr ul { list-style: none; margin: 0; padding: 0; gap: var(--sp-5); }

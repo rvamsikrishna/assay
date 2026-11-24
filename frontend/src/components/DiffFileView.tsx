@@ -17,6 +17,8 @@ interface Selection {
   end: number;
 }
 
+const NONE: ReadonlySet<number> = new Set();
+
 interface Props {
   prId: number;
   file: DiffFileData;
@@ -42,6 +44,9 @@ interface Props {
   readOnly?: boolean;
   /** The file the j / k keys are on. */
   current?: boolean;
+  /** Findings dismissed from their line on this visit: still shown, with Undo. */
+  dismissedHere?: ReadonlySet<number>;
+  onDismissedHere?: (id: number, dismissed: boolean) => void;
 }
 
 type Contents = Partial<Record<Side, string[] | null>>;
@@ -97,6 +102,8 @@ export function DiffFileView({
   onToggleViewed,
   readOnly = false,
   current = false,
+  dismissedHere = NONE,
+  onDismissedHere,
 }: Props) {
   const path = filePath(file);
   const tooBig = file.additions + file.deletions > 1500;
@@ -167,8 +174,18 @@ export function DiffFileView({
       map.set(key, [...(map.get(key) ?? []), node]);
     };
     for (const f of findings) {
-      if (f.in_diff && inView(f)) {
-        add(f.side, f.end_line, <FindingAnnotation key={`f${f.id}`} finding={f} onChanged={onChanged} />);
+      const undoable = f.state === "dismissed" && dismissedHere.has(f.id);
+      if (f.in_diff && (inView(f) || undoable)) {
+        add(
+          f.side,
+          f.end_line,
+          <FindingAnnotation
+            key={`f${f.id}`}
+            finding={f}
+            onChanged={onChanged}
+            {...(onDismissedHere ? { onDismissedHere } : {})}
+          />,
+        );
       }
     }
     for (const t of threads) {
@@ -203,7 +220,7 @@ export function DiffFileView({
       );
     }
     return map;
-  }, [findings, threads, drafts, onChanged]);
+  }, [findings, threads, drafts, onChanged, dismissedHere, onDismissedHere]);
 
   const gapList = useMemo(() => gaps(file, contents.RIGHT ? contents.RIGHT.length : null), [file, contents.RIGHT]);
 
