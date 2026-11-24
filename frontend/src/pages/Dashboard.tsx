@@ -4,6 +4,7 @@ import { api, updatesApi } from "../api";
 import { RiskBadge, RunState, SeverityCounts, VerdictBadge } from "../components/Badges";
 import { Icon, type IconName } from "../components/Icon";
 import { DueDate, PriorityBadge } from "../components/Priority";
+import { StateSelect } from "../components/StateSelect";
 import { TagPill } from "../components/Tags";
 import { featureStatus, featureTotals, groupRows, loadClosed, saveClosed, type ListRow } from "../lib/features";
 import { errorMessage, SEVERITY_ORDER } from "../lib/format";
@@ -18,6 +19,7 @@ import {
   loadListView,
   localToday,
   ownerCounts,
+  stateCounts,
   saveListView,
   visiblePrs,
   type ListFilters,
@@ -725,16 +727,13 @@ export function Dashboard({ version }: { version: number }) {
             ))}
           </select>
         )}
-        <label className="check">
-          <input
-            type="checkbox"
-            checked={filters.openOnly}
-            onChange={(e) => {
-              update({ openOnly: e.target.checked });
-            }}
-          />
-          Open only
-        </label>
+        <StateSelect
+          value={filters.state}
+          counts={stateCounts(all, filters)}
+          onChange={(state) => {
+            update({ state });
+          }}
+        />
         <span className="xs muted key-hint">
           <kbd>j</kbd> <kbd>k</kbd> move · <kbd>Enter</kbd> open
         </span>

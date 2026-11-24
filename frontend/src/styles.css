@@ -50,6 +50,7 @@
   --warn: #875500;  --warn-weak: #FBF1DC;
   --error: #B42318; --error-weak: #FCEBEA;
   --info: #2F5BD3;  --info-weak: #E9EFFC;
+  --merged: #7A3EC2;        /* a merged PR, as on GitHub; 6.3:1 */
 
   /* Verdicts */
   --verdict-good: var(--ok);      --verdict-good-weak: var(--ok-weak);
@@ -106,7 +107,7 @@
     --sev-low: #6CC3E0;      --sev-low-weak: #10293A;
     --sev-nit: #9AA3B0;      --sev-nit-weak: #222831;
     --ok: #5CCB8A; --ok-weak: #11281B; --warn: #E8B54A; --warn-weak: #33280F;
-    --error: #FF7B72; --error-weak: #3A1714; --info: #7EA2FF; --info-weak: #1C2742;
+    --error: #FF7B72; --error-weak: #3A1714; --info: #7EA2FF; --info-weak: #1C2742; --merged: #BC8CFF;
     --conf-confirmed: #5CCB8A; --conf-likely: #B4BCC8; --conf-speculative: #8C95A3;
     --diff-add-bg: #12261B; --diff-add-gutter: #173322; --diff-add-word: #1F5233;
     --diff-del-bg: #2C1519; --diff-del-gutter: #3A1A20; --diff-del-word: #5E242C;
@@ -130,7 +131,7 @@
   --sev-low: #6CC3E0;      --sev-low-weak: #10293A;
   --sev-nit: #9AA3B0;      --sev-nit-weak: #222831;
   --ok: #5CCB8A; --ok-weak: #11281B; --warn: #E8B54A; --warn-weak: #33280F;
-  --error: #FF7B72; --error-weak: #3A1714; --info: #7EA2FF; --info-weak: #1C2742;
+  --error: #FF7B72; --error-weak: #3A1714; --info: #7EA2FF; --info-weak: #1C2742; --merged: #BC8CFF;
   --conf-confirmed: #5CCB8A; --conf-likely: #B4BCC8; --conf-speculative: #8C95A3;
   --diff-add-bg: #12261B; --diff-add-gutter: #173322; --diff-add-word: #1F5233;
   --diff-del-bg: #2C1519; --diff-del-gutter: #3A1A20; --diff-del-word: #5E242C;
@@ -588,6 +589,23 @@ pre.code { margin: 0; padding: var(--sp-4) var(--sp-5); border: 1px solid var(--
 .pr-cell .row { gap: var(--sp-3); }
 .filters { gap: var(--sp-5); }
 .filters .select { width: auto; min-width: 140px; }
+
+/* The PR state filter (StateSelect): a list box whose options carry GitHub's state icons. */
+.state-select { position: relative; }
+.state-button { display: inline-flex; align-items: center; gap: var(--sp-3); cursor: pointer; text-align: left; }
+.state-count { margin-left: auto; padding-left: var(--sp-3); color: var(--text-3); font-size: var(--fs-12); font-variant-numeric: tabular-nums; }
+.state-menu { position: absolute; top: calc(100% + 4px); left: 0; z-index: 20; min-width: 100%; margin: 0; padding: var(--sp-2); list-style: none; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow-pop); }
+.state-menu:focus { outline: 0; }
+.state-option { display: flex; align-items: center; gap: var(--sp-3); min-width: 168px; padding: var(--sp-3) var(--sp-4); border-radius: var(--radius-sm); font-size: var(--fs-14); white-space: nowrap; cursor: pointer; }
+.state-option.is-active { background: var(--surface-2); }
+.state-menu:focus-visible .state-option.is-active { box-shadow: inset 0 0 0 2px var(--focus); }
+.state-option[aria-selected="true"] .state-label { font-weight: 600; }
+.state-check { display: inline-flex; width: 16px; color: var(--accent); }
+.state-open .state-icon { color: var(--ok); }
+.state-draft .state-icon { color: var(--text-3); }
+.state-merged .state-icon { color: var(--merged); }
+.state-closed .state-icon { color: var(--error); }
+.state-all .state-icon { color: var(--text-2); }
 .search-field { position: relative; flex: 1 1 280px; max-width: 420px; }
 .search-field > .icon { position: absolute; left: 10px; top: 8px; color: var(--text-3); }
 .search-field .input { padding-left: 34px; }

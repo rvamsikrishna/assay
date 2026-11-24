@@ -12,6 +12,7 @@ import {
   ownerCounts,
   parseListView,
   repoOwner,
+  stateCounts,
   visiblePrs,
 } from "./prList";
 
@@ -34,9 +35,23 @@ describe("matches", () => {
     expect(matches(pr({ my_status: "changes_requested" }), done)).toBe(true);
     expect(matches(pr({ my_status: "analysed" }), done)).toBe(false);
     expect(matches(pr({ my_status: "ignored" }), { ...DEFAULT_FILTERS, status: "ignored" })).toBe(true);
-    expect(matches(pr({ my_status: "ignored", state: "closed" }), { ...DEFAULT_FILTERS, status: "all", openOnly: false })).toBe(
+    expect(matches(pr({ my_status: "ignored", state: "closed" }), { ...DEFAULT_FILTERS, status: "all", state: "all" })).toBe(
       true,
     );
+  });
+
+  it("filters by the PR's state, drafts counting as open", () => {
+    const open = pr({ state: "open", draft: false });
+    const draft = pr({ state: "open", draft: true });
+    const merged = pr({ state: "merged" });
+    const closed = pr({ state: "closed" });
+    const shown = (state: "open" | "draft" | "merged" | "closed" | "all") =>
+      [open, draft, merged, closed].map((item) => matches(item, { ...DEFAULT_FILTERS, state }));
+    expect(shown("open")).toEqual([true, true, false, false]);
+    expect(shown("draft")).toEqual([false, true, false, false]);
+    expect(shown("merged")).toEqual([false, false, true, false]);
+    expect(shown("closed")).toEqual([false, false, false, true]);
+    expect(shown("all")).toEqual([true, true, true, true]);
   });
 
   it("filters by verdict, including not yet assessed", () => {
@@ -135,10 +150,35 @@ describe("ownerCounts", () => {
   });
 });
 
+describe("stateCounts", () => {
+  const items = [
+    pr({ state: "open" }),
+    pr({ state: "open", draft: true }),
+    pr({ state: "merged" }),
+    pr({ state: "merged", my_status: "approved" }),
+    pr({ state: "closed", repo: "bob/tools" }),
+  ];
+
+  it("counts what each state would show under the other filters", () => {
+    expect(stateCounts(items, DEFAULT_FILTERS)).toEqual({ open: 2, draft: 1, merged: 1, closed: 1, all: 4 });
+    expect(stateCounts(items, { ...DEFAULT_FILTERS, owner: "bob" })).toEqual({
+      open: 0,
+      draft: 0,
+      merged: 0,
+      closed: 1,
+      all: 1,
+    });
+  });
+
+  it("ignores its own filter", () => {
+    expect(stateCounts(items, { ...DEFAULT_FILTERS, state: "closed" })).toEqual(stateCounts(items, DEFAULT_FILTERS));
+  });
+});
+
 describe("parseListView", () => {
   it("reads back a saved view", () => {
     const view = {
-      filters: { text: "shop", verdict: "safe", status: "all", openOnly: false, tag: "backend", owner: "acme" },
+      filters: { text: "shop", verdict: "safe", status: "all", state: "merged", tag: "backend", owner: "acme" },
       sort: "repo",
     };
     expect(parseListView(JSON.stringify(view))).toEqual(view);
@@ -150,8 +190,14 @@ describe("parseListView", () => {
     expect(parseListView("42")).toEqual(DEFAULT_VIEW);
   });
 
+  it("reads the Open only checkbox of a view saved before the state filter", () => {
+    const view = (openOnly: boolean) => parseListView(JSON.stringify({ filters: { openOnly } })).filters.state;
+    expect(view(true)).toBe("open");
+    expect(view(false)).toBe("all");
+  });
+
   it("replaces unknown or missing fields one by one", () => {
-    const saved = JSON.stringify({ filters: { status: "done", verdict: "maybe", openOnly: "yes" }, sort: "size" });
+    const saved = JSON.stringify({ filters: { status: "done", verdict: "maybe", state: "gone" }, sort: "size" });
     expect(parseListView(saved)).toEqual({ filters: { ...DEFAULT_FILTERS, status: "done" }, sort: "risk" });
   });
 });

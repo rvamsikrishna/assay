@@ -5,19 +5,21 @@ import type { Priority, PrSummary, Verdict } from "../types";
 export type VerdictFilter = "all" | Verdict | "none";
 export type StatusFilter = "todo" | "all" | "done" | "ignored";
 export type SortKey = "risk" | "updated" | "repo" | "priority";
+/** The PR's state on GitHub. "open" includes drafts, as on GitHub; "draft" is only those. */
+export type StateFilter = "open" | "draft" | "merged" | "closed" | "all";
 
 export interface ListFilters {
   text: string;
   verdict: VerdictFilter;
   status: StatusFilter;
-  openOnly: boolean;
+  state: StateFilter;
   /** One of your tags, or "" for any. */
   tag: string;
   /** The org or user that owns the repository, or "" for any. */
   owner: string;
 }
 
-export const DEFAULT_FILTERS: ListFilters = { text: "", verdict: "all", status: "todo", openOnly: true, tag: "", owner: "" };
+export const DEFAULT_FILTERS: ListFilters = { text: "", verdict: "all", status: "todo", state: "open", tag: "", owner: "" };
 
 /** Statuses meaning your review is out the door. */
 const REVIEWED = new Set(["posted", "approved", "changes_requested"]);
@@ -37,7 +39,7 @@ export function matches(pr: PrSummary, filters: ListFilters): boolean {
   if (filters.verdict === "none" ? pr.verdict !== null : filters.verdict !== "all" && pr.verdict !== filters.verdict) {
     return false;
   }
-  if (filters.openOnly && pr.state !== "open") return false;
+  if (!inState(pr, filters.state)) return false;
   if (filters.tag && !pr.tags.includes(filters.tag)) return false;
   if (filters.owner && repoOwner(pr.repo) !== filters.owner) return false;
   switch (filters.status) {
@@ -50,6 +52,36 @@ export function matches(pr: PrSummary, filters: ListFilters): boolean {
     case "all":
       return true;
   }
+}
+
+function inState(pr: PrSummary, state: StateFilter): boolean {
+  switch (state) {
+    case "open":
+      return pr.state === "open";
+    case "draft":
+      return pr.state === "open" && pr.draft;
+    case "merged":
+    case "closed":
+      return pr.state === state;
+    case "all":
+      return true;
+  }
+}
+
+export const STATE_FILTERS: readonly StateFilter[] = ["open", "draft", "merged", "closed", "all"];
+
+/**
+ * How many PRs each state would show with the other filters as they are, so a merged PR the
+ * default view hides still shows up as a count next to "Merged".
+ */
+export function stateCounts(prs: readonly PrSummary[], filters: ListFilters): Record<StateFilter, number> {
+  const rest = { ...filters, state: "all" as const };
+  const passing = prs.filter((pr) => matches(pr, rest));
+  const counts = { open: 0, draft: 0, merged: 0, closed: 0, all: 0 };
+  for (const state of STATE_FILTERS) {
+    counts[state] = passing.filter((pr) => inState(pr, state)).length;
+  }
+  return counts;
 }
 
 /** The org or user part of "owner/name". */
@@ -123,7 +155,8 @@ export function parseListView(raw: string | null): ListView {
   }
   if (typeof saved !== "object" || saved === null) return DEFAULT_VIEW;
   const { filters, sort } = saved as {
-    filters?: Partial<Record<keyof ListFilters, unknown>>;
+    // openOnly is the checkbox that "state" replaced; a view saved before then still reads.
+    filters?: Partial<Record<keyof ListFilters | "openOnly", unknown>>;
     sort?: unknown;
   };
   const f = filters ?? {};
@@ -134,7 +167,12 @@ export function parseListView(raw: string | null): ListView {
       text: typeof f.text === "string" ? f.text : DEFAULT_FILTERS.text,
       verdict: pick(f.verdict, VERDICTS, DEFAULT_FILTERS.verdict),
       status: pick(f.status, STATUSES, DEFAULT_FILTERS.status),
-      openOnly: typeof f.openOnly === "boolean" ? f.openOnly : DEFAULT_FILTERS.openOnly,
+      state:
+        f.state === undefined && typeof f.openOnly === "boolean"
+          ? f.openOnly
+            ? "open"
+            : "all"
+          : pick(f.state, STATE_FILTERS, DEFAULT_FILTERS.state),
       tag: typeof f.tag === "string" ? f.tag : DEFAULT_FILTERS.tag,
       owner: typeof f.owner === "string" ? f.owner : DEFAULT_FILTERS.owner,
     },

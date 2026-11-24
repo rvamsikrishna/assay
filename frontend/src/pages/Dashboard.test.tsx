@@ -228,6 +228,65 @@ describe("Dashboard", () => {
     ]);
   });
 
+  it("filters by PR state from a list with a count for each", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api, "listPrs").mockResolvedValue([
+      row({ id: 1, title: "Ready", state: "open" }),
+      row({ id: 2, title: "Sketch", state: "open", draft: true }),
+      row({ id: 3, title: "Shipped", state: "merged" }),
+    ]);
+    render(<Dashboard version={0} />);
+    const table = await screen.findByRole("table", { name: "Pull requests" });
+    expect(within(table).queryByText("Shipped")).not.toBeInTheDocument();
+
+    const state = screen.getByRole("button", { name: "PR state: Open 2" });
+    await user.click(state);
+    const choices = screen.getByRole("listbox", { name: "PR state" });
+    expect(within(choices).getAllByRole("option").map((o) => o.textContent)).toEqual([
+      "Open 2",
+      "Drafts 1",
+      "Merged 1",
+      "Closed 0",
+      "Any state 3",
+    ]);
+    expect(within(choices).getByRole("option", { name: "Open 2" })).toHaveAttribute("aria-selected", "true");
+    await user.click(within(choices).getByRole("option", { name: "Merged 1" }));
+    expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
+    expect(state).toHaveAccessibleName("PR state: Merged 1");
+    expect(within(table).getByText("Shipped")).toBeInTheDocument();
+    expect(within(table).queryByText("Ready")).not.toBeInTheDocument();
+  });
+
+  it("works the state list from the keyboard without setting off the page's shortcuts", async () => {
+    const user = userEvent.setup();
+    const go = vi.spyOn(hooks, "navigate").mockImplementation(() => undefined);
+    vi.spyOn(api, "listPrs").mockResolvedValue([
+      row({ id: 1, title: "Ready", state: "open" }),
+      row({ id: 2, title: "Sketch", state: "open", draft: true }),
+    ]);
+    render(<Dashboard version={0} />);
+    const table = await screen.findByRole("table", { name: "Pull requests" });
+    const state = screen.getByRole("button", { name: /^PR state:/ });
+    state.focus();
+    await user.keyboard("{Enter}");
+    const choices = screen.getByRole("listbox", { name: "PR state" });
+    expect(choices).toHaveFocus();
+    await user.keyboard("j{ArrowDown}");
+    expect(choices).toHaveAttribute("aria-activedescendant", within(choices).getByRole("option", { name: "Drafts 1" }).id);
+    await user.keyboard("{Enter}");
+    expect(state).toHaveFocus();
+    expect(state).toHaveAccessibleName("PR state: Drafts 1");
+    expect(within(table).queryByText("Ready")).not.toBeInTheDocument();
+    expect(go).not.toHaveBeenCalled();
+
+    await user.keyboard("{ArrowDown}{Escape}");
+    expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
+    expect(state).toHaveFocus();
+    await user.click(state);
+    await user.click(document.body);
+    expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
+  });
+
   it("explains an empty list caused by filters", async () => {
     vi.spyOn(api, "listPrs").mockResolvedValue([row({ my_status: "ignored" })]);
     render(<Dashboard version={0} />);
