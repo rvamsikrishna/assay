@@ -371,6 +371,74 @@ def _check_remote(
     return threads
 
 
+@dataclass
+class ReviewRequest:
+    """One PR's review in a batch post, as the user previewed it."""
+
+    pr_id: int
+    label: str
+    event: ReviewEvent
+    body: str
+    expected_fingerprint: str
+    allow_duplicates: bool = False
+
+
+@dataclass
+class ReviewResult:
+    pr_id: int
+    html_url: str = ""
+    error: str | None = None
+
+
+def _blockers(plan: ReviewPlan, request: ReviewRequest) -> list[str]:
+    problems = list(plan.problems)
+    if plan.fingerprint != request.expected_fingerprint:
+        problems.append("What would be sent has changed since the preview. Preview again.")
+    if plan.duplicates and not request.allow_duplicates:
+        problems.append(
+            f"{len(plan.duplicates)} comment(s) look like comments already on the PR. "
+            "Edit or discard them, or confirm posting anyway."
+        )
+    return problems
+
+
+def post_reviews(services: Services, requests: list[ReviewRequest]) -> list[ReviewResult]:
+    """Post several PRs' reviews, one per PR, as previewed together (a feature or a batch).
+
+    GitHub cannot post them as one, so every review is checked against GitHub first and none
+    is posted unless all would be. Each is then posted on its own, with the same checks as a
+    single post; one that fails after that (new commits in between, say) is reported and the
+    others still go."""
+    problems: list[str] = []
+    for request in requests:
+        try:
+            plan = plan_review(services, request.pr_id, request.event, request.body)
+        except PostingBlockedError as exc:
+            problems.extend(f"{request.label}: {p}" for p in exc.problems)
+            continue
+        problems.extend(f"{request.label}: {p}" for p in _blockers(plan, request))
+    if problems:
+        raise PostingBlockedError(problems)
+    results: list[ReviewResult] = []
+    for request in requests:
+        try:
+            posted = post_review(
+                services,
+                request.pr_id,
+                request.event,
+                request.body,
+                expected_fingerprint=request.expected_fingerprint,
+                allow_duplicates=request.allow_duplicates,
+            )
+        except PostingBlockedError as exc:
+            results.append(ReviewResult(request.pr_id, error="; ".join(exc.problems)))
+        except (GitHubError, secrets.SecretMissingError) as exc:
+            results.append(ReviewResult(request.pr_id, error=str(exc)))
+        else:
+            results.append(ReviewResult(request.pr_id, html_url=posted.html_url))
+    return results
+
+
 def post_review(
     services: Services,
     pr_id: int,
@@ -401,14 +469,9 @@ def _post_locked(
     allow_duplicates: bool,
 ) -> PostedReview:
     plan = plan_review(services, pr_id, event, body)
-    problems = list(plan.problems)
-    if plan.fingerprint != expected_fingerprint:
-        problems.append("What would be sent has changed since the preview. Preview again.")
-    if plan.duplicates and not allow_duplicates:
-        problems.append(
-            f"{len(plan.duplicates)} comment(s) look like comments already on the PR. "
-            "Edit or discard them, or confirm posting anyway."
-        )
+    problems = _blockers(
+        plan, ReviewRequest(pr_id, "", event, body, expected_fingerprint, allow_duplicates)
+    )
     if problems:
         raise PostingBlockedError(problems)
 

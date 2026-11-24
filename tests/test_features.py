@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 from typing import Any
 
+import httpx2
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import select
@@ -31,6 +32,7 @@ from assay.features import (
     worst_verdict,
     write_overview,
 )
+from assay.github.posting import _post_lock
 from assay.github.urls import parse_pr_ref
 from assay.groups import link
 from assay.jobs import DEFAULT_HANDLERS, claim_next, run_job
@@ -606,3 +608,126 @@ class TestWorkspace:
         shop, _ledger = _ids(h)
         assert client.delete(f"/api/prs/{shop}/group").status_code == 200
         assert client.get(f"/api/prs/{shop}").json()["feature_members"] == []
+
+
+def _preview_all(
+    client: TestClient, feature_id: int, reviews: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    response = client.post(f"/api/features/{feature_id}/reviews/preview", json={"reviews": reviews})
+    assert response.status_code == 200
+    result: list[dict[str, Any]] = response.json()["reviews"]
+    return result
+
+
+def _post_all(
+    client: TestClient,
+    feature_id: int,
+    asked: list[dict[str, Any]],
+    previews: list[dict[str, Any]],
+) -> httpx2.Response:
+    reviews = [
+        {**a, "expected_plan": p["plan"]["fingerprint"]}
+        for a, p in zip(asked, previews, strict=True)
+    ]
+    return client.post(f"/api/features/{feature_id}/reviews/post", json={"reviews": reviews})
+
+
+class TestPostAll:
+    def test_previews_then_posts_every_review(self, h: Harness) -> None:
+        client = _client(h)
+        feature_id = _paste(client)["feature_id"]
+        _drain(h)
+        shop, ledger = _ids(h)
+        asked = [
+            {"pr_id": shop, "event": "APPROVE", "body": ""},
+            {"pr_id": ledger, "event": "COMMENT", "body": "Reads the new field."},
+        ]
+        previews = _preview_all(client, feature_id, asked)
+        assert [(p["pr_id"], p["label"], p["problems"]) for p in previews] == [
+            (shop, "acme/shop#1", []),
+            (ledger, "acme/ledger#9", []),
+        ]
+        assert previews[1]["plan"]["payload"]["body"] == "Reads the new field."
+
+        posted = _post_all(client, feature_id, asked, previews)
+        assert posted.status_code == 200
+        results = posted.json()["results"]
+        assert [(r["pr_id"], r["error"]) for r in results] == [(shop, None), (ledger, None)]
+        assert all("#pullrequestreview-" in r["html_url"] for r in results)
+        states = [
+            [r["state"] for r in h.github.pulls[key].reviews]
+            for key in (("acme", "shop", 1), ("acme", "ledger", 9))
+        ]
+        assert states == [["APPROVED"], ["COMMENTED"]]
+        members = client.get(f"/api/features/{feature_id}").json()["members"]
+        assert [m["my_status"] for m in members] == ["approved", "posted"]
+
+    def test_nothing_is_posted_unless_every_review_can_be(self, h: Harness) -> None:
+        client = _client(h)
+        feature_id = _paste(client)["feature_id"]
+        _drain(h)
+        shop, ledger = _ids(h)
+        asked = [
+            {"pr_id": shop, "event": "APPROVE", "body": ""},
+            {"pr_id": ledger, "event": "APPROVE", "body": ""},
+        ]
+        previews = _preview_all(client, feature_id, asked)
+        # The ledger gets a new commit after the preview.
+        h.github.pulls[("acme", "ledger", 9)].head_sha = "f" * 40
+        refused = _post_all(client, feature_id, asked, previews)
+        assert refused.status_code == 409
+        problems = refused.json()["detail"]["problems"]
+        assert problems
+        assert all(p.startswith("acme/ledger#9: ") for p in problems)
+        assert h.github.pulls[("acme", "shop", 1)].reviews == []
+        # The preview shows the same problem, for that PR only.
+        again = _preview_all(client, feature_id, asked)
+        assert again[0]["problems"] == []
+        assert "new commits" in again[1]["problems"][0]
+
+    def test_one_failure_while_posting_leaves_the_others_posted(self, h: Harness) -> None:
+        client = _client(h)
+        feature_id = _paste(client)["feature_id"]
+        _drain(h)
+        shop, ledger = _ids(h)
+        asked = [
+            {"pr_id": shop, "event": "APPROVE", "body": ""},
+            {"pr_id": ledger, "event": "APPROVE", "body": ""},
+        ]
+        previews = _preview_all(client, feature_id, asked)
+        # A post of the shop's review is already under way (a second click elsewhere).
+        lock = _post_lock(shop)
+        lock.acquire()
+        try:
+            results = _post_all(client, feature_id, asked, previews).json()["results"]
+        finally:
+            lock.release()
+        assert results[0]["error"] == "A review for this PR is already being posted."
+        assert results[1]["error"] is None
+        assert len(h.github.pulls[("acme", "ledger", 9)].reviews) == 1
+
+    def test_requests_are_checked(self, h: Harness) -> None:
+        client = _client(h)
+        feature_id = _paste(client)["feature_id"]
+        _drain(h)
+        shop, _ledger = _ids(h)
+        item = {"pr_id": shop, "event": "APPROVE", "body": ""}
+        url = f"/api/features/{feature_id}/reviews/preview"
+        assert client.post(url, json={"reviews": [item, item]}).status_code == 422
+        assert client.post(url, json={"reviews": [{**item, "pr_id": 999}]}).status_code == 422
+        assert client.post(url, json={"reviews": []}).status_code == 422
+        missing = client.post("/api/features/999/reviews/preview", json={"reviews": [item]})
+        assert missing.status_code == 404
+        # A PR with nothing to post, or that GitHub does not answer for, shows its problem.
+        nothing = _preview_all(client, feature_id, [{**item, "event": "COMMENT"}])
+        assert nothing[0]["plan"] is not None
+        assert "Nothing to post" in nothing[0]["problems"][0]
+        h.github.fail_next = [httpx2.Response(500)] * 3
+        unreachable = _preview_all(client, feature_id, [item])
+        assert (unreachable[0]["plan"], len(unreachable[0]["problems"])) == (None, 1)
+        h.github.fail_next = [httpx2.Response(500)] * 3
+        failed = client.post(
+            f"/api/features/{feature_id}/reviews/post",
+            json={"reviews": [{**item, "expected_plan": "0" * 64}]},
+        )
+        assert failed.status_code == 502

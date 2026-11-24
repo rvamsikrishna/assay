@@ -132,8 +132,11 @@ opens:
   click, or with `[` and `]`; each PR opens on the tab you left it on.
 - The feature page lists the PRs, every PR's findings (worst first), the mismatches found
   between them, and every PR's draft comments, which you can edit and pick there.
-- Each PR is still previewed and posted as its own review from its own page; nothing is posted
-  from the feature page.
+- Each PR still gets its own review on GitHub. Post them one at a time from each PR's page, or
+  all at once from the feature page: choose each PR's verdict (Comment by default) and summary,
+  preview every review together, then press Post. Every review is checked with GitHub first and
+  none is posted unless all of them can be; approving a PR Assay says needs changes is flagged in
+  the preview.
 - On the dashboard a feature is one row with its PRs under it (the highest risk, the worst
   verdict, the totals). Linking PRs from the Related changes card makes a feature too.
 

@@ -1,7 +1,8 @@
 import { useState, type MouseEvent } from "react";
 
-import { api, featuresApi, relatedApi } from "../api";
+import { featuresApi, relatedApi } from "../api";
 import { RiskBadge, RunState, SeverityBadge, VerdictBadge } from "../components/Badges";
+import { FeatureReviews } from "../components/FeatureReviews";
 import { FeatureSwitcher, SwitcherWhileLoading, type SwitcherFeature } from "../components/FeatureSwitcher";
 import { Icon } from "../components/Icon";
 import { Markdown } from "../components/Markdown";
@@ -9,7 +10,7 @@ import { errorMessage } from "../lib/format";
 import { navigate, useResource } from "../lib/hooks";
 import { splitPaste } from "../lib/paste";
 import { findingHref } from "../lib/workspace";
-import type { CrossFinding, Draft, FeatureDetail, FeatureKind, FeatureMember, FeatureOverview } from "../types";
+import type { CrossFinding, FeatureDetail, FeatureKind, FeatureMember, FeatureOverview } from "../types";
 
 
 function go(href: string) {
@@ -29,8 +30,8 @@ function nounOf(kind: FeatureKind): string {
   return kind === "batch" ? "batch" : "feature";
 }
 
-function prHref(member: { id: number }, tab?: string): string {
-  return tab ? `/prs/${String(member.id)}?tab=${tab}` : `/prs/${String(member.id)}`;
+function prHref(member: { id: number }): string {
+  return `/prs/${String(member.id)}`;
 }
 
 /** The feature's name and focus note, edited together. */
@@ -382,151 +383,6 @@ function CrossFindings({ findings, kind }: { findings: CrossFinding[]; kind: Fea
   );
 }
 
-const DRAFT_LABEL: Record<Draft["state"], string> = {
-  draft: "Not included",
-  selected: "Included",
-  discarded: "Discarded",
-  posted: "Posted",
-  outdated: "Outdated",
-};
-
-function DraftItem({ draft, onChanged }: { draft: Draft; onChanged: () => void }) {
-  const [body, setBody] = useState(draft.body);
-  const [error, setError] = useState<string | null>(null);
-  const editable = draft.state === "draft" || draft.state === "selected";
-  const patch = (change: Parameters<typeof api.patchDraft>[1]): void => {
-    setError(null);
-    api.patchDraft(draft.id, change).then(onChanged, (err: unknown) => {
-      setError(errorMessage(err));
-    });
-  };
-  const where = draft.path
-    ? draft.start_line === null
-      ? draft.path
-      : `${draft.path}:${String(draft.start_line)}`
-    : "Review summary";
-  return (
-    <li className="stack feature-draft">
-      <div className="row wrap">
-        {draft.severity && <SeverityBadge severity={draft.severity} />}
-        <span className="mono xs">{where}</span>
-        <span className="xs muted">{DRAFT_LABEL[draft.state]}</span>
-      </div>
-      {editable ? (
-        <textarea
-          className="input"
-          aria-label={`Comment on ${where}`}
-          rows={3}
-          value={body}
-          onChange={(e) => {
-            setBody(e.target.value);
-          }}
-        />
-      ) : (
-        <Markdown text={draft.body} />
-      )}
-      {editable && (
-        <div className="row wrap">
-          {body !== draft.body && (
-            <button
-              type="button"
-              className="btn btn-sm"
-              disabled={!body.trim()}
-              onClick={() => {
-                patch({ body });
-              }}
-            >
-              Save
-            </button>
-          )}
-          <button
-            type="button"
-            className="btn btn-sm"
-            onClick={() => {
-              patch({
-                state: draft.state === "selected" ? "draft" : "selected",
-              });
-            }}
-          >
-            {draft.state === "selected" ? "Leave out" : "Include"}
-          </button>
-          <button
-            type="button"
-            className="btn btn-sm btn-quiet"
-            onClick={() => {
-              patch({ state: "discarded" });
-            }}
-          >
-            Discard
-          </button>
-        </div>
-      )}
-      {error && <p className="error small">{error}</p>}
-    </li>
-  );
-}
-
-function Drafts({ feature, onChanged }: { feature: FeatureDetail; onChanged: () => void }) {
-  const [error, setError] = useState<string | null>(null);
-  const [asked, setAsked] = useState(false);
-  const generate = (): void => {
-    setError(null);
-    featuresApi.generateDrafts(feature.id).then(
-      () => {
-        setAsked(true);
-        onChanged();
-      },
-      (err: unknown) => {
-        setError(errorMessage(err));
-      },
-    );
-  };
-  const total = feature.members.reduce((sum, m) => sum + m.drafts.length, 0);
-  return (
-    <section className="card card-pad stack" aria-labelledby="feature-drafts">
-      <div className="row wrap feature-card-head">
-        <h2 id="feature-drafts">Review comments ({total})</h2>
-        <button type="button" className="btn btn-sm" disabled={feature.counts.analysed === 0} onClick={generate}>
-          <Icon name="sparkles" size="sm" />
-          Draft comments for every PR
-        </button>
-      </div>
-      <p className="small sub">
-        Edit and pick comments here. Each PR gets its own review on GitHub: preview and post it from the PR&apos;s page.
-        Nothing is posted from here.
-      </p>
-      {asked && <p className="small sub">Drafting… the comments appear here as each PR is done.</p>}
-      {error && <p className="error small">{error}</p>}
-      {feature.members.map((member) => (
-        <div key={member.id} className="stack feature-drafts-pr">
-          <div className="row wrap">
-            <h3 className="mono">
-              {member.repo}#{member.number}
-            </h3>
-            <span className="xs muted">
-              {member.drafts.filter((d) => d.state === "selected").length} of{" "}
-              {member.drafts.filter((d) => d.state === "selected" || d.state === "draft").length} to post included
-            </span>
-            <a className="btn btn-sm" href={prHref(member, "review")} onClick={go(prHref(member, "review"))}>
-              <Icon name="send" size="sm" />
-              Preview and post
-            </a>
-          </div>
-          {member.drafts.length === 0 ? (
-            <p className="small muted">No comments drafted yet.</p>
-          ) : (
-            <ul className="stack">
-              {member.drafts.map((draft) => (
-                <DraftItem key={`${String(draft.id)}:${draft.body}`} draft={draft} onChanged={onChanged} />
-              ))}
-            </ul>
-          )}
-        </div>
-      ))}
-    </section>
-  );
-}
-
 function FindingsCard({ findings }: { findings: CrossFinding[] }) {
   // The serious ones are listed; low and nit ones wait behind a click, as on a PR's page.
   const main = findings.filter((f) => f.severity !== "low" && f.severity !== "nit");
@@ -662,7 +518,7 @@ export function FeaturePage({ featureId, version }: { featureId: number; version
             </section>
             <FindingsCard findings={data.findings} />
             <CrossFindings findings={data.cross_findings} kind={data.kind} />
-            <Drafts feature={data} onChanged={feature.reload} />
+            <FeatureReviews feature={data} onChanged={feature.reload} />
           </div>
           <aside className="stack feature-side">
             <Details key={data.id} feature={data} onSaved={feature.reload} />

@@ -20,6 +20,8 @@ import type {
   DiffResponse,
   FeatureDetail,
   FeatureKind,
+  FeatureReviewPreview,
+  FeatureReviewResult,
   FileContent,
   PrDetail,
   PrSummary,
@@ -250,6 +252,14 @@ export const featuresApi = {
     }),
   writeOverview: (id: number) => request<{ queued: boolean }>("POST", `/api/features/${id}/overview`),
   generateDrafts: (id: number) => request<{ pr_ids: number[] }>("POST", `/api/features/${id}/review/generate`),
+  /** Every chosen PR's review as it would be sent, checked against GitHub. Nothing is posted. */
+  previewReviews: (id: number, reviews: { pr_id: number; event: ReviewEvent; body: string }[]) =>
+    request<{ reviews: FeatureReviewPreview[] }>("POST", `/api/features/${id}/reviews/preview`, { reviews }),
+  /** Posts the previewed reviews; refused, with nothing posted, unless each still matches its preview. */
+  postReviews: (
+    id: number,
+    reviews: { pr_id: number; event: ReviewEvent; body: string; expected_plan: string; allow_duplicates: boolean }[],
+  ) => request<{ results: FeatureReviewResult[] }>("POST", `/api/features/${id}/reviews/post`, { reviews }),
 };
 
 export const agentsApi = {

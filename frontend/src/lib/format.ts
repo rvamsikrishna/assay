@@ -1,4 +1,4 @@
-import type { Finding, PrDetail, Severity, Verdict } from "../types";
+import type { Finding, PrDetail, ReviewEvent, Severity, Verdict } from "../types";
 
 export const SEVERITY_ORDER: readonly Severity[] = ["critical", "high", "medium", "low", "nit"];
 
@@ -73,3 +73,13 @@ export function verdictTone(verdict: Verdict | null): "changes" | "careful" | "g
 export function riskLevel(score: number): "high" | "mid" | "low" {
   return score >= 60 ? "high" : score >= 30 ? "mid" : "low";
 }
+
+/** The three verdicts a review can carry on GitHub. */
+export const REVIEW_EVENTS: { value: ReviewEvent; label: string; hint: string }[] = [
+  { value: "COMMENT", label: "Comment", hint: "Feedback without a decision" },
+  { value: "APPROVE", label: "Approve", hint: "Ready to merge" },
+  { value: "REQUEST_CHANGES", label: "Request changes", hint: "Blocks merging until resolved" },
+];
+
+/** The verdict badge each one shows as; a comment carries none. */
+export const EVENT_VERDICT = { COMMENT: null, APPROVE: "safe", REQUEST_CHANGES: "needs_changes" } as const;

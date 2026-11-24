@@ -1,19 +1,11 @@
 import { useState } from "react";
 
 import { ApiError, api } from "../api";
-import { errorMessage, locationLabel } from "../lib/format";
+import { errorMessage, EVENT_VERDICT, locationLabel, REVIEW_EVENTS } from "../lib/format";
 import type { Draft, PostedCommentView, PrDetail, ReviewEvent, ReviewPlanResponse } from "../types";
 import { SeverityBadge, VerdictBadge } from "./Badges";
 import { Icon } from "./Icon";
 import { Markdown } from "./Markdown";
-
-const EVENTS: { value: ReviewEvent; label: string; hint: string }[] = [
-  { value: "COMMENT", label: "Comment", hint: "Feedback without a decision" },
-  { value: "APPROVE", label: "Approve", hint: "Ready to merge" },
-  { value: "REQUEST_CHANGES", label: "Request changes", hint: "Blocks merging until resolved" },
-];
-
-const EVENT_VERDICT = { COMMENT: null, APPROVE: "safe", REQUEST_CHANGES: "needs_changes" } as const;
 
 /** A selection shown at once, before the server has it; dropped when the draft's state moves on. */
 interface PendingSelection {
@@ -583,7 +575,7 @@ export function ReviewPanel({ detail, onChanged }: Props) {
         </div>
         <fieldset className="stack events">
           <legend className="field-label">Verdict on GitHub</legend>
-          {EVENTS.map((e) => (
+          {REVIEW_EVENTS.map((e) => (
             <label key={e.value} className="radio-card">
               <input
                 type="radio"

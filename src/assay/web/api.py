@@ -58,7 +58,14 @@ from assay.features import (
 )
 from assay.git.diff_parse import DiffFile, DiffSide
 from assay.git.mirror import Mirror, MirrorError
-from assay.github.posting import PostingBlockedError, ReviewPlan, plan_review, post_review
+from assay.github.posting import (
+    PostingBlockedError,
+    ReviewPlan,
+    ReviewRequest,
+    plan_review,
+    post_review,
+    post_reviews,
+)
 from assay.github.rest import GitHubError
 from assay.github.urls import PrUrlError, parse_pr_ref
 from assay.groups import (
@@ -1036,8 +1043,8 @@ def rewrite_overview(
 def generate_feature_drafts(
     feature_id: int, session: SessionDep, services: ServicesDep, notify: NotifyDep
 ) -> dict[str, Any]:
-    """Draft review comments for every analysed PR of the feature. Each PR is still previewed
-    and posted on its own page."""
+    """Draft review comments for every analysed PR of the feature. Each PR still gets its own
+    review, previewed before anything is posted."""
     group = _get_feature(session, feature_id)
     queued: list[int] = []
     for pr in members_of(session, group):
@@ -1050,6 +1057,93 @@ def generate_feature_drafts(
     session.commit()
     _changed(services, notify)
     return {"pr_ids": queued}
+
+
+class FeatureReviewItem(ReviewRequestBody):
+    pr_id: int
+
+
+class FeaturePreviewBody(BaseModel):
+    reviews: list[FeatureReviewItem] = Field(min_length=1, max_length=50)
+
+
+class FeaturePostItem(FeatureReviewItem):
+    # The fingerprint of the preview the user saw; posting anything else is refused.
+    expected_plan: str = Field(min_length=64, max_length=64)
+    allow_duplicates: bool = False
+
+
+class FeaturePostBody(BaseModel):
+    reviews: list[FeaturePostItem] = Field(min_length=1, max_length=50)
+
+
+def _member_labels(
+    services: Services, feature_id: int, items: list[FeatureReviewItem] | list[FeaturePostItem]
+) -> dict[int, str]:
+    """The PRs' labels, after checking each is a member of the feature, named once. Read in
+    a session of its own, closed before anything is planned or posted."""
+    with services.sessions() as session:
+        group = _get_feature(session, feature_id)
+        labels = {pr.id: f"{pr.repo.full_name}#{pr.number}" for pr in members_of(session, group)}
+    ids = [item.pr_id for item in items]
+    if len(set(ids)) != len(ids):
+        raise HTTPException(422, "each pull request can be in the post once")
+    if any(pr_id not in labels for pr_id in ids):
+        raise HTTPException(422, "a pull request is not part of this feature")
+    return labels
+
+
+@router.post("/features/{feature_id}/reviews/preview")
+def preview_feature_reviews(
+    feature_id: int, body: FeaturePreviewBody, services: ServicesDep
+) -> dict[str, Any]:
+    """Each PR's review as it would be sent, checked against GitHub, for one post of them all."""
+    labels = _member_labels(services, feature_id, body.reviews)
+    out: list[dict[str, Any]] = []
+    for item in body.reviews:
+        entry: dict[str, Any] = {"pr_id": item.pr_id, "label": labels[item.pr_id], "plan": None}
+        try:
+            plan = plan_review(services, item.pr_id, ReviewEvent(item.event), item.body)
+        except PostingBlockedError as exc:
+            entry["problems"] = exc.problems
+        except (GitHubError, SecretMissingError) as exc:
+            entry["problems"] = [str(exc)]
+        else:
+            entry |= {"plan": _plan_response(plan), "problems": plan.problems}
+        out.append(entry)
+    return {"reviews": out}
+
+
+@router.post("/features/{feature_id}/reviews/post")
+def post_feature_reviews(
+    feature_id: int, body: FeaturePostBody, services: ServicesDep
+) -> dict[str, Any]:
+    """Post the previewed reviews, one per PR. Refused, with nothing posted, unless every one
+    still matches its preview and passes the checks."""
+    labels = _member_labels(services, feature_id, body.reviews)
+    requests = [
+        ReviewRequest(
+            item.pr_id,
+            labels[item.pr_id],
+            ReviewEvent(item.event),
+            item.body,
+            item.expected_plan,
+            item.allow_duplicates,
+        )
+        for item in body.reviews
+    ]
+    try:
+        results = post_reviews(services, requests)
+    except PostingBlockedError as exc:
+        raise HTTPException(409, {"problems": exc.problems}) from exc
+    except (GitHubError, SecretMissingError) as exc:
+        raise HTTPException(502, str(exc)) from exc
+    return {
+        "results": [
+            {"pr_id": r.pr_id, "label": labels[r.pr_id], "html_url": r.html_url, "error": r.error}
+            for r in results
+        ]
+    }
 
 
 class ServiceLinkBody(BaseModel):

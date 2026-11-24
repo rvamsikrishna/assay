@@ -1270,3 +1270,18 @@ export interface ProbingSettings {
   problems: string[];
   repos: { id: number; full_name: string; enabled: boolean }[];
 }
+
+/** One PR's review in a preview of all the feature's reviews; plan is null if it could not be made. */
+export interface FeatureReviewPreview {
+  pr_id: number;
+  label: string;
+  plan: ReviewPlanResponse | null;
+  problems: string[];
+}
+
+export interface FeatureReviewResult {
+  pr_id: number;
+  label: string;
+  html_url: string;
+  error: string | null;
+}

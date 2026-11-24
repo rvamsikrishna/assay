@@ -18,7 +18,8 @@ A batch (the same change in several repositories, pipeline.feature_context) is c
 same way; its cross-check looks for PRs that differ from the rest, and its overview says what
 each PR changes and which ones stand out.
 
-Nothing here posts anything: drafts and reviews stay per PR, posted from each PR's page.
+Nothing here posts anything: each PR gets its own review, posted from its page or all at once
+from the feature page (github.posting.post_reviews).
 """
 
 from __future__ import annotations

@@ -701,6 +701,29 @@ test.describe.serial("review a pull request end to end", () => {
     await expect(page.getByRole("heading", { name: "PRs that differ from the rest" })).toBeVisible();
     await expect(page.getByText("— Reads the new field.")).toBeVisible();
     await page.screenshot({ path: "test-results/batch-page.png", fullPage: true });
+
+    // Every PR's review in one post: approve both, preview them together, then post.
+    const writesBefore = (await githubRequests(page)).filter((r) => r.method === "POST" && r.path !== "/graphql").length;
+    const reviews = page.getByRole("region", { name: /Review comments/ });
+    await reviews.getByLabel("Verdict on GitHub for acme/shop#1").selectOption("APPROVE");
+    await reviews.getByLabel("Verdict on GitHub for acme/ledger#9").selectOption("APPROVE");
+    await reviews.getByRole("button", { name: "Preview all 2 reviews" }).click();
+    const sheet = page.getByTestId("post-all-preview");
+    await expect(sheet.getByRole("listitem", { name: "Review of acme/shop#1" })).toContainText("Approve");
+    await expect(sheet.getByRole("listitem", { name: "Review of acme/ledger#9" })).toContainText("Approve");
+    await sheet.screenshot({ path: "test-results/post-all-preview.png" });
+    // Nothing is sent by the preview.
+    const afterPreview = (await githubRequests(page)).filter((r) => r.method === "POST" && r.path !== "/graphql");
+    expect(afterPreview).toHaveLength(writesBefore);
+    await sheet.getByRole("button", { name: "Post 2 reviews" }).click();
+    const posted = page.getByRole("status", { name: "Posted reviews" });
+    await expect(posted).toContainText("acme/shop#1 posted.");
+    await expect(posted).toContainText("acme/ledger#9 posted.");
+    const writes = (await githubRequests(page)).filter((r) => r.method === "POST" && r.path !== "/graphql").slice(writesBefore);
+    expect(writes.map((r) => [r.path, r.body?.event, r.token])).toEqual([
+      ["/repos/acme/shop/pulls/1/reviews", "APPROVE", "github_pat_WRITABLE"],
+      ["/repos/acme/ledger/pulls/9/reviews", "APPROVE", "github_pat_WRITABLE"],
+    ]);
   });
 
   test("refuses API calls without the session token or from another origin", async ({ page }) => {
