@@ -28,7 +28,9 @@ uv run assay serve
 ```
 
 `serve` opens `http://127.0.0.1:8765/`. Data (database, git mirrors, logs) lives in
-`%LOCALAPPDATA%\assay`; set `ASSAY_DATA_DIR` to use another folder.
+`%LOCALAPPDATA%\assay` on Windows, `~/Library/Application Support/assay` on macOS and
+`$XDG_DATA_HOME/assay` (by default `~/.local/share/assay`) on Linux; set `ASSAY_DATA_DIR` to
+use another folder.
 
 The app used to be called `prwb`. The first `assay` command moves `%LOCALAPPDATA%\prwb` to the
 new folder (renaming `prwb.sqlite3` to `assay.sqlite3`), and secrets stored under the old
@@ -290,6 +292,29 @@ app and takes the session token from the app's page, so restarting `serve` needs
 refresh. `--dev` changes one thing: state-changing requests may also come from
 `http://127.0.0.1:5173` (and `localhost:5173`). Set `ASSAY_BACKEND` if `serve` runs on another
 port.
+
+## Sharing a release
+
+Colleagues install Assay from one wheel file, on Windows, macOS or Linux, without access to
+this repository and without code signing (uv installs it; nothing is an executable download):
+
+```powershell
+uv run python scripts/build_release.py
+```
+
+This builds the frontend, packs it into the wheel (`assay/frontend_dist`, which git ignores),
+checks the wheel holds the frontend, migrations, probe harnesses, checklists and NOTICE, and
+writes the wheel and [docs/INSTALL.md](docs/INSTALL.md) to `dist/release/`. Send both files;
+INSTALL.md is the colleague's guide. Raise `version` in `pyproject.toml` before each release so
+`uv tool install --force` upgrades are easy to tell apart. The wheel holds the Python source,
+so anyone who installs it can read the code.
+
+To check an installed copy starts and serves, use another port than 8765:
+`uv run python scripts/smoke_release.py --command <path to the installed assay>`.
+
+The **Platforms** workflow (`.github/workflows/platforms.yml`, run by hand or by a `v*` tag)
+runs the backend and frontend tests on Windows, macOS and Linux, builds the wheel, installs and
+starts it on each, and keeps the wheel and INSTALL.md as a download on the run's page.
 
 ## Quality checks
 

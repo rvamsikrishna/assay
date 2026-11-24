@@ -56,6 +56,7 @@ Node 22 is not the global Node (that stays 16 on purpose); put it first on PATH 
 | Backend only | `uv run ruff check`, `uv run ruff format`, `uv run mypy`, `uv run pytest -q tests/test_x.py --no-cov` |
 | Frontend only | in `frontend/`: `npm run typecheck`, `npm run lint`, `npm test`, `npm run build`, `npm run e2e` |
 | Secrets | Settings > Credentials, or `uv run assay secrets setup --owner rvamsikrishna` / `status` / `check` |
+| Release wheel for colleagues | `uv run python scripts/build_release.py` → `dist/release/` (wheel + INSTALL.md); smoke test an install with `scripts/smoke_release.py --command <assay>` (not port 8765) |
 | New migration | `uv run alembic revision --autogenerate -m "..."`, then edit it by hand |
 | Test server for screenshots | `uv run python -m tests.e2e_server --port 8791 --data <fresh empty dir>` |
 | Probing sandbox | `uv run assay probe status` / `check` (conformance kit in Docker); `ASSAY_DOCKER_TESTS=1 uv run pytest tests/test_probe_docker.py --no-cov` |

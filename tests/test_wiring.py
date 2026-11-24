@@ -1,13 +1,14 @@
 from __future__ import annotations
 
 import logging
+import sys
 import threading
 from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
 
-from assay import secrets
+from assay import config, secrets
 from assay.config import (
     LegacyDataError,
     Settings,
@@ -38,16 +39,41 @@ class TestConfig:
         monkeypatch.setenv("ASSAY_DATA_DIR", str(tmp_path))
         assert default_data_dir() == tmp_path
 
-    def test_data_dir_defaults(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    def test_data_dir_windows(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
         monkeypatch.delenv("ASSAY_DATA_DIR", raising=False)
         monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
         assert default_data_dir() == tmp_path / "assay"
-        monkeypatch.delenv("LOCALAPPDATA")
+
+    def test_data_dir_macos(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.delenv("ASSAY_DATA_DIR", raising=False)
+        monkeypatch.delenv("LOCALAPPDATA", raising=False)
+        monkeypatch.setattr(sys, "platform", "darwin")
+        expected = Path.home() / "Library" / "Application Support" / "assay"
+        assert default_data_dir() == expected
+
+    def test_data_dir_linux(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+        monkeypatch.delenv("ASSAY_DATA_DIR", raising=False)
+        monkeypatch.delenv("LOCALAPPDATA", raising=False)
+        monkeypatch.setattr(sys, "platform", "linux")
+        monkeypatch.delenv("XDG_DATA_HOME", raising=False)
         assert default_data_dir() == Path.home() / ".local" / "share" / "assay"
+        monkeypatch.setenv("XDG_DATA_HOME", "relative/ignored")
+        assert default_data_dir() == Path.home() / ".local" / "share" / "assay"
+        monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path))
+        assert default_data_dir() == tmp_path / "assay"
 
     def test_static_dir_is_repo_frontend(self) -> None:
         assert default_static_dir().parts[-2:] == ("frontend", "dist")
         assert (default_static_dir().parent.parent / "pyproject.toml").is_file()
+
+    def test_static_dir_of_an_installed_wheel(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        # Installed, the package sits in site-packages with no pyproject.toml two levels up.
+        package = tmp_path / "lib" / "site-packages" / "assay"
+        package.mkdir(parents=True)
+        monkeypatch.setattr(config, "__file__", str(package / "config.py"))
+        assert default_static_dir() == package / "frontend_dist"
 
 
 class TestLegacyDataFolder:

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Final
@@ -19,14 +20,34 @@ DEFAULT_MODELS: Final[dict[str, str]] = {
 }
 
 
+# Where a release wheel carries the built frontend, inside the package (scripts/build_release.py).
+PACKAGED_FRONTEND: Final = "frontend_dist"
+
+
 def default_static_dir() -> Path:
-    """The built frontend, next to the source tree (frontend/dist)."""
-    return Path(__file__).resolve().parents[2] / "frontend" / "dist"
+    """The built frontend: frontend/dist in a source checkout, else the copy in the package.
+
+    A checkout always uses its own build, so a stale packaged copy can never shadow it.
+    """
+    package = Path(__file__).resolve().parent
+    root = package.parents[1]
+    if (root / "pyproject.toml").is_file():
+        return root / "frontend" / "dist"
+    return package / PACKAGED_FRONTEND
 
 
 def _data_base() -> Path:
+    """The per-user data folder of each OS: LOCALAPPDATA, Application Support or XDG."""
     base = os.environ.get("LOCALAPPDATA")
-    return Path(base) if base else Path.home() / ".local" / "share"
+    if base:
+        return Path(base)
+    if sys.platform == "darwin":
+        return Path.home() / "Library" / "Application Support"
+    xdg = os.environ.get("XDG_DATA_HOME")
+    # The XDG spec says to ignore a relative path.
+    if xdg and Path(xdg).is_absolute():
+        return Path(xdg)
+    return Path.home() / ".local" / "share"
 
 
 def default_data_dir() -> Path:

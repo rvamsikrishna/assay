@@ -12,6 +12,8 @@ dist/
 # Frontend
 node_modules/
 frontend/dist/
+# The release wheel's copy of it (scripts/build_release.py).
+src/assay/frontend_dist/
 
 # Local app data (database, git mirrors, logs). Holds private code; never commit.
 data/
