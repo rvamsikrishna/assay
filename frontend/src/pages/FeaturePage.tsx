@@ -1,4 +1,4 @@
-import { useState, type MouseEvent } from "react";
+import { lazy, Suspense, useState, type MouseEvent } from "react";
 
 import { featuresApi, relatedApi } from "../api";
 import { RiskBadge, RunState, SeverityBadge, VerdictBadge } from "../components/Badges";
@@ -6,12 +6,15 @@ import { FeatureReviews } from "../components/FeatureReviews";
 import { FeatureSwitcher, SwitcherWhileLoading, type SwitcherFeature } from "../components/FeatureSwitcher";
 import { Icon } from "../components/Icon";
 import { Markdown } from "../components/Markdown";
+import { hasDrawing } from "../lib/featureFlow";
 import { errorMessage } from "../lib/format";
 import { navigate, useResource } from "../lib/hooks";
 import { splitPaste } from "../lib/paste";
 import { findingHref } from "../lib/workspace";
-import type { CrossFinding, FeatureDetail, FeatureKind, FeatureMember, FeatureOverview } from "../types";
+import type { CrossFinding, FeatureDetail, FeatureDiagram, FeatureKind, FeatureMember, FeatureOverview } from "../types";
 
+// The diagram renderer is large: it loads with the first feature that has a diagram to show.
+const FeatureDiagramView = lazy(async () => ({ default: (await import("../components/FeatureDiagram")).FeatureDiagramView }));
 
 function go(href: string) {
   return (e: MouseEvent) => {
@@ -424,6 +427,17 @@ function FindingsCard({ findings }: { findings: CrossFinding[] }) {
   );
 }
 
+function DiagramCard({ diagram }: { diagram: FeatureDiagram }) {
+  return (
+    <section className="card card-pad stack" aria-labelledby="feature-diagram">
+      <h2 id="feature-diagram">The flow across the PRs</h2>
+      <Suspense fallback={<p className="muted">Loading the diagram…</p>}>
+        <FeatureDiagramView diagram={diagram} />
+      </Suspense>
+    </section>
+  );
+}
+
 function switcherFeature(data: FeatureDetail): SwitcherFeature {
   return {
     id: data.id,
@@ -507,6 +521,7 @@ export function FeaturePage({ featureId, version }: { featureId: number; version
         <div className="feature-layout">
           <div className="stack feature-main">
             <OverviewCard feature={data} onAsked={feature.reload} />
+            {hasDrawing(data.diagram) && <DiagramCard diagram={data.diagram} />}
             <section className="stack" aria-labelledby="feature-prs">
               <h2 id="feature-prs">Pull requests</h2>
               <ul className="stack feature-members">

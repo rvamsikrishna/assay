@@ -31,8 +31,8 @@ function side(node: DiagramNode): "LEFT" | "RIGHT" {
   return node.status === "removed" ? "LEFT" : "RIGHT";
 }
 
-/** One node: its kind and status, name, where it is, and its findings. */
-function Card({ data, selected }: NodeProps<Node<CardData>>) {
+/** One node: its kind and status, name, where it is, and its findings. Also drawn in a feature's joined diagram. */
+export function FlowCard({ data, selected }: NodeProps<Node<CardData>>) {
   const { node, replay } = data;
   const worst = worstSeverity(node);
   const where = anchorLabel(node);
@@ -74,13 +74,18 @@ function Card({ data, selected }: NodeProps<Node<CardData>>) {
         </div>
       )}
       <Handle type="source" position={Position.Right} />
+      {/* Lines between the bands of a feature's joined diagram leave and arrive top and bottom. */}
+      <Handle type="target" position={Position.Top} id="top-in" />
+      <Handle type="source" position={Position.Top} id="top-out" />
+      <Handle type="target" position={Position.Bottom} id="bottom-in" />
+      <Handle type="source" position={Position.Bottom} id="bottom-out" />
     </div>
   );
 }
 
-const NODE_TYPES = { card: Card };
+const NODE_TYPES = { card: FlowCard };
 
-function Legend() {
+export function Legend() {
   return (
     <div className="row wrap xs diagram-legend" aria-label="Legend">
       <span className="row">

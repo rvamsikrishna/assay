@@ -16,6 +16,7 @@ from assay.db.models import (
     AgentRun,
     AgentRunStatus,
     AnalysisRun,
+    Diagram,
     Explanation,
     Job,
     JobStatus,
@@ -578,7 +579,7 @@ class TestBatch:
 
 
 class TestWorkspace:
-    def test_findings_and_switcher(self, h: Harness) -> None:
+    def test_findings_diagram_and_switcher(self, h: Harness) -> None:
         client = _client(h)
         feature_id = _paste(client)["feature_id"]
         _drain(h)
@@ -594,6 +595,39 @@ class TestWorkspace:
         assert all(f["related"] is None and not f["below_strictness"] for f in findings)
         assert TITLE not in {f["title"] for f in findings}
 
+        # The overview's one sound link joins the shop's count to the ledger's list_orders.
+        assert detail["overview"]["links"] == [
+            {
+                "from_pr": "acme/shop#1",
+                "from_node": "count",
+                "to_pr": "acme/ledger#9",
+                "to_node": "list_orders",
+                "kind": "emits",
+                "what": "order.created",
+            }
+        ]
+        diagram = detail["diagram"]
+        assert [lane["pr_id"] for lane in diagram["lanes"]] == [shop, ledger]
+        assert all(lane["diagram"]["nodes"] for lane in diagram["lanes"])
+        assert diagram["links"] == [
+            {
+                "from_pr_id": shop,
+                "from_node": "count",
+                "to_pr_id": ledger,
+                "to_node": "list_orders",
+                "kind": "emits",
+                "what": "order.created",
+                "finding": None,
+            }
+        ]
+        request = next(
+            r
+            for r in h.anthropic.requests
+            if "links"
+            in r.get("output_config", {}).get("format", {}).get("schema", {}).get("properties", {})
+        )
+        assert '"id": "list_orders"' in request["messages"][0]["content"]
+
         # The PR page lists the feature's PRs for the switcher.
         tabs = client.get(f"/api/prs/{ledger}").json()["feature_members"]
         assert [t["id"] for t in tabs] == [shop, ledger]
@@ -601,10 +635,46 @@ class TestWorkspace:
         assert tabs[0]["status"] == "done"
         assert set(tabs[0]) == {"id", "repo", "number", "title", "risk_score", "verdict", "status"}
 
-    def test_a_lone_pr_has_no_switcher(self, h: Harness) -> None:
+    def test_a_mismatch_between_parts_is_drawn_as_a_link(self, h: Harness) -> None:
         client = _client(h)
-        _paste(client)
+        feature_id = _paste(client)["feature_id"]
         _drain(h)
+        shop, ledger = _ids(h)
+        # The ledger's diagram gets a part at the lines the shop's contract finding points to.
+        with session_scope(h.sessions) as session:
+            run = _runs(h, ledger)[-1]
+            diagram = session.scalar(select(Diagram).where(Diagram.run_id == run.id))
+            assert diagram is not None
+            graph = dict(diagram.graph)
+            consumer = {
+                "id": "consumer",
+                "kind": "function",
+                "label": "read_total",
+                "status": "unchanged",
+                "description": "",
+                "anchors": [{"path": "ledger/consumer.py", "start_line": 1, "end_line": 3}],
+            }
+            diagram.graph = {**graph, "nodes": [*graph["nodes"], consumer]}
+            # Links written from older diagrams can name a part or a PR that is gone: not drawn.
+            group = session.get(PrGroup, feature_id)
+            assert group is not None
+            first = group.overview["links"][0]
+            links = [first, {**first, "to_node": "gone"}, {**first, "to_pr": "acme/left#1"}]
+            group.overview = {**group.overview, "links": links}
+        view = client.get(f"/api/features/{feature_id}").json()["diagram"]
+        mismatches = [link for link in view["links"] if link["finding"]]
+        assert len(mismatches) == 1
+        mismatch = mismatches[0]
+        assert (mismatch["from_pr_id"], mismatch["from_node"]) == (shop, "count")
+        assert (mismatch["to_pr_id"], mismatch["to_node"]) == (ledger, "consumer")
+        assert (mismatch["kind"], mismatch["finding"]["title"]) == ("mismatch", TITLE)
+        assert len(view["links"]) == 2
+
+    def test_a_batch_has_no_joined_diagram_and_a_lone_pr_no_switcher(self, h: Harness) -> None:
+        client = _client(h)
+        feature_id = _paste(client, kind="batch")["feature_id"]
+        _drain(h)
+        assert client.get(f"/api/features/{feature_id}").json()["diagram"] is None
         shop, _ledger = _ids(h)
         assert client.delete(f"/api/prs/{shop}/group").status_code == 200
         assert client.get(f"/api/prs/{shop}").json()["feature_members"] == []

@@ -49,6 +49,8 @@ describe("FeaturePage", () => {
     expect(within(findings).getByRole("link", { name: "Refund not idempotent" })).toHaveAttribute("href", "/prs/1?finding=7");
     expect(within(findings).getByText("acme/api#1 api.py:9")).toBeInTheDocument();
     expect(within(findings).getByText("1 low or nit finding")).toBeInTheDocument();
+    // A feature without diagrams to join has no diagram section.
+    expect(screen.queryByRole("region", { name: "The flow across the PRs" })).toBeNull();
     // The findings between the PRs open the finding itself.
     const between = screen.getByRole("region", { name: "Between the PRs (1)" });
     expect(within(between).getByRole("link", { name: "Field renamed on one side only" })).toHaveAttribute("href", "/prs/1?finding=99");

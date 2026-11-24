@@ -1146,6 +1146,17 @@ details.run-progress > summary .run-progress-meta, details.run-progress > summar
   .switch-item { max-width: 220px; }
 }
 
+/* The joined diagram: a band per PR, and lines between the bands. */
+.feature-diagram-canvas { height: 640px; }
+.flow-lane { width: 100%; height: 100%; border: 1px dashed var(--border-strong); border-radius: var(--radius-lg); background: color-mix(in srgb, var(--surface-2) 60%, transparent); }
+.flow-lane-head { gap: var(--sp-5); padding: var(--sp-4) var(--sp-5); }
+.flow-lane-empty { margin: 0; padding: 0 var(--sp-5); }
+.react-flow__node-lane { pointer-events: none; }
+.flow-edge-cross .react-flow__edge-path { stroke: var(--accent); stroke-width: 2; }
+.flow-edge-mismatch .react-flow__edge-path { stroke: var(--error); stroke-width: 2; }
+.swatch-cross { border-top: 2px solid var(--accent); }
+.swatch-mismatch { border-top: 2px dashed var(--error); }
+
 /* Posting every PR's review at once. */
 .post-all-choice { gap: var(--sp-4); align-items: flex-start; }
 .post-all-choice select { width: auto; flex: 0 0 auto; }

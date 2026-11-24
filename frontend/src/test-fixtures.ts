@@ -397,12 +397,14 @@ export function makeFeature(overrides: Partial<FeatureDetail> = {}): FeatureDeta
       order: [{ pr: "acme/api#1", reason: "The endpoint comes first." }],
       flow: [{ from_repo: "acme/web", to_repo: "acme/api", what: "POST /refunds" }],
       risks: [{ text: "The web retries without a key.", prs: ["acme/web#2"] }],
+      links: [],
       error: null,
       written_at: "2026-11-23T10:00:00",
       stale: false,
       writing: false,
     },
     findings: [],
+    diagram: null,
     ...overrides,
   };
 }

@@ -18,6 +18,9 @@ A batch (the same change in several repositories, pipeline.feature_context) is c
 same way; its cross-check looks for PRs that differ from the rest, and its overview says what
 each PR changes and which ones stand out.
 
+The feature page also joins the PRs' diagrams into one (feature_diagram): a lane per PR, linked
+where the overview says a part of one PR's flow reaches a part of another's.
+
 Nothing here posts anything: each PR gets its own review, posted from its page or all at once
 from the feature page (github.posting.post_reviews).
 """
@@ -36,6 +39,7 @@ from assay.analysis.context_pack import render_file_diff, skip_reason
 from assay.db.engine import session_scope
 from assay.db.models import (
     AnalysisRun,
+    Diagram,
     DraftComment,
     DraftState,
     Explanation,
@@ -69,8 +73,10 @@ from assay.pipeline.specialists import CONTRACT_SLUG
 from assay.review.prompts import BATCH_OVERVIEW, FEATURE_OVERVIEW
 from assay.review.schema import (
     BATCH_OVERVIEW_SCHEMA,
+    EDGE_KINDS,
     FEATURE_OVERVIEW_SCHEMA,
     BatchOverviewOutput,
+    FeatureLink,
     FeatureOverviewOutput,
     FeatureRisk,
 )
@@ -78,6 +84,7 @@ from assay.review.strictness import strictness
 from assay.services import Services
 from assay.web.views import (
     active_jobs,
+    diagram_view,
     draft_view,
     finding_view,
     pr_summary,
@@ -92,6 +99,8 @@ _VERDICT_RANK: Final = {Verdict.NEEDS_CHANGES: 0, Verdict.CAREFUL_LOOK: 1, Verdi
 _FINDINGS_PER_PR: Final = 12
 _FILES_PER_PR: Final = 40
 _DEPENDENCY_DIFF_CHARS: Final = 6_000
+_NODE_DESCRIPTION_CHARS: Final = 200
+_LINKS_MAX: Final = 30
 # Findings that leave a PR out of the set aside, as the PR page counts them (lib/format.ts inView).
 _SET_ASIDE: Final = (
     FindingState.DISMISSED,
@@ -228,6 +237,25 @@ def _dependency_diffs(files: list[dict[str, Any]]) -> list[str]:
     return shown
 
 
+def _diagram_nodes(session: Session, run: AnalysisRun | None) -> list[dict[str, Any]]:
+    """The parts of a run's diagram, as the overview sees them: enough to link them up."""
+    diagram = (
+        session.scalar(select(Diagram).where(Diagram.run_id == run.id)) if run is not None else None
+    )
+    if diagram is None or not diagram.applicable or not diagram.graph:
+        return []
+    return [
+        {
+            "id": str(node.get("id", "")),
+            "kind": node.get("kind"),
+            "label": node.get("label"),
+            "status": node.get("status"),
+            "description": str(node.get("description", ""))[:_NODE_DESCRIPTION_CHARS],
+        }
+        for node in diagram.graph.get("nodes", [])
+    ]
+
+
 def _member_material(session: Session, pr: PullRequest, *, batch: bool) -> dict[str, Any]:
     run = done_run(session, pr.id)
     item: dict[str, Any] = {
@@ -245,6 +273,8 @@ def _member_material(session: Session, pr: PullRequest, *, batch: bool) -> dict[
     files = list(snapshot.files) if snapshot is not None else []
     if batch:
         item["dependency_diffs"] = _dependency_diffs(files)
+    else:
+        item["diagram"] = _diagram_nodes(session, run)
     return {
         **item,
         "analysed": True,
@@ -279,8 +309,29 @@ def _notes(items: list[FeatureRisk], labels: set[str]) -> list[dict[str, Any]]:
     ]
 
 
-def _overview_fields(data: dict[str, Any], labels: set[str], *, batch: bool) -> dict[str, Any]:
-    """The model's overview, kept to the PRs it was given."""
+def _links(items: list[FeatureLink], nodes: dict[str, set[str]]) -> list[dict[str, Any]]:
+    """Links between the PRs' diagrams that join parts that exist, in two different PRs."""
+    out: list[dict[str, Any]] = []
+    seen: set[tuple[str, str, str, str]] = set()
+    for item in items:
+        key = (item.from_pr, item.from_node, item.to_pr, item.to_node)
+        if (
+            item.from_pr == item.to_pr
+            or item.from_node not in nodes.get(item.from_pr, set())
+            or item.to_node not in nodes.get(item.to_pr, set())
+            or item.kind not in EDGE_KINDS
+            or key in seen
+        ):
+            continue
+        seen.add(key)
+        out.append(item.model_dump() | {"what": item.what.strip()})
+    return out[:_LINKS_MAX]
+
+
+def _overview_fields(
+    data: dict[str, Any], labels: set[str], *, batch: bool, nodes: dict[str, set[str]]
+) -> dict[str, Any]:
+    """The model's overview, kept to the PRs it was given and the parts of their diagrams."""
     if batch:
         out = BatchOverviewOutput.model_validate(data)
         return {
@@ -295,6 +346,7 @@ def _overview_fields(data: dict[str, Any], labels: set[str], *, batch: bool) -> 
         "order": [s.model_dump() for s in output.order if s.pr in labels],
         "flow": [s.model_dump() for s in output.flow if s.what.strip()],
         "risks": _notes(output.risks, labels),
+        "links": _links(output.links, nodes),
     }
 
 
@@ -333,7 +385,8 @@ def write_overview(services: Services, group_id: int) -> None:
             overview["error"] = "the model declined to write the overview"
         else:
             labels = {str(m["pr"]) for m in items}
-            overview |= _overview_fields(result.data, labels, batch=kind == BATCH)
+            nodes = {str(m["pr"]): {n["id"] for n in m.get("diagram", [])} for m in items}
+            overview |= _overview_fields(result.data, labels, batch=kind == BATCH, nodes=nodes)
     with session_scope(services.sessions) as session:
         group = session.get(PrGroup, group_id)
         if group is not None:
@@ -386,6 +439,7 @@ def overview_view(session: Session, group: PrGroup, members: list[PullRequest]) 
         "changes": list(stored.get("changes") or []),
         "outliers": list(stored.get("outliers") or []),
         "risks": list(stored.get("risks") or []),
+        "links": list(stored.get("links") or []),
         "error": stored.get("error"),
         "written_at": stored.get("written_at"),
         # Written from runs that are no longer each PR's latest, or for the other kind.
@@ -407,6 +461,102 @@ def _in_pr_findings(session: Session, pr: PullRequest) -> list[dict[str, Any]]:
         if f.related is None and f.state not in _SET_ASIDE
     ]
     return [v for v in views if not v["below_strictness"]]
+
+
+def _overlaps(anchors: list[dict[str, Any]], path: object, start: object, end: object) -> bool:
+    if not path or not isinstance(start, int):
+        return False
+    last = end if isinstance(end, int) else start
+    return any(
+        a.get("path") == path and a.get("start_line", 0) <= last and start <= a.get("end_line", 0)
+        for a in anchors
+    )
+
+
+def _node_at(
+    diagram: dict[str, Any] | None, path: object, start: object, end: object
+) -> str | None:
+    """The first part of a diagram whose lines hold a location."""
+    for node in (diagram or {}).get("nodes", []):
+        if _overlaps(node.get("anchors", []), path, start, end):
+            return str(node["id"])
+    return None
+
+
+def feature_diagram(
+    session: Session, members: list[PullRequest], links: list[dict[str, Any]]
+) -> dict[str, Any]:
+    """Every PR's diagram as one lane each, joined by the overview's links between them and by
+    the findings about how one PR fits another, where both ends fall on a part of a diagram."""
+    labels = {_label(pr): pr.id for pr in members}
+    lanes: list[dict[str, Any]] = []
+    diagrams: dict[int, dict[str, Any] | None] = {}
+    for pr in members:
+        run = done_run(session, pr.id)
+        view = diagram_view(session, run, list(run.findings) if run is not None else [])
+        usable = view if view is not None and view["applicable"] and view["nodes"] else None
+        diagrams[pr.id] = usable
+        lanes.append(
+            {"pr_id": pr.id, "label": _label(pr), "repo": pr.repo.full_name, "diagram": usable}
+        )
+
+    def ids(pr_id: int) -> set[str]:
+        return {str(n["id"]) for n in (diagrams.get(pr_id) or {}).get("nodes", [])}
+
+    joined: list[dict[str, Any]] = []
+    for link in links:
+        from_id, to_id = labels.get(str(link.get("from_pr"))), labels.get(str(link.get("to_pr")))
+        # Links written from older runs can name parts the current diagrams no longer have.
+        if from_id is None or to_id is None:
+            continue
+        if link.get("from_node") not in ids(from_id) or link.get("to_node") not in ids(to_id):
+            continue
+        joined.append(
+            {
+                "from_pr_id": from_id,
+                "from_node": link["from_node"],
+                "to_pr_id": to_id,
+                "to_node": link["to_node"],
+                "kind": link.get("kind", "calls"),
+                "what": link.get("what", ""),
+                "finding": None,
+            }
+        )
+    drawn: set[frozenset[tuple[int, str | None]]] = set()
+    for pr in members:
+        for finding in _contract_findings(session, pr):
+            related = finding.related or {}
+            other = related.get("pr_id")
+            if not isinstance(other, int) or other not in diagrams:
+                continue
+            here = _node_at(diagrams[pr.id], finding.path, finding.start_line, finding.end_line)
+            there = _node_at(
+                diagrams[other],
+                related.get("path"),
+                related.get("start_line"),
+                related.get("end_line"),
+            )
+            # Each side's contract check can raise the same mismatch: one line between them.
+            pair = frozenset({(pr.id, here), (other, there)})
+            if here is None or there is None or pair in drawn:
+                continue
+            drawn.add(pair)
+            joined.append(
+                {
+                    "from_pr_id": pr.id,
+                    "from_node": here,
+                    "to_pr_id": other,
+                    "to_node": there,
+                    "kind": "mismatch",
+                    "what": finding.title,
+                    "finding": {
+                        "id": finding.id,
+                        "severity": finding.severity.value,
+                        "title": finding.title,
+                    },
+                }
+            )
+    return {"lanes": lanes, "links": joined}
 
 
 def feature_detail(session: Session, group: PrGroup) -> dict[str, Any]:
@@ -465,6 +615,10 @@ def feature_detail(session: Session, group: PrGroup) -> dict[str, Any]:
         # Worst first; the sort is stable, so PRs keep their order within a severity.
         "findings": sorted(findings, key=lambda f: -Severity(f["severity"]).rank),
         "overview": overview,
+        # A batch is the same change in each repository: there is no flow between them.
+        "diagram": None
+        if kind_of(group) == BATCH
+        else feature_diagram(session, members, list(overview["links"])),
     }
 
 

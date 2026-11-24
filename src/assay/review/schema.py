@@ -482,6 +482,20 @@ FEATURE_OVERVIEW_SCHEMA = _strict_object(
             "items": _strict_object({"from_repo": _STRING, "to_repo": _STRING, "what": _STRING}),
         },
         "risks": {"type": "array", "items": _strict_object({"text": _STRING, "prs": _STRINGS})},
+        # Where a part of one PR's diagram connects to a part of another's, by node id.
+        "links": {
+            "type": "array",
+            "items": _strict_object(
+                {
+                    "from_pr": _STRING,
+                    "from_node": _STRING,
+                    "to_pr": _STRING,
+                    "to_node": _STRING,
+                    "kind": {"type": "string", "enum": list(EDGE_KINDS)},
+                    "what": _STRING,
+                }
+            ),
+        },
     }
 )
 
@@ -512,11 +526,21 @@ class FeatureRisk(_Model):
     prs: list[str] = Field(default_factory=list)
 
 
+class FeatureLink(_Model):
+    from_pr: str = ""
+    from_node: str = ""
+    to_pr: str = ""
+    to_node: str = ""
+    kind: str = "calls"
+    what: str = ""
+
+
 class FeatureOverviewOutput(_Model):
     summary: str = ""
     order: list[OrderStep] = Field(default_factory=list)
     flow: list[FlowStep] = Field(default_factory=list)
     risks: list[FeatureRisk] = Field(default_factory=list)
+    links: list[FeatureLink] = Field(default_factory=list)
 
 
 class BatchChange(_Model):

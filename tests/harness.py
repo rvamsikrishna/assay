@@ -333,6 +333,42 @@ def feature_overview() -> dict[str, Any]:
             },
             {"text": " ", "prs": []},
         ],
+        # One link that joins two real parts; the others name a missing part, stay in one PR,
+        # or repeat the first, and are dropped.
+        "links": [
+            {
+                "from_pr": "acme/shop#1",
+                "from_node": "count",
+                "to_pr": "acme/ledger#9",
+                "to_node": "list_orders",
+                "kind": "emits",
+                "what": " order.created ",
+            },
+            {
+                "from_pr": "acme/shop#1",
+                "from_node": "invented",
+                "to_pr": "acme/ledger#9",
+                "to_node": "list_orders",
+                "kind": "calls",
+                "what": "",
+            },
+            {
+                "from_pr": "acme/shop#1",
+                "from_node": "count",
+                "to_pr": "acme/shop#1",
+                "to_node": "list_orders",
+                "kind": "calls",
+                "what": "",
+            },
+            {
+                "from_pr": "acme/shop#1",
+                "from_node": "count",
+                "to_pr": "acme/ledger#9",
+                "to_node": "list_orders",
+                "kind": "emits",
+                "what": "again",
+            },
+        ],
     }
 
 

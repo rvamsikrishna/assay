@@ -323,6 +323,12 @@ notifies which, and what passes between them. Use repository names exactly as gi
 empty when the PRs do not talk to each other.
 - risks: what could go wrong across the PRs that no single PR's review would show, each \
 naming the PR labels it involves. Only risks the material supports; none is a fine answer.
+- links: where a part of one PR's diagram connects to a part of another PR's diagram: an \
+endpoint one PR adds that the other calls, an event one emits that the other consumes, a \
+store one writes that the other reads. Each PR's diagram parts are given with their ids; use \
+the PR labels and the ids exactly as given, from the side that starts the interaction to the \
+side that receives it, and say in a few words what passes. Only connections the material \
+supports; leave it empty when the PRs do not talk to each other.
 """
 
 BATCH_OVERVIEW = """\

@@ -184,12 +184,23 @@ export interface FeatureOverview {
   changes: { pr: string; what: string }[];
   outliers: { text: string; prs: string[] }[];
   risks: { text: string; prs: string[] }[];
+  /** Where a part of one PR's diagram reaches a part of another's, by PR label and node id. */
+  links: FeatureLink[];
   error: string | null;
   written_at: string | null;
   /** Written from analyses that are no longer each PR's latest. */
   stale: boolean;
   /** Being written now. */
   writing: boolean;
+}
+
+export interface FeatureLink {
+  from_pr: string;
+  from_node: string;
+  to_pr: string;
+  to_node: string;
+  kind: DiagramEdge["kind"];
+  what: string;
 }
 
 /** A PR of a feature, as the switcher above the feature and PR pages shows it. */
@@ -202,6 +213,31 @@ export interface FeatureTab {
   verdict: Verdict | null;
   /** The latest analysis's status; null before the first. */
   status: RunView["status"] | null;
+}
+
+/** One PR's diagram in the feature's joined diagram; null when it has none to draw. */
+export interface FeatureLane {
+  pr_id: number;
+  label: string;
+  repo: string;
+  diagram: DiagramView | null;
+}
+
+/** A line between two PRs' diagrams: from the overview, or a finding about how they fit. */
+export interface FeatureDiagramLink {
+  from_pr_id: number;
+  from_node: string;
+  to_pr_id: number;
+  to_node: string;
+  kind: DiagramEdge["kind"] | "mismatch";
+  /** Untrusted model output. */
+  what: string;
+  finding: { id: number; severity: Severity; title: string } | null;
+}
+
+export interface FeatureDiagram {
+  lanes: FeatureLane[];
+  links: FeatureDiagramLink[];
 }
 
 export interface FeatureDetail {
@@ -227,6 +263,8 @@ export interface FeatureDetail {
   /** Every PR's findings, as each PR's page shows them, worst first; not the cross findings. */
   findings: CrossFinding[];
   overview: FeatureOverview;
+  /** The PRs' diagrams joined up; null for a batch. */
+  diagram: FeatureDiagram | null;
 }
 
 export interface Finding {

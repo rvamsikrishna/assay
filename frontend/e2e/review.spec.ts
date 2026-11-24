@@ -663,7 +663,12 @@ test.describe.serial("review a pull request end to end", () => {
     await expect(page.getByText("— The consumer must accept the new field first.")).toBeVisible();
     await expect(page.getByRole("region", { name: /Between the PRs/ })).toBeVisible();
     await expect(page.getByRole("region", { name: /Findings in the PRs/ })).toBeVisible();
+    // The PRs' diagrams joined, with the overview's link from the shop to the ledger.
+    const flow = page.getByRole("region", { name: "The flow across the PRs" });
+    await expect(flow).toContainText("1 connection between the PRs");
+    await expect(flow.getByTestId("flow-node-count")).toBeVisible();
     await page.screenshot({ path: "test-results/feature-page.png", fullPage: true });
+    await flow.screenshot({ path: "test-results/feature-diagram.png" });
 
     // The switcher: the feature and its PRs one click or one key apart, each PR on the tab you left it.
     const switcher = page.getByRole("navigation", { name: "Pull requests in this feature" });
@@ -701,6 +706,8 @@ test.describe.serial("review a pull request end to end", () => {
     await expect(page.getByRole("heading", { name: "PRs that differ from the rest" })).toBeVisible();
     await expect(page.getByText("— Reads the new field.")).toBeVisible();
     await page.screenshot({ path: "test-results/batch-page.png", fullPage: true });
+    // A batch has no flow between its PRs to draw.
+    await expect(page.getByRole("region", { name: "The flow across the PRs" })).toHaveCount(0);
 
     // Every PR's review in one post: approve both, preview them together, then post.
     const writesBefore = (await githubRequests(page)).filter((r) => r.method === "POST" && r.path !== "/graphql").length;
