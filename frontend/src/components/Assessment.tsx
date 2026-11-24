@@ -134,6 +134,13 @@ export function Assessment({ detail, onChanged, onShowInDiff, jumpTo = null, jum
     o: () => {
       if (currentFinding?.in_diff) onShowInDiff(currentFinding);
     },
+    i: () => {
+      if (!currentFinding) return;
+      setKeyError(null);
+      api.shortlistFinding(currentFinding.id, !currentFinding.shortlisted).then(onChanged, (err: unknown) => {
+        setKeyError(errorMessage(err));
+      });
+    },
     d: () => {
       if (!currentFinding) return;
       setKeyError(null);
@@ -222,7 +229,7 @@ export function Assessment({ detail, onChanged, onShowInDiff, jumpTo = null, jum
             <kbd>n</kbd> <kbd>p</kbd> next / previous finding
           </span>
           <span>
-            <kbd>d</kbd> dismiss · <kbd>o</kbd> open in diff
+            <kbd>i</kbd> shortlist · <kbd>d</kbd> dismiss · <kbd>o</kbd> open in diff
           </span>
         </div>
       </nav>

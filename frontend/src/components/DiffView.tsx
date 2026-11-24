@@ -78,6 +78,7 @@ export function DiffView({ detail, focus, onChanged, onAsk, onProbe }: Props) {
   const serverViewed = useMemo(() => new Set(diff.data?.viewed_paths ?? []), [diff.data]);
   const isViewed = (path: string): boolean => viewedOverrides.get(path) ?? serverViewed.has(path);
   const viewedCount = readOnly ? 0 : files.filter((f) => isViewed(filePath(f))).length;
+  const shortlistCount = detail.findings.filter((f) => f.shortlisted && inView(f)).length;
 
   useEffect(() => {
     if (focus?.line !== null || !diff.data) return;
@@ -146,6 +147,7 @@ export function DiffView({ detail, focus, onChanged, onAsk, onProbe }: Props) {
             <div className="row xs sub">
               <span>
                 {viewedCount} of {files.length} viewed
+                {shortlistCount > 0 && ` · ${String(shortlistCount)} shortlisted`}
               </span>
               <span>{files.length > 0 ? Math.round((viewedCount / files.length) * 100) : 0}%</span>
             </div>

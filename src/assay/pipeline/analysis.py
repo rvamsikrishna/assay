@@ -560,6 +560,38 @@ def _keep_explanation(services: Services, run_id: int) -> bool:
 # --- stage 6: anchor check ------------------------------------------------------------------
 
 
+def _earlier_choices(session: Session, pr_id: int, run_id: int) -> tuple[set[str], set[str]]:
+    """The fingerprints you dismissed in any earlier run of the PR, and those you picked for
+    your review at the last finished one (an older run can hold a pick you have since dropped)."""
+    dismissed: set[str] = set()
+    for own, folded in session.execute(
+        select(Finding.fingerprint, Finding.fingerprints).where(
+            Finding.pr_id == pr_id,
+            Finding.run_id != run_id,
+            Finding.state == FindingState.DISMISSED,
+        )
+    ):
+        dismissed.update([own, *folded])
+    shortlisted: set[str] = set()
+    previous = session.scalar(
+        select(AnalysisRun.id)
+        .where(
+            AnalysisRun.pr_id == pr_id,
+            AnalysisRun.id != run_id,
+            AnalysisRun.status == RunStatus.DONE,
+        )
+        .order_by(AnalysisRun.id.desc())
+        .limit(1)
+    )
+    for own, folded in session.execute(
+        select(Finding.fingerprint, Finding.fingerprints).where(
+            Finding.run_id == previous, Finding.shortlisted.is_(True)
+        )
+    ):
+        shortlisted.update([own, *folded])
+    return dismissed, shortlisted
+
+
 def stage_anchor(services: Services, run_id: int) -> None:
     snapshot_id = _snapshot_id(services, run_id)
     with session_scope(services.sessions) as session:
@@ -580,15 +612,7 @@ def stage_anchor(services: Services, run_id: int) -> None:
                 .order_by(RawFinding.id)
             )
         )
-        dismissed: set[str] = set()
-        for own, folded in session.execute(
-            select(Finding.fingerprint, Finding.fingerprints).where(
-                Finding.pr_id == view.pr_id,
-                Finding.run_id != run_id,
-                Finding.state == FindingState.DISMISSED,
-            )
-        ):
-            dismissed.update([own, *folded])
+        dismissed, shortlisted = _earlier_choices(session, view.pr_id, run_id)
 
     read_lines = LineReader(local_mirror(services, view), view)
     parsed: list[tuple[dict[str, Any], RawFindingModel, Anchor, int, dict[str, Any]]] = []
@@ -659,6 +683,8 @@ def stage_anchor(services: Services, run_id: int) -> None:
             finding.fingerprints = [finding.fingerprint]
             if finding.fingerprint in dismissed:
                 finding.state = FindingState.DISMISSED
+            if finding.fingerprint in shortlisted:
+                finding.shortlisted = True
             session.add(finding)
 
 

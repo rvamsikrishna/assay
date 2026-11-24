@@ -312,6 +312,8 @@ export interface Finding {
     kept?: string;
   };
   state: "open" | "dismissed" | "rejected" | "converted" | "fixed" | "outdated" | "suppressed";
+  /** You picked it for your review: its draft is written included, whatever the strictness. */
+  shortlisted: boolean;
   /** The dismissal rule that hid it (suppressed), or matched it but left a confirmed high finding shown. */
   rule?: { id: number; description: string } | null;
   /** Compared with the analysis before this one; null on a PR's first analysis. */

@@ -4,6 +4,7 @@ import { api, featuresApi, relatedApi } from "../api";
 import { RiskBadge, RunState, SeverityBadge, VerdictBadge } from "../components/Badges";
 import { FeatureReviews } from "../components/FeatureReviews";
 import { FeatureSwitcher, SwitcherWhileLoading, type SwitcherFeature } from "../components/FeatureSwitcher";
+import { ShortlistButton } from "../components/FindingCard";
 import { Icon } from "../components/Icon";
 import { Markdown } from "../components/Markdown";
 import { hasDrawing } from "../lib/featureFlow";
@@ -412,6 +413,7 @@ function FindingsCard({ findings, onChanged }: { findings: CrossFinding[]; onCha
         <a href={findingHref(finding.pr_id, finding.id)} className="pr-link grow" onClick={go(findingHref(finding.pr_id, finding.id))}>
           {finding.title}
         </a>
+        <ShortlistButton finding={finding} onChanged={onChanged} small />
         <button
           type="button"
           className="linkbtn xs"

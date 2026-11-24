@@ -248,4 +248,21 @@ describe("ReviewPanel", () => {
     render(<ReviewPanel detail={detail} onChanged={vi.fn()} />);
     expect(screen.getByRole("button", { name: "Writing comments…" })).toBeDisabled();
   });
+
+  it("writes only the shortlist, and says when it is written", async () => {
+    const user = userEvent.setup();
+    const generateSpy = vi.spyOn(api, "generateReview").mockResolvedValue({});
+    const picked = makeDetail().findings.map((f, i) => ({ ...f, id: 40 + i, shortlisted: true }));
+    const { rerender } = render(<ReviewPanel detail={makeDetail({ findings: picked, drafts: [] })} onChanged={vi.fn()} />);
+    await user.click(screen.getByRole("button", { name: `Write the shortlist only (${String(picked.length)})` }));
+    expect(generateSpy).toHaveBeenCalledWith(1, true);
+    const written = picked.map((f, i) => makeDraft({ id: 70 + i, source_finding_id: f.id, state: "selected" }));
+    rerender(<ReviewPanel detail={makeDetail({ findings: picked, drafts: written })} onChanged={vi.fn()} />);
+    expect(screen.getByRole("button", { name: `Shortlist written (${String(picked.length)})` })).toBeDisabled();
+  });
+
+  it("offers no shortlist button without a shortlist", () => {
+    render(<ReviewPanel detail={makeDetail()} onChanged={vi.fn()} />);
+    expect(screen.queryByRole("button", { name: /shortlist/i })).toBeNull();
+  });
 });

@@ -261,4 +261,24 @@ describe("Assessment", () => {
     expect(within(screen.getByTestId("finding-1")).getByText("2 checks agree")).toBeInTheDocument();
     expect(within(screen.getByTestId("finding-2")).queryByText(/checks agree/)).toBeNull();
   });
+
+  it("shortlists the finding under the cursor with i", async () => {
+    const user = userEvent.setup();
+    const shortlist = vi.spyOn(api, "shortlistFinding").mockResolvedValue({ id: 2, shortlisted: true });
+    const changed = vi.fn();
+    const detail = makeDetail({
+      headings: [{ slug: "security", label: "Security risks", state: "findings", reason: "", finding_count: 1, files_examined: [] }],
+      findings: [makeFinding({ id: 2, title: "Injection", category: "security" })],
+    });
+    render(<Assessment detail={detail} onChanged={changed} onShowInDiff={vi.fn()} />);
+    await user.keyboard("i");
+    expect(shortlist).not.toHaveBeenCalled();
+    await user.keyboard("n");
+    await user.keyboard("i");
+    expect(shortlist).toHaveBeenCalledWith(2, true);
+    expect(changed).toHaveBeenCalled();
+    shortlist.mockRejectedValueOnce(new Error("offline"));
+    await user.keyboard("i");
+    expect(await screen.findByText("offline")).toBeInTheDocument();
+  });
 });

@@ -158,6 +158,15 @@ test.describe.serial("review a pull request end to end", () => {
     await undo.click();
     await expect(apiFile.getByRole("button", { name: "Dismiss: Sort parameter is injected into SQL" })).toBeVisible();
 
+    // A finding is shortlisted for the review from its line, marked, and counted above the files.
+    const shortlist = apiFile.getByRole("button", { name: "Shortlist for the review: Sort parameter is injected into SQL" });
+    await shortlist.click();
+    await expect(shortlist).toHaveAttribute("aria-pressed", "true");
+    await expect(page.getByText(/1 shortlisted/)).toBeVisible();
+    await apiFile.locator(".annot.is-shortlisted").first().screenshot({ path: "test-results/diff-shortlisted.png" });
+    await shortlist.click();
+    await expect(shortlist).toHaveAttribute("aria-pressed", "false");
+
     // The lock file is collapsed: it is never reviewed.
     await expect(page.locator('[data-path="package-lock.json"] table')).toHaveCount(0);
 

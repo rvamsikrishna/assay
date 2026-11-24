@@ -150,6 +150,10 @@ class FindingStateBody(BaseModel):
     state: Literal["open", "dismissed"]
 
 
+class ShortlistBody(BaseModel):
+    shortlisted: bool
+
+
 class PrPatchBody(BaseModel):
     """What you set on a PR yourself. Fields left out are unchanged; due_on null clears it."""
 
@@ -516,15 +520,50 @@ def set_finding_state(
     return {"state": finding.state.value}
 
 
+@router.put("/findings/{finding_id}/shortlist")
+def shortlist_finding(
+    finding_id: int, body: ShortlistBody, session: SessionDep, services: ServicesDep
+) -> dict[str, Any]:
+    """Pick a finding for your review, or drop it. A draft already written from it is included
+    or left out with it, so the finding and its draft never disagree."""
+    finding = session.get(Finding, finding_id)
+    if finding is None:
+        raise HTTPException(404, "finding not found")
+    finding.shortlisted = body.shortlisted
+    for draft in session.scalars(
+        select(DraftComment).where(
+            DraftComment.source_finding_id == finding.id,
+            DraftComment.state.in_([DraftState.DRAFT, DraftState.SELECTED]),
+        )
+    ):
+        draft.state = DraftState.SELECTED if body.shortlisted else DraftState.DRAFT
+    session.commit()
+    _changed(services)
+    return {"id": finding.id, "shortlisted": finding.shortlisted}
+
+
 @router.post("/prs/{pr_id}/review/generate")
 def generate(
-    pr_id: int, session: SessionDep, services: ServicesDep, notify: NotifyDep
+    pr_id: int,
+    session: SessionDep,
+    services: ServicesDep,
+    notify: NotifyDep,
+    shortlist: bool = False,
 ) -> dict[str, Any]:
+    """Draft comments from the findings; with shortlist, only from the ones you picked."""
     _get_pr(session, pr_id)
     run = latest_run(session, pr_id, done_only=True)
     if run is None:
         raise HTTPException(409, "analyse the PR before generating a review")
-    session.add(Job(type=GENERATE_JOB, payload={"run_id": run.id, "pr_id": pr_id}))
+    if shortlist and not any(
+        f.shortlisted and f.state in (FindingState.OPEN, FindingState.CONVERTED)
+        for f in run.findings
+    ):
+        raise HTTPException(409, "shortlist a finding before drafting the shortlist")
+    payload: dict[str, Any] = {"run_id": run.id, "pr_id": pr_id}
+    if shortlist:
+        payload["only_shortlisted"] = True
+    session.add(Job(type=GENERATE_JOB, payload=payload))
     session.commit()
     _changed(services, notify)
     return {"queued": True}
@@ -579,6 +618,10 @@ def patch_draft(
         draft.current_body = body.body
     if body.state is not None:
         draft.state = DraftState(body.state)
+        # Including a finding's draft, or leaving it out, is picking the finding, or dropping it.
+        source = session.get(Finding, draft.source_finding_id) if draft.source_finding_id else None
+        if source is not None and body.state in ("draft", "selected"):
+            source.shortlisted = body.state == "selected"
     if body.clear_suggestion:
         draft.suggestion_code = None
     elif body.suggestion_code is not None:

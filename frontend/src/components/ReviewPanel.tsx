@@ -230,6 +230,10 @@ export function ReviewPanel({ detail, onChanged }: Props) {
   const plan = preview?.key === previewKey ? preview.plan : null;
 
   const generating = detail.pr.job === "generate_review";
+  // Picked while reading, and not written up yet: what "Write the shortlist" would draft.
+  const drafted = new Set(detail.drafts.map((d) => d.source_finding_id));
+  const shortlisted = detail.findings.filter((f) => f.shortlisted && (f.state === "open" || f.state === "converted"));
+  const waiting = shortlisted.filter((f) => !drafted.has(f.id)).length;
   const drafts = detail.drafts.filter((d) => d.state !== "posted" && d.state !== "outdated");
   const outdated = detail.drafts.filter((d) => d.state === "outdated");
   const postedDrafts = detail.drafts.filter((d) => d.state === "posted");
@@ -488,6 +492,18 @@ export function ReviewPanel({ detail, onChanged }: Props) {
             <Icon name="sparkles" />
             {generating ? "Writing comments…" : drafts.length > 0 ? "Regenerate unedited drafts" : "Generate review"}
           </button>
+          {shortlisted.length > 0 && (
+            <button
+              type="button"
+              className="btn btn-sm"
+              title="Write comments only for the findings you shortlisted; they come in included."
+              disabled={busy || generating || detail.done_run === null || waiting === 0}
+              onClick={() => void run(async () => { await api.generateReview(prId, true); onChanged(); })}
+            >
+              <Icon name="sparkles" />
+              {waiting === 0 ? `Shortlist written (${String(shortlisted.length)})` : `Write the shortlist only (${String(waiting)})`}
+            </button>
+          )}
         </div>
         {drafts.length === 0 && !generating && (
           <p className="card card-pad muted">

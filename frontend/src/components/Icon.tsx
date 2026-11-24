@@ -87,6 +87,7 @@ const PATHS = {
     </>
   ),
   minus: <path d="M5 12h14" />,
+  plus: <path d="M12 5v14M5 12h14" />,
   monitor: (
     <>
       <rect x="2" y="3" width="20" height="14" rx="2" />

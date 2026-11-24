@@ -107,6 +107,17 @@ each. It is off until you turn it on. At most five PRs are added per check, draf
 they are ready, PRs already in the app are left alone, and each analysis follows the spending
 limits. You can limit it to a list of repositories.
 
+## Picking findings for your review
+
+While you read the diff, each finding's line has **Shortlist** (and **Dismiss**); the finding's
+card on the Assessment tab has the same, and `i` shortlists the finding under the cursor. A
+shortlisted finding's comment is written already included, even where the repository's
+strictness would leave it out (a nit under Standard, say); if its comment is written already, it
+is included at once. On the Review tab, "Write the shortlist only" drafts just the findings you
+picked instead of a comment per finding. Including or leaving out a finding's draft on the
+Review tab picks or drops the finding too, and your picks carry over when the PR is analysed
+again.
+
 ## A focus note, and features or batches across several PRs
 
 Type anything besides the links in the Analyse box and it becomes a focus note: "check the

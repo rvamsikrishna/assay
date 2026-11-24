@@ -193,4 +193,33 @@ describe("FindingAnnotation", () => {
     expect(setState).toHaveBeenLastCalledWith(finding.id, "open");
     expect(dismissedHere).toHaveBeenCalledWith(finding.id, false);
   });
+
+  it("shortlists a finding from its line, and drops it again", async () => {
+    const user = userEvent.setup();
+    const shortlist = vi.spyOn(api, "shortlistFinding").mockResolvedValue({ id: 1, shortlisted: true });
+    const changed = vi.fn();
+    const finding = makeFinding({ title: "Sort injected" });
+    const { rerender } = render(<FindingAnnotation finding={finding} onChanged={changed} />);
+    const button = screen.getByRole("button", { name: "Shortlist for the review: Sort injected" });
+    expect(button).toHaveAttribute("aria-pressed", "false");
+    await user.click(button);
+    expect(shortlist).toHaveBeenCalledWith(finding.id, true);
+    expect(changed).toHaveBeenCalled();
+    rerender(<FindingAnnotation finding={{ ...finding, shortlisted: true }} onChanged={changed} />);
+    expect(screen.getByTestId(`finding-${String(finding.id)}`)).toHaveClass("is-shortlisted");
+    const on = screen.getByRole("button", { name: "Shortlist for the review: Sort injected" });
+    expect(on).toHaveAttribute("aria-pressed", "true");
+    expect(on).toHaveTextContent("Shortlisted");
+    shortlist.mockRejectedValueOnce(new Error("offline"));
+    await user.click(on);
+    expect(shortlist).toHaveBeenLastCalledWith(finding.id, false);
+    expect(await screen.findByText("offline")).toBeInTheDocument();
+  });
+
+  it("shortlists from the card, but not once dismissed", () => {
+    const { rerender } = render(<FindingCard finding={makeFinding({ title: "Sort injected" })} onChanged={vi.fn()} />);
+    expect(screen.getByRole("button", { name: "Shortlist for the review: Sort injected" })).toBeInTheDocument();
+    rerender(<FindingCard finding={makeFinding({ title: "Sort injected", state: "dismissed" })} onChanged={vi.fn()} />);
+    expect(screen.queryByRole("button", { name: "Shortlist for the review: Sort injected" })).toBeNull();
+  });
 });

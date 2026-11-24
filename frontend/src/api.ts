@@ -181,7 +181,12 @@ export const api = {
     request<FileContent>("GET", `/api/prs/${id}/file?path=${encodeURIComponent(path)}&side=${side}`),
   setFindingState: (id: number, state: "open" | "dismissed") =>
     request<unknown>("POST", `/api/findings/${id}`, { state }),
-  generateReview: (id: number) => request<unknown>("POST", `/api/prs/${id}/review/generate`),
+  /** Draft comments from the findings; with `shortlist`, only from the ones you picked. */
+  generateReview: (id: number, shortlist = false) =>
+    request<unknown>("POST", `/api/prs/${id}/review/generate${shortlist ? "?shortlist=true" : ""}`),
+  /** Pick a finding for your review, or drop it; its draft, if any, follows. */
+  shortlistFinding: (id: number, shortlisted: boolean) =>
+    request<{ id: number; shortlisted: boolean }>("PUT", `/api/findings/${id}/shortlist`, { shortlisted }),
   addDraft: (
     id: number,
     draft: { path: string; side: Side; start_line: number; end_line: number; body: string; category?: string },

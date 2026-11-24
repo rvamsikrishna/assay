@@ -236,6 +236,8 @@ def combine(members: list[Finding], cluster: Cluster) -> tuple[Finding, list[Fin
         base.related = next((f.related for f in others if f.related), None)
     if any(f.state is FindingState.DISMISSED for f in members):
         base.state = FindingState.DISMISSED
+    if any(f.shortlisted for f in members):
+        base.shortlisted = True
     return base, others
 
 

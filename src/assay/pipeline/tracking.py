@@ -87,6 +87,7 @@ def _fingerprints(finding: Finding) -> list[str]:
 
 
 _COPIED = (
+    "shortlisted",
     "category",
     "severity",
     "confidence_tier",
@@ -197,6 +198,9 @@ def _match_current(
         finding.previous_finding_id = before.id
         if before.state is FindingState.CONVERTED and finding.state is FindingState.OPEN:
             finding.state = FindingState.CONVERTED
+        # Your pick for the review holds for the same problem at the new head.
+        if before.data["shortlisted"]:
+            finding.shortlisted = True
         if finding.path not in changes.review_only:
             _keep_verification(finding, before)
     return matched

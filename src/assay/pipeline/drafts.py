@@ -1,6 +1,10 @@
 """Generate review (feature 8): findings become draft comments through one writer call.
 
 Re-generating replaces drafts the user has not touched, and keeps edited or selected ones.
+
+Findings you shortlisted while reading them always get a draft, written already included, even
+where the repository's strictness would leave them out; with only_shortlisted, they are the only
+ones written.
 """
 
 from __future__ import annotations
@@ -62,6 +66,7 @@ class FindingInput:
     in_diff: bool
     anchored: bool
     suggested_code: str | None
+    shortlisted: bool = False
 
 
 def latest_done_run(session: Session, pr_id: int) -> AnalysisRun | None:
@@ -85,7 +90,7 @@ def suggestion_allowed(
     return cleaned
 
 
-def generate_drafts(services: Services, run_id: int) -> None:
+def generate_drafts(services: Services, run_id: int, *, only_shortlisted: bool = False) -> None:
     with session_scope(services.sessions) as session:
         run = session.get(AnalysisRun, run_id)
         if run is None or run.status is not RunStatus.DONE or run.snapshot_id is None:
@@ -116,8 +121,14 @@ def generate_drafts(services: Services, run_id: int) -> None:
             for f in run.findings
             if f.state in (FindingState.OPEN, FindingState.CONVERTED)
             and f.fingerprint not in covered
-            and level.drafts(f.severity, f.confidence_tier)
+            # Your pick wins over the strictness, which only decides for the rest.
+            and (
+                f.shortlisted
+                or (not only_shortlisted and level.drafts(f.severity, f.confidence_tier))
+            )
         ]
+    if only_shortlisted and not inputs:
+        return
 
     pack = context_pack_for(services, view)
     payload = [
@@ -168,7 +179,8 @@ def generate_drafts(services: Services, run_id: int) -> None:
                 DraftComment.origin != DraftOrigin.MANUAL,
             )
         ):
-            if _replaceable(draft):
+            # Writing the shortlist alone leaves the other findings' drafts as they are.
+            if _replaceable(draft) and (not only_shortlisted or draft.source_finding_id in by_id):
                 session.delete(draft)
         written: set[int] = set()
         for comment in comments:
@@ -203,13 +215,18 @@ def generate_drafts(services: Services, run_id: int) -> None:
                     ),
                     severity=finding.severity,
                     category=finding.category,
+                    state=DraftState.SELECTED if finding.shortlisted else DraftState.DRAFT,
                 )
             )
             db_finding = session.get(Finding, finding.id)
             if db_finding is not None and db_finding.state is FindingState.OPEN:
                 db_finding.state = FindingState.CONVERTED
         # Extra remarks have no confidence of their own; they are anchored, like likely findings.
-        allowed = [r for r in remarks if level.drafts(Severity(r.severity), ConfidenceTier.LIKELY)]
+        allowed = [
+            r
+            for r in remarks
+            if not only_shortlisted and level.drafts(Severity(r.severity), ConfidenceTier.LIKELY)
+        ]
         for remark in allowed[:MAX_EXTRA_REMARKS]:
             _add_remark(session, view, remark, read_lines)
         pr = session.get(PullRequest, view.pr_id)
@@ -240,6 +257,7 @@ def _finding_input(finding: Finding) -> FindingInput:
         in_diff=finding.in_diff,
         anchored=finding.anchor_status is not AnchorStatus.UNANCHORED,
         suggested_code=code if isinstance(code, str) else None,
+        shortlisted=finding.shortlisted,
     )
 
 

@@ -302,6 +302,10 @@ details > summary::-webkit-details-marker { display: none; }
 .annot { display: flex; align-items: center; gap: var(--sp-4); margin: var(--sp-2) var(--sp-5) var(--sp-2) 104px; padding: var(--sp-4) var(--sp-5); border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); font-size: var(--fs-13); }
 .annot.is-speculative { border-style: dashed; }
 .annot.is-dismissed { background: var(--surface-2); }
+/* Picked for the review while reading: marked so the shortlist shows while scrolling. */
+.annot.is-shortlisted { border-color: var(--accent); box-shadow: inset 3px 0 0 var(--accent); }
+.shortlist.is-on { color: var(--accent); font-weight: 600; }
+.btn.shortlist.is-on { border-color: var(--accent); background: var(--accent-weak); }
 
 /* ---------- Diff ---------- */
 .diff { font: 400 var(--fs-13)/var(--lh-code) var(--font-mono); background: var(--diff-context-bg); }

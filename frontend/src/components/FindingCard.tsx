@@ -237,6 +237,7 @@ export function FindingCard({ finding, onChanged, onShowInDiff, compact = false,
             )}
             {finding.state !== "fixed" && (
               <div className="finding-actions">
+                {!dismissed && !rejected && !suppressed && <ShortlistButton finding={finding} onChanged={onChanged} />}
                 <button type="button" className="btn btn-sm" onClick={() => void toggleDismiss()} disabled={busy}>
                   {suppressed ? "Show anyway" : dismissed || rejected ? "Reopen" : "Dismiss"}
                 </button>
@@ -270,6 +271,47 @@ export function FindingCard({ finding, onChanged, onShowInDiff, compact = false,
         )}
       </div>
     </article>
+  );
+}
+
+/**
+ * Pick a finding for your review while reading it, or drop it. Its draft is written included
+ * (or, if written already, is included at once), whatever the repository's strictness.
+ */
+export function ShortlistButton({ finding, onChanged, small = false }: { finding: Finding; onChanged: () => void; small?: boolean }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const on = finding.shortlisted;
+  const toggle = (): void => {
+    setBusy(true);
+    setError(null);
+    api.shortlistFinding(finding.id, !on).then(
+      () => {
+        setBusy(false);
+        onChanged();
+      },
+      (err: unknown) => {
+        setBusy(false);
+        setError(errorMessage(err));
+      },
+    );
+  };
+  return (
+    <>
+      <button
+        type="button"
+        className={`${small ? "linkbtn xs" : "btn btn-sm"} shortlist${on ? " is-on" : ""}`}
+        aria-pressed={on}
+        aria-label={`Shortlist for the review: ${finding.title}`}
+        title={on ? "In your review: its comment is included. Click to drop it." : "Put this in your review: its comment is written included."}
+        disabled={busy}
+        onClick={toggle}
+      >
+        <Icon name={on ? "check" : "plus"} size="sm" />
+        {on ? "Shortlisted" : "Shortlist"}
+      </button>
+      {error && <span className="error xs">{error}</span>}
+    </>
   );
 }
 
@@ -338,7 +380,10 @@ export function FindingAnnotation({ finding, onChanged, onDismissedHere }: Annot
     );
   }
   return (
-    <div className={`annot${finding.confidence === "speculative" ? " is-speculative" : ""}`} data-testid={`finding-${finding.id}`}>
+    <div
+      className={`annot${finding.confidence === "speculative" ? " is-speculative" : ""}${finding.shortlisted ? " is-shortlisted" : ""}`}
+      data-testid={`finding-${finding.id}`}
+    >
       <SeverityBadge severity={finding.severity} />
       <span className="xs sub">{capitalise(finding.confidence)}</span>
       <span className="small annot-title">{finding.title}</span>
@@ -354,6 +399,7 @@ export function FindingAnnotation({ finding, onChanged, onDismissedHere }: Annot
       >
         Details
       </button>
+      <ShortlistButton finding={finding} onChanged={onChanged} small />
       <button
         type="button"
         className="linkbtn xs"

@@ -57,7 +57,9 @@ def _analyse(services: Services, payload: dict[str, Any]) -> None:
 
 DEFAULT_HANDLERS: dict[str, Handler] = {
     ANALYSE_JOB: _analyse,
-    GENERATE_JOB: lambda services, payload: generate_drafts(services, int(payload["run_id"])),
+    GENERATE_JOB: lambda services, payload: generate_drafts(
+        services, int(payload["run_id"]), only_shortlisted=bool(payload.get("only_shortlisted"))
+    ),
     CHAT_JOB: lambda services, payload: answer(services, int(payload["conversation_id"])),
     TRIAL_JOB: lambda services, payload: run_trial(services, int(payload["trial_id"])),
     CHECK_JOB: _check,
