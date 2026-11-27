@@ -382,8 +382,8 @@ BIG_PR = {
 REVIEWABLE = sorted(["api.py", "config.py", *BIG_PR])
 # With this budget the rules make four groups of related files without mixing folders; with
 # the smaller one they must mix folders, so the model is asked.
-RULES_BUDGET = 5000
-MIXED_BUDGET = 3000
+RULES_BUDGET = 3000
+MIXED_BUDGET = 1500
 
 
 def _harness(tmp_path: Path, budget: int = RULES_BUDGET, **scenario: Any) -> Harness:
@@ -528,15 +528,16 @@ class TestLargePr:
         assert _purposes(h).count("grouping") == 1
         assert run.config[GROUPING_KEY]["method"] == "model"
         groups = [ReviewGroup.from_json(g) for g in run.config[GROUPS_KEY]]
-        # The harness groups by folder; shop and web are over the budget, so they are cut.
+        # The harness groups by folder; shop is over the budget, so it is cut. web/view.ts is
+        # over the budget on its own: the model is not shown it, and it is a group of its own.
         assert [g.label for g in groups] == [
             "root files",
             "shop files (1 of 2)",
             "shop files (2 of 2)",
             "tests files",
             "web/locales files",
-            "web files (1 of 2)",
-            "web files (2 of 2)",
+            "web files",
+            "web/view.ts",
         ]
         assert sorted(p for g in groups for p in g.files) == REVIEWABLE
         for row in _rows(h, run_id).values():
@@ -682,7 +683,7 @@ class TestLargePr:
         run = _run(h, _analyse(h, approve=False))
         assert run.status is RunStatus.WAITING
         guess = run.config["estimate"]
-        assert guess["groups"] == 4
+        assert guess["groups"] == 6
         assert guess["grouping"] is True
         small = Harness(tmp_path / "small")
         with session_scope(small.sessions) as session:

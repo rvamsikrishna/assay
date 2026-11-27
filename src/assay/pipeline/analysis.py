@@ -52,7 +52,7 @@ from assay.git.mirror import GrepHit, Mirror, check_sha
 from assay.github.reader import GitHubReader, PullInfo
 from assay.github.urls import PrRef
 from assay.groups import analysed_members
-from assay.llm.gateway import LlmError, LlmRequest, SystemBlock
+from assay.llm.gateway import LlmError, LlmRequest, SharedSchema, SystemBlock
 from assay.pipeline import draft_carry
 from assay.pipeline.budget import OVER_CAP, estimate, over_cap
 from assay.pipeline.common import (
@@ -96,6 +96,7 @@ from assay.review.effort import plan_decision, rounds_for
 from assay.review.prompts import EXPLAIN_TASK, EXPLAINER, SHARED_PREAMBLE, VERDICT_REASON
 from assay.review.schema import (
     EXPLANATION_SCHEMA,
+    SHARED_PACK_SCHEMA,
     VERDICT_REASON_SCHEMA,
     ExplanationOutput,
     RawFindingModel,
@@ -506,6 +507,7 @@ def stage_explain(services: Services, run_id: int) -> None:
         ],
         user=EXPLAIN_TASK,
         schema=EXPLANATION_SCHEMA,
+        shared_schema=SharedSchema("explanation", SHARED_PACK_SCHEMA),
         max_tokens=16000,
         effort="medium",
         run_id=run_id,

@@ -214,14 +214,11 @@ class TestContext:
         _drain(h)
         with h.sessions() as session:
             after = related_digest(session, shop)
-            small = related_digest(session, shop, max_chars=10)
             assert related_digest(session, 999) == ""
         assert "## acme/ledger#9 PAY-7 (pay-7 -> main)" in after
-        assert "- ledger/consumer.py (modified, +1 -1)" in after
+        # ledger/consumer.py is not an interface path, so it is not marked as one.
+        assert "- ledger/consumer.py (modified, +1 -1)" in after.splitlines()
         assert "Summary: Adds sorting to the orders list." in after
-        # ledger/consumer.py is not an interface path, so its diff is not shown.
-        assert "Diffs of the files" not in after
-        assert "Diffs of the files" not in small
 
     def test_interface_paths(self) -> None:
         for path in (
@@ -238,15 +235,18 @@ class TestContext:
         for path in ("src/utils/math.py", "README.md", "ledger/consumer.py"):
             assert not is_interface_path(path), path
 
-    def test_interface_diffs_are_shown_within_the_budget(self, h: Harness) -> None:
+    def test_interface_files_are_marked_and_no_diff_is_sent(self, h: Harness) -> None:
         _paste(_client(h))
         _drain(h)
         _shop, ledger = _ids(h)
         with h.sessions() as session:
             digest = related_digest(session, ledger)
-        # api.py is an interface path: the shop's diff of it reaches the ledger's reviewers.
-        assert "Diffs of the files most likely to be seen by other services:" in digest
-        assert "api.py" in digest
+        # api.py is an interface path: it is listed first and marked. Diffs are left to the
+        # contract agent, which gets the other PRs' full diffs.
+        files = digest[digest.index("Changed files:") :].splitlines()[1:]
+        assert files[0].startswith("- api.py (")
+        assert files[0].endswith(" [likely interface]")
+        assert "@@ old " not in digest
 
 
 class TestCrossChecks:
@@ -498,7 +498,7 @@ class TestBatch:
             digest = related_digest(session, ledger)
             assert "make the same change" in digest
             assert '("Bump the client")' in digest
-            assert "Diffs, dependency files first:" in digest
+            assert "@@ old " not in digest
             assert not needs_cross_check(session, session.get(PullRequest, shop))  # type: ignore[arg-type]
         contract = [r for r in h.anthropic.requests if agent_slug(r) == "contract"]
         assert contract

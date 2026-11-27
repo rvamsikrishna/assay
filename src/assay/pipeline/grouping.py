@@ -31,11 +31,12 @@ from assay.analysis.context_pack import (
     PackGroup,
     render_file_diff,
     render_surrounding,
+    shows_surrounding,
     skip_reason,
 )
 from assay.db.engine import session_scope
 from assay.db.models import AnalysisRun
-from assay.git.diff_parse import DiffFile, FileStatus
+from assay.git.diff_parse import DiffFile
 from assay.llm.gateway import LlmError, LlmRequest, SystemBlock
 from assay.pipeline.budget import OVER_CAP, over_cap
 from assay.pipeline.common import SnapshotView, context_pack_for, local_mirror
@@ -155,7 +156,7 @@ def measure(
     sizes: dict[str, FileSize] = {}
     for diff_file in files:
         context = 0
-        if diff_file.status is not FileStatus.DELETED and diff_file.hunks:
+        if shows_surrounding(diff_file):
             content = read_head_file(diff_file.path)
             rendered = render_surrounding(diff_file, content) if content is not None else None
             context = len(rendered) if rendered is not None else 0

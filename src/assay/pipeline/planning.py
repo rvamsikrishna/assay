@@ -23,7 +23,7 @@ from pydantic import ValidationError
 from assay.analysis.context_pack import ContextPack, skip_reason
 from assay.db.engine import session_scope
 from assay.db.models import AnalysisRun
-from assay.llm.gateway import LlmError, LlmRequest, SystemBlock
+from assay.llm.gateway import LlmError, LlmRequest, SharedSchema, SystemBlock
 from assay.pipeline.budget import OVER_CAP, over_cap
 from assay.pipeline.common import (
     PipelineError,
@@ -38,7 +38,7 @@ from assay.pipeline.progress import notify
 from assay.pragent import PR_AGENT_SLUG
 from assay.review.effort import plan_decision
 from assay.review.prompts import PLAN_TASK, PLANNER, SHARED_PREAMBLE
-from assay.review.schema import PLAN_SCHEMA, PlanOutput, PlanRisk, parse_items
+from assay.review.schema import PLAN_SCHEMA, SHARED_PACK_SCHEMA, PlanOutput, PlanRisk, parse_items
 from assay.services import Services
 
 PLAN_KEY = "review_plan"
@@ -156,6 +156,7 @@ def _ask_plan(services: Services, run_id: int, pack: ContextPack) -> dict[str, A
         ],
         user=PLAN_TASK,
         schema=PLAN_SCHEMA,
+        shared_schema=SharedSchema("plan", SHARED_PACK_SCHEMA),
         max_tokens=_PLAN_MAX_TOKENS,
         effort="medium",
         run_id=run_id,

@@ -50,7 +50,7 @@ from assay.db.types import utcnow
 from assay.git.diff_parse import DiffFile
 from assay.git.mirror import Mirror
 from assay.groups import analysed_members, chat_scope
-from assay.llm.gateway import LlmError, LlmRequest, SystemBlock
+from assay.llm.gateway import LlmError, LlmRequest, SharedSchema, SystemBlock
 from assay.llm.json_repair import repair_findings_field
 from assay.pipeline.budget import OVER_CAP, over_cap
 from assay.pipeline.common import (
@@ -107,6 +107,7 @@ from assay.review.schema import (
     AGENT_REVIEW_SCHEMA,
     CONTRACT_FINDING_SCHEMA,
     CONTRACT_REVIEW_SCHEMA,
+    SHARED_PACK_SCHEMA,
     TRIAGE_SCHEMA,
     ReviewOutput,
     TriageDecision,
@@ -922,6 +923,10 @@ def agent_request(  # noqa: PLR0913 - one request, built from many parts
         system=system,
         user=user,
         schema=CONTRACT_REVIEW_SCHEMA if agent.slug == CONTRACT_SLUG else AGENT_REVIEW_SCHEMA,
+        # The contract agent's schema stays its own (review.schema.SHARED_PACK_SCHEMA).
+        shared_schema=(
+            None if agent.slug == CONTRACT_SLUG else SharedSchema("review", SHARED_PACK_SCHEMA)
+        ),
         max_tokens=services.settings.review_max_tokens,
         effort=services.settings.review_effort,
         run_id=run_id,

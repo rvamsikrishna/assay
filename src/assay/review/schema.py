@@ -284,6 +284,25 @@ EXPLANATION_SCHEMA = _strict_object(
     }
 )
 
+# Through Claude Code, the calls of one analysis that start with the shared pack (reviewers,
+# plans, the explanation and the diagram) all send this one schema, each answering in its own
+# field. Claude Code returns structured output through a tool made from the schema, and tools
+# come before the system prompt in the cache: with a schema each, these calls shared nothing of
+# the pack's cache entry. One field per kind of answer, none required. The contract agent keeps
+# its own schema: its findings look like a reviewer's with more fields, and with both in one
+# schema reviewers mixed them up and had their answers refused (3 of 4 in a live check).
+SHARED_PACK_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "properties": {
+        "review": AGENT_REVIEW_SCHEMA,
+        "plan": PLAN_SCHEMA,
+        "explanation": EXPLANATION_SCHEMA,
+        "diagram": DIAGRAM_SCHEMA,
+    },
+    "required": [],
+    "additionalProperties": False,
+}
+
 
 class _Model(BaseModel):
     # No global whitespace stripping: code (quotes, suggestions) must keep its indentation.

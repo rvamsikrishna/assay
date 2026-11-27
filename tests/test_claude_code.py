@@ -11,6 +11,8 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 
+from assay.agent_registry import load_agents
+from assay.analysis.context_pack import ContextPack
 from assay.app_settings import model_source, save_model_source
 from assay.chat.conversation import answer, ask, transcript_prompt
 from assay.chat.tools import TOOL_DEFINITIONS, ToolOutcome
@@ -40,12 +42,15 @@ from assay.llm.gateway import (
     LlmError,
     LlmGateway,
     LlmRequest,
+    SharedSchema,
     SystemBlock,
     ToolTask,
     claude_code_prompt,
 )
 from assay.llm.tool_server import ToolServer, mcp_tools
 from assay.pipeline.analysis import get_or_create_pr, queue_analysis, run_analysis
+from assay.pipeline.specialists import agent_request
+from assay.review.schema import SHARED_PACK_SCHEMA
 from assay.web.app import create_app
 from assay.web.security import SecurityConfig
 from tests.harness import LEAKED_TOKEN, SQL_QUOTE, Harness
@@ -426,6 +431,36 @@ class TestGateway:
         system, prompt = claude_code_prompt([SystemBlock("a", cache=True)], "q")
         assert (system, prompt) == ("a", "q")
 
+    def test_a_shared_schema_is_sent_and_its_field_taken(self, tmp_path: Path) -> None:
+        h = Harness(tmp_path)
+        shared = SharedSchema("review", SHARED_PACK_SCHEMA)
+        runner = FakeRunner(_cc_result(structured={"review": {"ok": True}}))
+        result = _gateway(h, runner).complete_json(_request(shared_schema=shared))
+        assert result.data == {"ok": True}
+        sent = runner.calls[0]
+        # Every call on the pack sends the same schema, so their cache prefix is the same.
+        assert sent.schema == SHARED_PACK_SCHEMA
+        assert sent.prompt.endswith(
+            "Give your answer as the `review` field of the structured output, and leave the "
+            "other fields out."
+        )
+
+    def test_a_shared_schema_answer_in_the_wrong_field(self, tmp_path: Path) -> None:
+        h = Harness(tmp_path)
+        shared = SharedSchema("review", SHARED_PACK_SCHEMA)
+        runner = FakeRunner(_cc_result(structured={"plan": {"ok": True}}, text=""))
+        with pytest.raises(LlmError, match="no structured answer"):
+            _gateway(h, runner).complete_json(_request(shared_schema=shared))
+
+    def test_a_shared_schema_answer_repaired_from_text(self, tmp_path: Path) -> None:
+        h = Harness(tmp_path)
+        shared = SharedSchema("review", SHARED_PACK_SCHEMA)
+        # Cut off in the middle of the second finding: the first is kept, out of its field.
+        text = '{"review": {"findings": [{"title": "a"}, {"title": "b'
+        runner = FakeRunner(_cc_result(structured=None, text=text))
+        result = _gateway(h, runner).complete_json(_request(shared_schema=shared, repair=True))
+        assert result.data == {"findings": [{"title": "a"}]}
+
     def test_after_a_usage_limit_calls_wait(self, tmp_path: Path) -> None:
         h = Harness(tmp_path)
         now = [100.0]
@@ -561,19 +596,45 @@ class HarnessRunner:
             return _cc_result(structured=self.h.verify_decision(claim), model=call.model)
         # The agent's own instructions lead the prompt (gateway.claude_code_prompt); the
         # harness finds an agent's role in the system blocks after the first.
+        # A call on the shared pack sends the shared schema and names its field in the prompt
+        # (gateway.SharedSchema): the harness answers for that field, and the answer goes in it.
+        key = _shared_key(call)
+        schema = SHARED_PACK_SCHEMA["properties"][key] if key else call.schema
         body = {
             "system": [{"text": call.system}, {"text": call.prompt}],
             "messages": [{"role": "user", "content": call.prompt}],
-            "output_config": {"format": {"type": "json_schema", "schema": call.schema}},
+            "output_config": {"format": {"type": "json_schema", "schema": schema}},
         }
         reply: Reply = self.h.respond(body)
         if reply.stop_reason == "refusal":
             return _cc_result(structured=None, stop_reason="refusal")
         text = "".join(t for kind, t in reply.blocks if kind == "text")
-        return _cc_result(structured=json.loads(text), model=call.model)
+        answer = json.loads(text)
+        return _cc_result(structured={key: answer} if key else answer, model=call.model)
+
+
+def _shared_key(call: ClaudeCodeCall) -> str | None:
+    if call.schema != SHARED_PACK_SCHEMA:
+        return None
+    marker = "Give your answer as the `"
+    start = call.prompt.index(marker) + len(marker)
+    return call.prompt[start : call.prompt.index("`", start)]
 
 
 class TestPipeline:
+    def test_reviewers_share_one_schema_but_the_contract_agent_keeps_its_own(
+        self, tmp_path: Path
+    ) -> None:
+        h = Harness(tmp_path)
+        with h.sessions() as session:
+            agents = {a.slug: a for a in load_agents(session)}
+        pack = ContextPack(text="the pack", files_included=[])
+        security = agent_request(h.services, agents["security"], pack, None, run_id=None)
+        contract = agent_request(h.services, agents["contract"], pack, None, run_id=None)
+        assert security.shared_schema == SharedSchema("review", SHARED_PACK_SCHEMA)
+        assert contract.shared_schema is None
+        assert "contract" not in SHARED_PACK_SCHEMA["properties"]
+
     def test_an_analysis_and_a_chat_through_claude_code(self, tmp_path: Path) -> None:
         h = Harness(tmp_path)
         runner = HarnessRunner(h)

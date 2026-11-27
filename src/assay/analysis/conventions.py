@@ -9,36 +9,18 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass
 
-# Looked up in this order; the first ones are the most useful.
+# Looked up in this order; the first ones are the most useful. Written guidance only: lint,
+# format and editor configs are enforced by their tools, and sending them whole to every
+# reviewer cost tokens without telling it much.
 CANDIDATES = (
     "CONTRIBUTING.md",
     ".github/CONTRIBUTING.md",
     "docs/CONTRIBUTING.md",
-    "CODEOWNERS",
-    ".github/CODEOWNERS",
-    "docs/CODEOWNERS",
-    ".editorconfig",
-    "ruff.toml",
-    ".ruff.toml",
-    ".flake8",
-    ".pylintrc",
-    "mypy.ini",
-    "eslint.config.js",
-    "eslint.config.mjs",
-    ".eslintrc.json",
-    ".eslintrc.js",
-    ".eslintrc.cjs",
-    ".eslintrc.yml",
-    ".prettierrc",
-    ".prettierrc.json",
-    ".golangci.yml",
-    ".golangci.yaml",
-    ".rubocop.yml",
-    "checkstyle.xml",
-    ".stylelintrc.json",
+    "AGENTS.md",
+    "CLAUDE.md",
 )
-MAX_FILE_CHARS = 8_000
-MAX_TOTAL_CHARS = 24_000
+MAX_FILE_CHARS = 6_000
+MAX_TOTAL_CHARS = 8_000
 
 
 @dataclass(frozen=True)

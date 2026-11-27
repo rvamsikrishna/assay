@@ -427,7 +427,7 @@ class Scenario:
     round_two_replies: dict[str, Reply] = field(default_factory=dict)
     plan_reply: Reply | None = None
     # The pack budget (Settings.max_context_chars); small values make the PR reviewed in groups.
-    max_context_chars: int = 400_000
+    max_context_chars: int = 160_000
     # The small model's grouping of files (pipeline.grouping); by default, one group per folder.
     grouping_reply: Reply | None = None
     # The feature overview (assay.features); by default feature_overview() below.

@@ -81,6 +81,22 @@ class LlmRequest:
     # Repair an answer that is not valid JSON, or is cut off, before giving up (json_repair).
     # Only for answers made of a list of whole items, such as a reviewer's findings.
     repair: bool = False
+    # Through Claude Code, send this schema instead, shared with the other calls on the same
+    # cached system prompt, and take the answer from one of its fields (SharedSchema).
+    shared_schema: SharedSchema | None = None
+
+
+@dataclass(frozen=True)
+class SharedSchema:
+    """One schema that several Claude Code calls on the same cached system prompt all send.
+
+    Claude Code returns structured output through a tool made from the schema, and tools come
+    before the system prompt in the cache, so calls with different schemas share none of it.
+    Each call answers in its own field, `key`, which the gateway takes out.
+    """
+
+    key: str
+    schema: dict[str, Any]
 
 
 @dataclass(frozen=True)
@@ -197,6 +213,18 @@ def _system(blocks: list[SystemBlock]) -> list[dict[str, Any]]:
             entry["cache_control"] = {"type": "ephemeral"}
         system.append(entry)
     return system
+
+
+SHARED_ANSWER = (
+    "\n\nGive your answer as the `{key}` field of the structured output, and leave the other "
+    "fields out."
+)
+
+
+def _answer_in(data: dict[str, Any], key: str) -> dict[str, Any] | None:
+    """The answer in a shared schema's field, or None when that field is missing."""
+    answer = data.get(key)
+    return answer if isinstance(answer, dict) else None
 
 
 def claude_code_prompt(blocks: list[SystemBlock], user: str) -> tuple[str, str]:
@@ -508,11 +536,14 @@ class LlmGateway:
 
     def _claude_code_json(self, request: LlmRequest, meta: _CallMeta) -> LlmResult:
         system, prompt = claude_code_prompt(request.system, request.user)
+        shared = request.shared_schema
+        if shared is not None:
+            prompt += SHARED_ANSWER.format(key=shared.key)
         call = ClaudeCodeCall(
             model=request.model,
             system=system,
             prompt=prompt,
-            schema=request.schema,
+            schema=shared.schema if shared is not None else request.schema,
             effort=request.effort,
             # Siblings wait for this answer to start: by then the shared system prompt is cached.
             on_start=request.on_stream_start,
@@ -533,12 +564,16 @@ class LlmGateway:
                 call_id=call_id,
             )
         data, note = result.structured, None
+        if data is not None and shared is not None:
+            data = _answer_in(data, shared.key)
         if data is None:
             # Without a structured answer the JSON may still be in the text, broken.
             repaired = repair_object(result.text) if request.repair else None
             if repaired is None:
                 raise LlmError(f"{request.purpose}: Claude Code gave no structured answer")
             data, note = repaired.value, repaired.note
+            if shared is not None and isinstance(data.get(shared.key), dict):
+                data = data[shared.key]
         return LlmResult(
             data,
             False,

@@ -28,7 +28,7 @@ from sqlalchemy import delete, select
 from assay.db.engine import session_scope
 from assay.db.models import AnalysisRun, Diagram, Finding, FindingState
 from assay.git.diff_parse import DiffFile, LineKind
-from assay.llm.gateway import LlmError, LlmRequest, SystemBlock
+from assay.llm.gateway import LlmError, LlmRequest, SharedSchema, SystemBlock
 from assay.pipeline.budget import OVER_CAP, over_cap
 from assay.pipeline.common import (
     PipelineError,
@@ -39,7 +39,13 @@ from assay.pipeline.common import (
 )
 from assay.pipeline.incremental import reused_baseline
 from assay.review.prompts import DIAGRAM, DIAGRAM_TASK, SHARED_PREAMBLE
-from assay.review.schema import CHANGE_STATUSES, DIAGRAM_SCHEMA, EDGE_KINDS, NODE_KINDS
+from assay.review.schema import (
+    CHANGE_STATUSES,
+    DIAGRAM_SCHEMA,
+    EDGE_KINDS,
+    NODE_KINDS,
+    SHARED_PACK_SCHEMA,
+)
 from assay.services import Services
 
 MAX_NODES: Final = 25
@@ -248,6 +254,7 @@ def _draw(services: Services, run_id: int, view: SnapshotView, diagram: Diagram)
         ],
         user=DIAGRAM_TASK,
         schema=DIAGRAM_SCHEMA,
+        shared_schema=SharedSchema("diagram", SHARED_PACK_SCHEMA),
         max_tokens=16000,
         effort="medium",
         run_id=run_id,

@@ -20,23 +20,27 @@ from tests.harness import Harness, Scenario
 class TestConventions:
     def test_order_caps_and_skips(self) -> None:
         files = {
-            ".github/CODEOWNERS": b"* @team\n",
+            "AGENTS.md": b"Keep handlers thin.\n",
             "CONTRIBUTING.md": b"Write tests.\n",
-            ".editorconfig": b"   \n",  # empty after stripping
-            "ruff.toml": b"\x00binary",
-            ".flake8": b"x" * (MAX_FILE_CHARS + 50),
+            "docs/CONTRIBUTING.md": b"   \n",  # empty after stripping
+            ".github/CONTRIBUTING.md": b"\x00binary",
+            "CLAUDE.md": b"x" * (MAX_FILE_CHARS + 50),
+            # Tool configs are not read: their tools enforce them.
+            ".editorconfig": b"root = true\n",
+            ".eslintrc.json": b"{}\n",
         }
         found = read_conventions(files.get)
-        assert [c.path for c in found] == ["CONTRIBUTING.md", ".github/CODEOWNERS", ".flake8"]
+        assert [c.path for c in found] == ["CONTRIBUTING.md", "AGENTS.md", "CLAUDE.md"]
         assert found[2].truncated
         assert len(found[2].text) == MAX_FILE_CHARS
 
     def test_total_budget(self) -> None:
         big = b"y" * MAX_FILE_CHARS
-        files = dict.fromkeys(["CONTRIBUTING.md", "CODEOWNERS", ".editorconfig", "ruff.toml"], big)
+        files = dict.fromkeys(["CONTRIBUTING.md", "AGENTS.md", "CLAUDE.md"], big)
         found = read_conventions(files.get)
         assert sum(len(c.text) for c in found) == MAX_TOTAL_CHARS
-        assert len(found) == 3
+        assert len(found) == 2
+        assert len(found[0].text) == MAX_FILE_CHARS
 
 
 def test_pack_puts_reviewer_context_first() -> None:

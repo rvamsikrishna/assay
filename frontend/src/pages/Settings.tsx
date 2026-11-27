@@ -427,8 +427,8 @@ export function RepoSettings({ repoId, version }: { repoId: number; version: num
         <NotesEditor notes={data.notes} repoId={repoId} onChanged={repo.reload} />
       </section>
       <p className="muted small">
-        The project's own rules (CONTRIBUTING, CODEOWNERS, lint and editor configs) are read automatically from the
-        branch each PR targets.
+        The project's own written rules (CONTRIBUTING, AGENTS.md, CLAUDE.md) are read automatically from the branch
+        each PR targets.
       </p>
     </main>
   );

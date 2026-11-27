@@ -316,21 +316,73 @@ class TestSurrounding:
         out = render_surrounding(self._file(500, 2), content)
         assert out is not None
         numbers = [int(line.split("|")[0]) for line in out.splitlines() if "|" in line]
-        assert numbers[0] == 470
-        assert numbers[-1] == 531
+        assert numbers[0] == 490
+        assert numbers[-1] == 511
         assert out.splitlines()[1] == "   ..."
         assert out.splitlines()[-1] == "   ..."
+
+    def test_a_file_over_eighty_lines_is_not_shown_whole(self) -> None:
+        content = "".join(f"l{n}\n" for n in range(1, 91)).encode()
+        out = render_surrounding(self._file(50, 1), content)
+        assert out is not None
+        numbers = [int(line.split("|")[0]) for line in out.splitlines() if "|" in line]
+        assert (numbers[0], numbers[-1]) == (40, 60)
+
+    def test_a_window_starts_at_the_enclosing_function(self) -> None:
+        lines = [f"    x{n} = {n}" for n in range(1, 301)]
+        lines[199] = "def handler(request):"
+        content = ("\n".join(lines) + "\n").encode()
+        text = (
+            "diff --git a/f b/f\n--- a/f\n+++ b/f\n"
+            "@@ -250,0 +250,1 @@ def handler(request):\n+    y = 1\n"
+        )
+        (f,) = _diff(text)
+        out = render_surrounding(f, content)
+        assert out is not None
+        numbers = [int(line.split("|")[0]) for line in out.splitlines() if "|" in line]
+        # From the def git named in the hunk header, 50 lines up, to ten lines after.
+        assert (numbers[0], numbers[-1]) == (200, 260)
+        assert "def handler(request):" in out
+
+    def test_an_enclosing_function_too_far_up_is_not_followed(self) -> None:
+        lines = [f"    x{n} = {n}" for n in range(1, 301)]
+        lines[99] = "def handler(request):"
+        content = ("\n".join(lines) + "\n").encode()
+        text = (
+            "diff --git a/f b/f\n--- a/f\n+++ b/f\n"
+            "@@ -250,0 +250,1 @@ def handler(request):\n+    y = 1\n"
+        )
+        (f,) = _diff(text)
+        out = render_surrounding(f, content)
+        assert out is not None
+        numbers = [int(line.split("|")[0]) for line in out.splitlines() if "|" in line]
+        assert numbers[0] == 240
 
     def test_adjacent_windows_merge(self) -> None:
         text = (
             "diff --git a/f b/f\n--- a/f\n+++ b/f\n"
-            "@@ -500,0 +500,1 @@\n+x\n@@ -540,0 +541,1 @@\n+y\n"
+            "@@ -500,0 +500,1 @@\n+x\n@@ -514,0 +515,1 @@\n+y\n"
         )
         (f,) = _diff(text)
         content = "".join(f"l{n}\n" for n in range(1, 1001)).encode()
         out = render_surrounding(f, content)
         assert out is not None
         assert out.count("   ...") == 2
+
+    def test_an_added_file_has_no_surrounding_code(self) -> None:
+        text = (
+            "diff --git a/new.py b/new.py\nnew file mode 100644\n--- /dev/null\n+++ b/new.py\n"
+            "@@ -0,0 +1,2 @@\n+a = 1\n+b = 2\n"
+            "diff --git a/old.py b/old.py\n--- a/old.py\n+++ b/old.py\n"
+            "@@ -1,1 +1,2 @@\n x = 1\n+y = 2\n"
+        )
+        heads = {"new.py": b"a = 1\nb = 2\n", "old.py": b"x = 1\ny = 2\n"}
+        pr = PrDescription("t", "b", "a", "main", "x", "o/r")
+        pack = build_context_pack(pr, _diff(text), heads.get)
+        surrounding = pack.text[pack.text.index("<surrounding_code>") :]
+        # The diff of an added file already holds all of it.
+        assert "### old.py at head" in surrounding
+        assert "### new.py at head" not in surrounding
 
     def test_binary_or_empty_content(self) -> None:
         assert render_surrounding(self._file(1, 1), b"\xff\xfe\x00") is None

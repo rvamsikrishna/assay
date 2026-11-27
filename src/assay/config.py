@@ -106,8 +106,9 @@ class Settings:
     max_verifications: int = 10
     # How to start PR-Agent; None means the app's own environment (assay pr-agent install).
     pr_agent_command: tuple[str, ...] | None = None
-    # Above this many characters of diff, the PR is not sent in one pack (PLAN.md section 4).
-    max_context_chars: int = 400_000
+    # Above this many characters of diff, the PR is not sent in one pack (PLAN.md section 4):
+    # it is reviewed in groups. About 45k tokens: a pack is sent to every reviewer.
+    max_context_chars: int = 160_000
     # How to start the user's Claude Code, when they choose it as the model source.
     claude_code_command: tuple[str, ...] = ("claude",)
 

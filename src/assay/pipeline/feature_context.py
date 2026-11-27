@@ -4,12 +4,13 @@ Two pieces go into the shared context pack, so every model call on the PR sees t
 
 - the focus: what the reviewer typed with the links, for the feature and for this PR. It is
   the reviewer's own text, so it is trusted, like the repository instructions;
-- the digest of the other PRs in the change set: each one's summary, its changed files, and
-  the diffs of the files most likely to be an interface between services (routes, schemas,
-  types, events, clients), within a budget. It is PR data, so it is marked as data.
+- the digest of the other PRs in the change set: each one's summary and its changed files,
+  with the files most likely to be an interface between services (routes, schemas, types,
+  events, clients) marked. It is PR data, so it is marked as data.
 
-The contract agent still gets the other PRs' full diffs (pipeline.specialists.linked_context);
-the digest is the cheaper view every other reviewer gets.
+The digest has no diffs: it is in every reviewer's pack, and other PRs' diffs there made up a
+large part of every feature PR's pack. The contract agent, whose job is to compare the PRs,
+gets their full diffs (pipeline.specialists.linked_context).
 
 A change set is of one of two kinds. A feature (relation "cross-service" or "stacked") is one
 change split across PRs that depend on each other. A batch (relation "batch") is the same change
@@ -28,14 +29,11 @@ from typing import Final
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from assay.analysis.context_pack import render_file_diff, skip_reason
 from assay.analysis.related import ticket_ids
 from assay.db.models import AnalysisRun, PrGroup, PrGroupMember, PrSnapshot, PullRequest, RunStatus
 from assay.git.diff_parse import DiffFile
 
-DIGEST_MAX_CHARS: Final = 40_000
-DIGEST_FILE_MAX_CHARS: Final = 8_000
-DIGEST_FILES_LISTED: Final = 60
+DIGEST_FILES_LISTED: Final = 30
 NOTE_MAX_CHARS: Final = 5_000
 # Paths whose diff is most likely to be what other services see of a change.
 _INTERFACE_RE: Final = re.compile(
@@ -177,9 +175,21 @@ def focus_for(session: Session, pr_id: int) -> str:
     return "\n\n".join(parts)
 
 
-def _file_line(diff_file: DiffFile) -> str:
+def _file_line(diff_file: DiffFile, batch: bool) -> str:
     counts = f"+{diff_file.additions} -{diff_file.deletions}"
-    return f"- {diff_file.path} ({diff_file.status.value}, {counts})"
+    line = f"- {diff_file.path} ({diff_file.status.value}, {counts})"
+    if batch and is_dependency_path(diff_file.path):
+        return line + " [dependencies]"
+    if not batch and is_interface_path(diff_file.path):
+        return line + " [likely interface]"
+    return line
+
+
+def _listed(files: list[DiffFile], batch: bool) -> list[DiffFile]:
+    """The files the digest lists, most telling first: a feature's likely interfaces, a
+    batch's dependency files, then the rest in diff order."""
+    marked = is_dependency_path if batch else is_interface_path
+    return sorted(files, key=lambda f: not marked(f.path))[:DIGEST_FILES_LISTED]
 
 
 def _intro(group: PrGroup, count: int) -> str:
@@ -201,20 +211,12 @@ def _intro(group: PrGroup, count: int) -> str:
     )
 
 
-def _digest_files(files: list[DiffFile], batch: bool) -> list[DiffFile]:
-    """The files whose diffs the digest shows, most useful first. A feature shows its likely
-    interfaces; a batch its dependency files, then everything else while the budget lasts."""
-    if not batch:
-        return [f for f in files if is_interface_path(f.path)]
-    return sorted(files, key=lambda f: not is_dependency_path(f.path))
-
-
-def related_digest(session: Session, pr_id: int, max_chars: int = DIGEST_MAX_CHARS) -> str:
+def related_digest(session: Session, pr_id: int) -> str:
     """The other PRs of this PR's change set, summarised for the reviewers; "" when there are
     none.
 
-    The order is stable (members in the order they joined, files in diff order), so the pack's
-    bytes stay the same between calls and the cache holds.
+    The order is stable (members in the order they joined, files in a fixed order), so the
+    pack's bytes stay the same between calls and the cache holds.
     """
     group = group_for(session, pr_id)
     others = siblings(session, pr_id)
@@ -222,7 +224,6 @@ def related_digest(session: Session, pr_id: int, max_chars: int = DIGEST_MAX_CHA
         return ""
     batch = kind_of(group) == BATCH
     lines = [_intro(group, len(others) + 1)]
-    used = 0
     for other in others:
         snapshot, run = _snapshot(session, other.id)
         lines.append(
@@ -235,25 +236,9 @@ def related_digest(session: Session, pr_id: int, max_chars: int = DIGEST_MAX_CHA
             lines.append("Not analysed yet: its changes are not known.")
             continue
         files = [DiffFile.from_json(f) for f in snapshot.files]
-        listed = files[:DIGEST_FILES_LISTED]
+        listed = _listed(files, batch)
         lines.append("Changed files:")
-        lines += [_file_line(f) for f in listed]
+        lines += [_file_line(f, batch) for f in listed]
         if len(files) > len(listed):
             lines.append(f"- and {len(files) - len(listed)} more")
-        shown: list[str] = []
-        for diff_file in _digest_files(files, batch):
-            if skip_reason(diff_file) is not None:
-                continue
-            rendered = render_file_diff(diff_file)
-            if len(rendered) > DIGEST_FILE_MAX_CHARS or used + len(rendered) > max_chars:
-                continue
-            used += len(rendered)
-            shown.append(rendered)
-        if shown:
-            lines.append(
-                "Diffs, dependency files first:"
-                if batch
-                else "Diffs of the files most likely to be seen by other services:"
-            )
-            lines += shown
     return "\n".join(lines)

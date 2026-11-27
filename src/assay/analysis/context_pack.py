@@ -24,8 +24,14 @@ from assay.review.checklists import (
     render_project_rules,
 )
 
-WHOLE_FILE_MAX_LINES = 400
-WINDOW_LINES = 30
+# Surrounding code: a short file is shown whole; a longer one as windows around its hunks,
+# each from the start of the function or class the hunk is in (git's hunk header names it),
+# when that is near, else a few lines before. Whole files made up almost half of every pack,
+# while the diff already carries three lines of context around each change.
+WHOLE_FILE_MAX_LINES = 80
+WINDOW_LINES = 10
+ENCLOSING_MAX_LINES = 80
+_SECTION_MATCH_CHARS = 60
 
 ReadFile = Callable[[str], bytes | None]
 
@@ -133,16 +139,43 @@ def render_file_diff(diff_file: DiffFile) -> str:
     return "\n".join(lines)
 
 
-def _windows(diff_file: DiffFile, total: int) -> list[tuple[int, int]]:
+def _normal(text: str) -> str:
+    return " ".join(text.split())
+
+
+def _enclosing_start(file_lines: list[str], before: int, section: str) -> int | None:
+    """The line, at most ENCLOSING_MAX_LINES above `before`, that opens the function or class
+    git named in the hunk header; None when it is not found there."""
+    wanted = _normal(section)[:_SECTION_MATCH_CHARS]
+    if not wanted:
+        return None
+    for number in range(before - 1, max(0, before - 1 - ENCLOSING_MAX_LINES), -1):
+        line = _normal(file_lines[number - 1])
+        if line and line[:_SECTION_MATCH_CHARS] == wanted:
+            return number
+    return None
+
+
+def _windows(diff_file: DiffFile, file_lines: list[str]) -> list[tuple[int, int]]:
+    total = len(file_lines)
     spans: list[tuple[int, int]] = []
     for hunk in diff_file.hunks:
         start = max(1, hunk.new_start - WINDOW_LINES)
+        enclosing = _enclosing_start(file_lines, hunk.new_start, hunk.section)
+        if enclosing is not None:
+            start = min(start, enclosing)
         end = min(total, hunk.new_start + max(hunk.new_lines, 1) - 1 + WINDOW_LINES)
         if spans and start <= spans[-1][1] + 1:
             spans[-1] = (spans[-1][0], max(spans[-1][1], end))
         else:
             spans.append((start, end))
     return spans
+
+
+def shows_surrounding(diff_file: DiffFile) -> bool:
+    """Whether the pack shows code around the file's changes: not for a deleted file, and not
+    for an added one, whose diff already holds every line of it."""
+    return diff_file.status not in (FileStatus.DELETED, FileStatus.ADDED) and bool(diff_file.hunks)
 
 
 def render_surrounding(diff_file: DiffFile, content: bytes) -> str | None:
@@ -156,7 +189,7 @@ def render_surrounding(diff_file: DiffFile, content: bytes) -> str | None:
     total = len(file_lines)
     if total == 0:
         return None
-    spans = [(1, total)] if total <= WHOLE_FILE_MAX_LINES else _windows(diff_file, total)
+    spans = [(1, total)] if total <= WHOLE_FILE_MAX_LINES else _windows(diff_file, file_lines)
     out = [f"### {diff_file.path} at head ({total} lines)"]
     for index, (start, end) in enumerate(spans):
         if index or start > 1:
@@ -273,7 +306,7 @@ def build_context_pack(
     read_head_file: ReadFile,
     extras: PackExtras | None = None,
     *,
-    max_chars: int = 400_000,
+    max_chars: int = 160_000,
     review_only: frozenset[str] | None = None,
     group: PackGroup | None = None,
 ) -> ContextPack:
@@ -312,7 +345,7 @@ def build_context_pack(
 
     surrounding: list[str] = []
     for diff_file in included:
-        if diff_file.status is FileStatus.DELETED or not diff_file.hunks:
+        if not shows_surrounding(diff_file):
             continue
         content = read_head_file(diff_file.path)
         rendered_context = render_surrounding(diff_file, content) if content is not None else None
