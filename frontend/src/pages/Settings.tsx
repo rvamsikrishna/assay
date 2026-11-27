@@ -404,6 +404,25 @@ export function RepoSettings({ repoId, version }: { repoId: number; version: num
         </p>
       </section>
       <section>
+        <h3>Test files</h3>
+        <label>
+          <input
+            type="checkbox"
+            checked={data.test_files}
+            onChange={(e) => {
+              contextApi.setTestFiles(repoId, e.target.checked).then(repo.reload, (err: unknown) => {
+                setStatus(errorMessage(err));
+              });
+            }}
+          />{" "}
+          Review test and spec files
+        </label>
+        <p className="muted small">
+          Off by default to save tokens: test and spec files are listed with the PR's files, but their code is not sent
+          to the reviewers. Applies from the next analysis.
+        </p>
+      </section>
+      <section>
         <h3>Notes for this repository</h3>
         <NotesEditor notes={data.notes} repoId={repoId} onChanged={repo.reload} />
       </section>

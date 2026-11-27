@@ -226,6 +226,8 @@ export const contextApi = {
   setStrictness: (id: number, strictness: string) => request<unknown>("PUT", `/api/repos/${id}`, { strictness }),
   setChecklists: (id: number, checklists: boolean) => request<unknown>("PUT", `/api/repos/${id}`, { checklists }),
   setEffort: (id: number, effort: string) => request<unknown>("PUT", `/api/repos/${id}`, { effort }),
+  setTestFiles: (id: number, testFiles: boolean) =>
+    request<unknown>("PUT", `/api/repos/${id}`, { test_files: testFiles }),
   workspaceNotes: () => request<Note[]>("GET", "/api/notes"),
   addNote: (repoId: number | null, text: string, origin: "written" | "chat" = "written") =>
     request<Note>("POST", "/api/notes", { repo_id: repoId, text, origin }),

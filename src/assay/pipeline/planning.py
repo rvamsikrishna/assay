@@ -29,7 +29,7 @@ from assay.pipeline.common import (
     PipelineError,
     SnapshotView,
     context_pack_for,
-    load_snapshot_view,
+    load_run_view,
     run_effort,
 )
 from assay.pipeline.grouping import ReviewGroup, ensure_groups
@@ -85,7 +85,7 @@ def stage_plan(services: Services, run_id: int) -> None:
             raise PipelineError(f"analysis run {run_id} not found")
         if run.snapshot_id is None:
             raise PipelineError("run has no snapshot; ingest did not finish")
-        view = load_snapshot_view(session, run.snapshot_id)
+        view = load_run_view(session, run)
         level = run_effort(session, services, run)
         running = [str(s.get("slug")) for s in run.config.get("selection", []) if s.get("run")]
         incremental = IncrementalPlan.from_json(run.config.get("incremental"))

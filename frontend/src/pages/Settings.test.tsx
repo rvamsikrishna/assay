@@ -21,6 +21,7 @@ const REPO: RepoDetail = {
     { ...LEVEL, name: "relaxed", label: "Relaxed", description: "Medium and above.", min_severity: "medium" },
   ],
   checklists: true,
+  test_files: false,
   effort: "medium",
   effort_levels: [
     { name: "low", label: "Low", description: "One pass per reviewer, no plan." },
@@ -132,6 +133,17 @@ describe("Settings", () => {
     expect(box).toBeChecked();
     await user.click(box);
     expect(set).toHaveBeenCalledWith(7, false);
+  });
+
+  it("turns reviewing test files on for the repository", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(contextApi, "repo").mockResolvedValue(REPO);
+    const set = vi.spyOn(contextApi, "setTestFiles").mockResolvedValue({});
+    render(<RepoSettings repoId={7} version={0} />);
+    const box = await screen.findByRole("checkbox", { name: "Review test and spec files" });
+    expect(box).not.toBeChecked();
+    await user.click(box);
+    expect(set).toHaveBeenCalledWith(7, true);
   });
 
   it("sets the review effort for the repository", async () => {

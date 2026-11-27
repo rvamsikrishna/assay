@@ -975,6 +975,7 @@ export interface RepoDetail {
   strictness: StrictnessLevel["name"];
   strictness_levels: StrictnessLevel[];
   checklists: boolean;
+  test_files: boolean;
   effort: EffortLevel["name"];
   effort_levels: EffortLevel[];
   notes: Note[];

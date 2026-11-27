@@ -34,7 +34,7 @@ from assay.pipeline.common import (
     PipelineError,
     SnapshotView,
     context_pack_for,
-    load_snapshot_view,
+    load_run_view,
     local_mirror,
 )
 from assay.pipeline.incremental import reused_baseline
@@ -214,7 +214,7 @@ def stage_diagram(services: Services, run_id: int) -> None:
         run = session.get(AnalysisRun, run_id)
         if run is None or run.snapshot_id is None:
             raise PipelineError(f"analysis run {run_id} has no snapshot")
-        view = load_snapshot_view(session, run.snapshot_id)
+        view = load_run_view(session, run)
         baseline_id = reused_baseline(run.config)
         earlier = (
             session.scalar(select(Diagram).where(Diagram.run_id == baseline_id))

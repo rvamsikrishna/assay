@@ -57,6 +57,7 @@ from assay.pipeline.common import (
     PipelineError,
     SnapshotView,
     context_pack_for,
+    load_run_view,
     load_snapshot_view,
     local_mirror,
     run_effort,
@@ -366,7 +367,7 @@ def stage_triage(services: Services, run_id: int) -> None:
         run = _get_run(session, run_id)
         if run.snapshot_id is None:
             raise PipelineError("run has no snapshot; ingest did not finish")
-        view = load_snapshot_view(session, run.snapshot_id)
+        view = load_run_view(session, run)
         signals = _signals(session, run.snapshot_id)
         agents = load_agents(session)
         pr = session.get(PullRequest, run.pr_id)
@@ -516,7 +517,7 @@ def stage_review(services: Services, run_id: int) -> None:
         run = _get_run(session, run_id)
         if run.snapshot_id is None:
             raise PipelineError("run has no snapshot; ingest did not finish")
-        view = load_snapshot_view(session, run.snapshot_id)
+        view = load_run_view(session, run)
         signals = _signals(session, run.snapshot_id)
         plan = [Selection.from_json(s) for s in run.config.get("selection", [])]
         rows = {

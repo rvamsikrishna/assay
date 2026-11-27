@@ -237,6 +237,31 @@ def save_checklists_enabled(session: Session, repo_id: int, enabled: bool) -> bo
     return enabled
 
 
+TEST_FILES_KEY: Final = "test_files"
+
+
+def reviews_test_files(session: Session, repo_id: int) -> bool:
+    """Whether reviews of this repository read test and spec files; off unless turned on.
+    Off, they are still listed with the PR's files, so reviewers know tests were changed."""
+    row = session.get(AppSetting, TEST_FILES_KEY)
+    on = row.value.get("on_repos", []) if row is not None else []
+    return isinstance(on, list) and repo_id in on
+
+
+def save_reviews_test_files(session: Session, repo_id: int, reviewed: bool) -> bool:
+    row = session.get(AppSetting, TEST_FILES_KEY)
+    current = row.value.get("on_repos", []) if row is not None else []
+    on = sorted({int(r) for r in current if isinstance(r, int)} - {repo_id})
+    if reviewed:
+        on = sorted([*on, repo_id])
+    if row is None:
+        session.add(AppSetting(key=TEST_FILES_KEY, value={"on_repos": on}))
+    else:
+        row.value = {**row.value, "on_repos": on}
+    session.flush()
+    return reviewed
+
+
 EFFORT_KEY: Final = "review_effort"
 EFFORT_LEVELS: Final = ("low", "medium", "high")
 

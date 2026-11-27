@@ -264,6 +264,8 @@ def _queue(services: Services, pr: BenchPr) -> tuple[int, int, dict[str, Any]]:
             **run.config,
             "pin": {"base_sha": pr.base_sha, "head_sha": pr.head_sha},
             "approved": True,
+            # The dataset's labels cover test files too, and earlier bench runs read them.
+            "review_tests": True,
         }
         session.flush()
         jobs = session.scalars(

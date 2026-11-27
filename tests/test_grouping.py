@@ -18,7 +18,7 @@ from assay.analysis.context_pack import (
     reduces_coverage,
     render_file_diff,
 )
-from assay.app_settings import save_review_effort, save_spending
+from assay.app_settings import save_review_effort, save_reviews_test_files, save_spending
 from assay.db.engine import session_scope
 from assay.db.models import (
     AgentRun,
@@ -370,7 +370,12 @@ MIXED_BUDGET = 3000
 
 
 def _harness(tmp_path: Path, budget: int = RULES_BUDGET, **scenario: Any) -> Harness:
-    return Harness(tmp_path, Scenario(head_files=BIG_PR, max_context_chars=budget, **scenario))
+    """The large PR, with its test files reviewed: grouping keeps tests with their sources."""
+    h = Harness(tmp_path, Scenario(head_files=BIG_PR, max_context_chars=budget, **scenario))
+    with session_scope(h.sessions) as session:
+        repo_id = get_or_create_pr(session, h.services, parse_pr_ref(h.url)).repo_id
+        save_reviews_test_files(session, repo_id, True)
+    return h
 
 
 def _queue(h: Harness, **config: Any) -> int:

@@ -79,6 +79,9 @@ class DiffFile:
     # line (pure renames, mode-only changes) or for diffs stored before they were recorded.
     old_blob: str | None = None
     new_blob: str | None = None
+    # Why a run leaves this file out of review although it could read it (a test file, when
+    # the repository's reviews skip them). Set when a run loads its files; never stored.
+    excluded: str | None = field(default=None, compare=False)
 
     @property
     def path(self) -> str:

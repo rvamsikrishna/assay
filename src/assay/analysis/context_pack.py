@@ -103,6 +103,8 @@ def skip_reason(diff_file: DiffFile) -> str | None:
         return "secret-bearing path; content never sent"
     if diff_file.binary:
         return "binary"
+    if diff_file.excluded is not None:
+        return diff_file.excluded
     return generated_reason(diff_file.path)
 
 

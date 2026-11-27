@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -17,6 +17,7 @@ from assay.analysis.context_pack import (
     build_context_pack,
 )
 from assay.analysis.conventions import read_conventions
+from assay.analysis.paths import is_test_path
 from assay.app_settings import checklists_enabled, review_effort
 from assay.db.models import AnalysisRun, KnowledgeNote, PrSnapshot, PullRequest, Repo, RunStatus
 from assay.git.diff_parse import DiffFile, DiffSide
@@ -103,6 +104,24 @@ def load_snapshot_view(session: Session, snapshot_id: int) -> SnapshotView:
         linked_issues_problem=snapshot.signals.get("linked_issues_problem"),
         use_checklists=checklists_enabled(session, repo.id),
     )
+
+
+TEST_FILE_SKIPPED = "test file; this repository's reviews leave test files out"
+
+
+def load_run_view(session: Session, run: AnalysisRun) -> SnapshotView:
+    """The run's snapshot as the run reviews it: with test and spec files left out when the
+    run was queued with the repository's reviews skipping them (`review_tests`). Runs from
+    before the setting existed reviewed them."""
+    if run.snapshot_id is None:
+        raise PipelineError("run has no snapshot; ingest did not finish")
+    view = load_snapshot_view(session, run.snapshot_id)
+    if run.config.get("review_tests", True):
+        return view
+    files = [
+        replace(f, excluded=TEST_FILE_SKIPPED) if is_test_path(f.path) else f for f in view.files
+    ]
+    return replace(view, files=files)
 
 
 def local_mirror(services: Services, view: SnapshotView) -> Mirror:

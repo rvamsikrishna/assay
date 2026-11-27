@@ -21,8 +21,10 @@ from assay.app_settings import (
     SettingsError,
     checklists_enabled,
     review_effort,
+    reviews_test_files,
     save_checklists_enabled,
     save_review_effort,
+    save_reviews_test_files,
 )
 from assay.chat.conversation import ChatError, ask
 from assay.db.engine import session_scope
@@ -728,6 +730,7 @@ class RepoBody(BaseModel):
     strictness: str | None = None
     checklists: bool | None = None
     effort: str | None = None
+    test_files: bool | None = None
 
 
 class NewNoteBody(BaseModel):
@@ -789,6 +792,7 @@ def repo_detail(repo_id: int, session: SessionDep, services: ServicesDep) -> dic
         "strictness": strictness(repo.strictness).name,
         "strictness_levels": [level.to_json() for level in LEVELS.values()],
         "checklists": checklists_enabled(session, repo.id),
+        "test_files": reviews_test_files(session, repo.id),
         "effort": review_effort(session, repo.id, services.settings.default_repo_effort),
         "effort_levels": [level.to_json() for level in EFFORT_PRESETS.values()],
         "notes": [_note_view(n) for n in notes],
@@ -808,6 +812,8 @@ def update_repo(
         repo.instructions = body.instructions
     if body.checklists is not None:
         save_checklists_enabled(session, repo.id, body.checklists)
+    if body.test_files is not None:
+        save_reviews_test_files(session, repo.id, body.test_files)
     if body.effort is not None:
         try:
             save_review_effort(session, repo.id, body.effort)
@@ -820,6 +826,7 @@ def update_repo(
         "instructions": repo.instructions,
         "strictness": strictness(repo.strictness).name,
         "checklists": checklists_enabled(session, repo.id),
+        "test_files": reviews_test_files(session, repo.id),
         "effort": review_effort(session, repo.id, services.settings.default_repo_effort),
     }
 

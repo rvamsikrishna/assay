@@ -22,7 +22,7 @@ from assay.analysis.context_pack import reduces_coverage
 from assay.analysis.risk import risk_score
 from assay.analysis.secret_scan import mask_secrets
 from assay.analysis.signals import compute_signals
-from assay.app_settings import review_effort, spending
+from assay.app_settings import review_effort, reviews_test_files, spending
 from assay.db.engine import session_scope
 from assay.db.models import (
     AgentRun,
@@ -60,6 +60,7 @@ from assay.pipeline.common import (
     PipelineError,
     SnapshotView,
     context_pack_for,
+    load_run_view,
     load_snapshot_view,
     local_mirror,
     mirror_seed,
@@ -186,6 +187,8 @@ def queue_analysis(
             "effort": settings.review_effort,
             "review_effort": review_effort(session, pr.repo_id, settings.default_repo_effort),
             "mode": LINKED_MODE if cross_check else "full" if full else "incremental",
+            # Read once, so turning the setting over does not change a run under way.
+            "review_tests": reviews_test_files(session, pr.repo_id),
         },
     )
     session.add(run)
@@ -237,7 +240,7 @@ def _waits_for_approval(services: Services, run_id: int) -> bool:
         if run.config.get("approved") or run.snapshot_id is None:
             return False
         ask_above = run.config.get("ask_above")
-        view = load_snapshot_view(session, run.snapshot_id)
+        view = load_run_view(session, run)
         pr = session.get(PullRequest, run.pr_id)
         overrides = dict(pr.agent_overrides) if pr is not None else {}
         snapshot = session.get(PrSnapshot, run.snapshot_id)
@@ -484,7 +487,6 @@ def order_walkthrough(
 
 def stage_explain(services: Services, run_id: int) -> None:
     """Never fails the run: without an explanation the review is still complete."""
-    snapshot_id = _snapshot_id(services, run_id)
     if _keep_explanation(services, run_id):
         return
     if over_cap(services, run_id):
@@ -493,7 +495,7 @@ def stage_explain(services: Services, run_id: int) -> None:
             session.add(Explanation(run_id=run_id, error=f"skipped: {OVER_CAP}"))
         return
     with session_scope(services.sessions) as session:
-        view = load_snapshot_view(session, snapshot_id)
+        view = load_run_view(session, _get_run(session, run_id))
     pack = context_pack_for(services, view)
     request = LlmRequest(
         purpose="explain",
