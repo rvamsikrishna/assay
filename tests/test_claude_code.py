@@ -30,16 +30,19 @@ from assay.llm.claude_code import (
     ClaudeCodeCall,
     ClaudeCodeError,
     ClaudeCodeResult,
+    UsageLimitError,
     parse_output,
 )
 from assay.llm.claude_code import Runner as ClaudeCodeRunner
 from assay.llm.gateway import (
     CLAUDE_CODE_SOURCE,
+    USAGE_LIMIT_HOLD_SECONDS,
     LlmError,
     LlmGateway,
     LlmRequest,
     SystemBlock,
     ToolTask,
+    claude_code_prompt,
 )
 from assay.llm.tool_server import ToolServer, mcp_tools
 from assay.pipeline.analysis import get_or_create_pr, queue_analysis, run_analysis
@@ -201,6 +204,39 @@ class TestRunning:
         with pytest.raises(ClaudeCodeError, match=message):
             _fake(tmp_path)(ClaudeCodeCall(model="m", system="s", prompt="p"))
 
+    def test_a_usage_limit_is_its_own_error(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("FAKE_CLAUDE_MODE", "error")
+        with pytest.raises(UsageLimitError, match="usage limit reached"):
+            _fake(tmp_path)(ClaudeCodeCall(model="m", system="s", prompt="p"))
+
+    def test_the_start_of_the_answer_is_reported(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("FAKE_CLAUDE_STRUCTURED", json.dumps({"ok": True}))
+        started: list[int] = []
+        result = _fake(tmp_path)(
+            ClaudeCodeCall(
+                model="m",
+                system="s",
+                prompt="p",
+                schema=SCHEMA,
+                on_start=lambda: started.append(1),
+            )
+        )
+        assert started == [1]
+        assert "--include-partial-messages" in _recorded(tmp_path)["args"]
+        # The streamed pieces are not kept: only the finished events are.
+        assert all(e.get("type") != "stream_event" for e in result.events)
+        assert result.structured == {"ok": True}
+
+    def test_a_large_prompt(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setenv("FAKE_CLAUDE_STRUCTURED", json.dumps({"ok": True}))
+        prompt = "x" * 3_000_000
+        _fake(tmp_path)(ClaudeCodeCall(model="m", system="s", prompt=prompt, schema=SCHEMA))
+        assert _recorded(tmp_path)["prompt"] == prompt
+
     def test_timeout(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setenv("FAKE_CLAUDE_MODE", "sleep")
         with pytest.raises(ClaudeCodeError, match="did not finish within 1s"):
@@ -326,6 +362,8 @@ class FakeRunner:
         self.calls.append(call)
         if isinstance(self.result, Exception):
             raise self.result
+        if call.on_start is not None:
+            call.on_start()
         return self.result
 
 
@@ -371,6 +409,47 @@ class TestGateway:
     def test_api_is_the_default(self, tmp_path: Path) -> None:
         h = Harness(tmp_path)
         assert not h.services.llm.uses_claude_code()
+
+    def test_the_cached_pack_is_the_whole_system_prompt(self, tmp_path: Path) -> None:
+        h = Harness(tmp_path)
+        runner = FakeRunner(_cc_result())
+        blocks = [SystemBlock("pack", cache=True), SystemBlock("plan"), SystemBlock("agent")]
+        _gateway(h, runner).complete_json(_request(system=blocks, user="task"))
+        sent = runner.calls[0]
+        # Agents that share the pack send the same system prompt, so they share its cache.
+        assert sent.system == "pack"
+        assert sent.prompt == "plan\n\nagent\n\ntask"
+
+    def test_without_a_cached_block_everything_stays_in_the_system_prompt(self) -> None:
+        system, prompt = claude_code_prompt([SystemBlock("a"), SystemBlock("b")], "q")
+        assert (system, prompt) == ("a\n\nb", "q")
+        system, prompt = claude_code_prompt([SystemBlock("a", cache=True)], "q")
+        assert (system, prompt) == ("a", "q")
+
+    def test_after_a_usage_limit_calls_wait(self, tmp_path: Path) -> None:
+        h = Harness(tmp_path)
+        now = [100.0]
+        runner = FakeRunner(UsageLimitError("Claude Code failed (HTTP 429): limit hit"))
+        gateway = LlmGateway(
+            h.anthropic.client(),
+            h.sessions,
+            source=lambda: CLAUDE_CODE_SOURCE,
+            claude_code=runner,
+            clock=lambda: now[0],
+        )
+        with pytest.raises(LlmError, match="limit hit"):
+            gateway.complete_json(_request())
+        # Held back: refused at once, without starting Claude Code or logging a call.
+        with pytest.raises(LlmError, match="limit hit; not tried again yet"):
+            gateway.complete_json(_request())
+        assert len(runner.calls) == 1
+        with h.sessions() as session:
+            assert len(session.scalars(select(LlmCall)).all()) == 1
+        # Once the hold is over, the next call tries again.
+        now[0] += USAGE_LIMIT_HOLD_SECONDS
+        runner.result = _cc_result()
+        assert gateway.complete_json(_request()).data == {"ok": True}
+        assert len(runner.calls) == 2
 
     def test_a_structured_call_is_logged_as_claude_code(self, tmp_path: Path) -> None:
         h = Harness(tmp_path)
@@ -480,8 +559,10 @@ class HarnessRunner:
                     structured=None, text=f"Read {len(content)} chars; see `api.py:6`."
                 )
             return _cc_result(structured=self.h.verify_decision(claim), model=call.model)
+        # The agent's own instructions lead the prompt (gateway.claude_code_prompt); the
+        # harness finds an agent's role in the system blocks after the first.
         body = {
-            "system": [{"text": call.system}, {"text": call.system}],
+            "system": [{"text": call.system}, {"text": call.prompt}],
             "messages": [{"role": "user", "content": call.prompt}],
             "output_config": {"format": {"type": "json_schema", "schema": call.schema}},
         }

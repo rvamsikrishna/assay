@@ -68,6 +68,12 @@ def main() -> int:
         return 0
 
     events: list[dict[str, Any]] = [{"type": "system", "subtype": "init"}]
+    if "--include-partial-messages" in args:
+        # The answer as it streams, as `--include-partial-messages` prints it.
+        events += [
+            {"type": "stream_event", "event": {"type": "message_start", "message": {}}},
+            {"type": "stream_event", "event": {"type": "content_block_delta", "index": 0}},
+        ]
     answer = "plain answer"
     if record["mcp"]:
         server = next(iter(record["mcp"]["mcpServers"].values()))

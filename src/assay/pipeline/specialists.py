@@ -63,13 +63,26 @@ from assay.pipeline.common import (
 )
 from assay.pipeline.feature_context import (
     BATCH,
+    LINKED_MODE,
     group_for,
     kind_of,
     linked_basis,
     pending_siblings,
 )
-from assay.pipeline.grouping import FULL_GROUPS_KEY, GROUPS_KEY, ReviewGroup, ensure_groups
-from assay.pipeline.incremental import Carry, IncrementalPlan, carry_for, earlier_results
+from assay.pipeline.grouping import (
+    FULL_GROUPS_KEY,
+    GROUPS_KEY,
+    RESUME_GROUPS_KEY,
+    ReviewGroup,
+    ensure_groups,
+)
+from assay.pipeline.incremental import (
+    Carry,
+    EarlierResult,
+    IncrementalPlan,
+    carry_for,
+    earlier_results,
+)
 from assay.pipeline.planning import plan_text
 from assay.pipeline.progress import add_activity, notify, requeue, start_agent, with_line
 from assay.pragent import PR_AGENT_SLUG
@@ -522,29 +535,24 @@ def stage_review(services: Services, run_id: int) -> None:
         }
         incremental = IncrementalPlan.from_json(run.config.get("incremental"))
         earlier = earlier_results(session, incremental.baseline_run_id) if incremental else {}
+        cross_check = run.config.get("mode") == LINKED_MODE
         level = run_effort(session, services, run)
         review_plan = plan_text(run.config)
     if not todo:
         return
 
-    def builds_on_earlier(selection: Selection) -> Carry | None:
-        result = earlier.get(selection.slug)
-        if incremental is None or result is None or selection.slug == CONTRACT_SLUG:
-            return None
-        return carry_for(result, incremental) if result.version == selection.version else None
-
-    carries = {s.slug: builds_on_earlier(s) for s, _agent in todo}
-    # Built locally from the mirror, without a model call; the scoped one only on re-analysis.
-    full_pack = context_pack_for(services, view)
-    scoped_pack = (
-        context_pack_for(services, view, incremental.review_only) if incremental else full_pack
+    basis = _Basis.of(
+        services, view, incremental, earlier, [s for s, _a in todo], cross_check=cross_check
     )
     mirror = local_mirror(services, view)
     full_jobs: list[_AgentJob] = []
     scoped_jobs: list[_AgentJob] = []
+    resume_jobs: list[_AgentJob] = []
     for selection, agent in todo:
-        carry = carries[selection.slug]
-        pack = full_pack if carry is None else scoped_pack
+        carry = basis.carries.get(selection.slug)
+        result = basis.usable[selection.slug]
+        resumes = result is not None and not result.complete and basis.resumes
+        pack = basis.full_pack if carry is None else basis.pack(resumes=resumes)
         if agent is None:
             _record(services, run_id, selection, None, pack, error="the agent no longer exists")
         elif carry is None:
@@ -564,12 +572,13 @@ def stage_review(services: Services, run_id: int) -> None:
             _record_carried(services, run_id, selection, agent, pack, carry)
         else:
             extra = extra_context_for(services, agent, mirror, view, signals)
+            what = "changed or not yet reviewed" if resumes else "changed"
             reason = (
-                f"{selection.reason}; re-checked {len(pack.files_included)} changed file(s), "
+                f"{selection.reason}; re-checked {len(pack.files_included)} {what} file(s), "
                 f"kept results for {len(carry.files)} unchanged"
             )
             scoped = dataclasses.replace(selection, reason=reason)
-            scoped_jobs.append(
+            (resume_jobs if resumes else scoped_jobs).append(
                 _AgentJob(
                     scoped,
                     agent,
@@ -586,14 +595,100 @@ def stage_review(services: Services, run_id: int) -> None:
     # run's groups are of the files it reviews. On a re-analysis, agents that review the whole
     # PR again get groups of their own.
     full_batch, scoped_batch = _batches(services, run_id, view, incremental, full_jobs, scoped_jobs)
-    _record_context(services, run_id, full_pack, [full_batch, scoped_batch])
+    resume_batch = basis.resume_batch(services, run_id, view, resume_jobs)
+    _record_context(services, run_id, basis.full_pack, [full_batch, scoped_batch, resume_batch])
     tally = _Tally()
     # One group per pack, so each group's first agent writes the cache the others read.
     try:
-        _run_jobs(services, run_id, full_jobs, full_pack, full_batch, tally)
-        _run_jobs(services, run_id, scoped_jobs, scoped_pack, scoped_batch, tally)
+        _run_jobs(services, run_id, full_jobs, basis.full_pack, full_batch, tally)
+        _run_jobs(services, run_id, scoped_jobs, basis.scoped_pack, scoped_batch, tally)
+        _run_jobs(services, run_id, resume_jobs, basis.resume_pack, resume_batch, tally)
     finally:
         tally.save(services, run_id)
+
+
+@dataclass(frozen=True)
+class _Basis:
+    """What the agents of a run build on: their carried earlier results, and the packs for
+    agents reviewing the whole PR, the changed files, or the changed files plus the files they
+    never got to last time (`resume`)."""
+
+    usable: dict[str, EarlierResult | None]
+    carries: dict[str, Carry]
+    resume: frozenset[str]
+    full_pack: ContextPack
+    scoped_pack: ContextPack
+    resume_pack: ContextPack
+
+    @classmethod
+    def of(
+        cls,
+        services: Services,
+        view: SnapshotView,
+        incremental: IncrementalPlan | None,
+        earlier: dict[str, EarlierResult],
+        selections: list[Selection],
+        *,
+        cross_check: bool,
+    ) -> _Basis:
+        usable = {s.slug: _usable_earlier(earlier, s, incremental) for s in selections}
+        changed = incremental.review_only if incremental is not None else frozenset[str]()
+        # A cross-check on the same diff reviews nothing again: partial results stay as they are.
+        as_is = cross_check and not changed
+        reviewable = [f.path for f in reviewable_files(view.files)]
+        resume = _resume_scope(changed, usable, reviewable, as_is)
+        carries = {
+            slug: carry_for(result, changed if result.complete else resume, as_is=as_is)
+            for slug, result in usable.items()
+            if result is not None
+        }
+        # Built locally from the mirror, without a model call; the scoped one only on re-analysis.
+        full_pack = context_pack_for(services, view)
+        scoped_pack = context_pack_for(services, view, changed) if incremental else full_pack
+        resume_pack = context_pack_for(services, view, resume) if resume != changed else scoped_pack
+        return cls(usable, carries, resume, full_pack, scoped_pack, resume_pack)
+
+    @property
+    def resumes(self) -> bool:
+        """Whether some files are left over from last time, beyond the changed ones."""
+        return self.resume_pack is not self.scoped_pack
+
+    def pack(self, *, resumes: bool) -> ContextPack:
+        """The pack an agent building on an earlier result reviews."""
+        return self.resume_pack if resumes else self.scoped_pack
+
+    def resume_batch(
+        self, services: Services, run_id: int, view: SnapshotView, jobs: list[_AgentJob]
+    ) -> _Groups | None:
+        """The groups of the resumed files, for a large PR."""
+        if not _reviews(jobs):
+            return None
+        return _batch(services, run_id, view, self.resume, RESUME_GROUPS_KEY, plans=False)
+
+
+def _usable_earlier(
+    earlier: dict[str, EarlierResult], selection: Selection, incremental: IncrementalPlan | None
+) -> EarlierResult | None:
+    """The agent's earlier result this run can build on: same prompt version, not the contract
+    agent (its input is the other PRs), and only on a re-analysis or cross-check."""
+    result = earlier.get(selection.slug)
+    if incremental is None or result is None or selection.slug == CONTRACT_SLUG:
+        return None
+    return result if result.version == selection.version else None
+
+
+def _resume_scope(
+    changed: frozenset[str],
+    usable: dict[str, EarlierResult | None],
+    reviewable: list[str],
+    as_is: bool,
+) -> frozenset[str]:
+    """The files agents that stopped part-way last time review: the changed files and every
+    file one of them never got to. A cross-check (`as_is`) resumes nothing."""
+    if as_is:
+        return changed
+    missing = {p for r in usable.values() if r is not None for p in r.missing(reviewable)}
+    return changed | missing
 
 
 def _run_jobs(
@@ -751,18 +846,25 @@ def _record_carried(
     pack: ContextPack,
     carry: Carry,
 ) -> None:
-    """No reviewable file changed for this agent: keep its earlier result without a call."""
+    """No reviewable file changed for this agent: keep its earlier result without a call. A
+    partial result stays partial, with the files it did not review and why."""
     output = ReviewOutput(categories_checked=list(carry.categories_checked or []))
+    reason = f"{selection.reason}; nothing it reviews changed, results kept"
+    status, error = AgentRunStatus.DONE, None
+    if carry.partial is not None:
+        reason += "; the files it did not get to last time are still not reviewed"
+        status, error = AgentRunStatus.PARTIAL, carry.partial.error
+        skipped = {item["path"]: item["reason"] for item in carry.partial.files_skipped}
+        pack = dataclasses.replace(pack, files_skipped={**pack.files_skipped, **skipped})
     _record(
         services,
         run_id,
-        dataclasses.replace(
-            selection, reason=f"{selection.reason}; nothing it reviews changed, results kept"
-        ),
+        dataclasses.replace(selection, reason=reason),
         agent,
         pack,
         output=output,
-        status=AgentRunStatus.DONE,
+        status=status,
+        error=error,
         carried=carry,
     )
 

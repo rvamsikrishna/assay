@@ -12,6 +12,9 @@ as a plain model call, isolated from the user's own Claude Code setup:
 
 Output is streamed JSON; the final `result` event carries the structured output, the usage and
 Claude Code's own cost estimate (for a subscription, a measure of usage rather than a bill).
+A caller can ask to hear when the model's answer starts (`on_start`): from then on its prompt is
+in the cache, so calls that share the system prompt can start and read it instead of each
+writing it again.
 """
 
 from __future__ import annotations
@@ -20,6 +23,8 @@ import json
 import os
 import secrets
 import subprocess
+import tempfile
+import threading
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -29,10 +34,17 @@ from typing import Any, Final
 _KEY_VARIABLES: Final = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN")
 DEFAULT_TIMEOUT_SECONDS: Final = 900.0
 _ERROR_CHARS: Final = 1000
+_TOO_MANY_REQUESTS: Final = 429
+# How much of an event line to look at for its type: the type comes first in Claude Code's events.
+_EVENT_HEAD_CHARS: Final = 120
 
 
 class ClaudeCodeError(Exception):
     pass
+
+
+class UsageLimitError(ClaudeCodeError):
+    """Claude said no for now (HTTP 429): the plan's usage limit, or too many requests."""
 
 
 @dataclass(frozen=True)
@@ -47,6 +59,8 @@ class ClaudeCodeCall:
     # An MCP server for the app's own tools ({"name": ..., "url": ...}), and the tools allowed.
     mcp: dict[str, str] | None = None
     allowed_tools: tuple[str, ...] = ()
+    # Called once when the model's answer starts streaming, when the prompt is cached.
+    on_start: Callable[[], None] | None = field(default=None, compare=False)
 
 
 @dataclass(frozen=True)
@@ -106,6 +120,9 @@ class ClaudeCode:
             args += ["--mcp-config", str(mcp_file)]
         if call.allowed_tools:
             args += ["--allowedTools", ",".join(call.allowed_tools)]
+        if call.on_start is not None:
+            # Streams the answer's events, so the start of the answer can be seen.
+            args.append("--include-partial-messages")
         return args
 
     def environment(self) -> dict[str, str]:
@@ -123,30 +140,96 @@ class ClaudeCode:
             config = {"mcpServers": {call.mcp["name"]: {"type": "http", "url": call.mcp["url"]}}}
             mcp_file.write_text(json.dumps(config), encoding="utf-8")
         try:
-            completed = subprocess.run(  # noqa: S603 - a fixed command; no shell
-                self.arguments(call, system_file, mcp_file),
-                input=call.prompt,
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                env=self.environment(),
-                cwd=self.work_dir,
-                timeout=self.timeout,
-                check=False,
+            stdout, returncode, stderr = self._run(
+                self.arguments(call, system_file, mcp_file), call.prompt, call.on_start
             )
-        except FileNotFoundError as exc:
-            raise ClaudeCodeError(
-                "Claude Code is not installed or not on PATH; install it and sign in with "
-                "`claude`, or switch the model source back to an Anthropic API key"
-            ) from exc
-        except subprocess.TimeoutExpired as exc:
-            raise ClaudeCodeError(f"Claude Code did not finish within {self.timeout:.0f}s") from exc
         finally:
             system_file.unlink(missing_ok=True)
             if mcp_file is not None:
                 mcp_file.unlink(missing_ok=True)
-        return parse_output(completed.stdout, completed.returncode, completed.stderr, call.model)
+        return parse_output(stdout, returncode, stderr, call.model)
+
+    def _run(
+        self, args: list[str], prompt: str, on_start: Callable[[], None] | None
+    ) -> tuple[str, int, str]:
+        """Run Claude Code, reading its events as they come. Returns stdout, the exit code
+        and stderr. stderr goes to a file so a chatty run cannot fill a pipe and stall."""
+        with tempfile.TemporaryFile() as errors:
+            try:
+                process = subprocess.Popen(  # noqa: S603 - a fixed command; no shell
+                    args,
+                    stdin=subprocess.PIPE,
+                    stdout=subprocess.PIPE,
+                    stderr=errors,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    env=self.environment(),
+                    cwd=self.work_dir,
+                )
+            except FileNotFoundError as exc:
+                raise ClaudeCodeError(
+                    "Claude Code is not installed or not on PATH; install it and sign in with "
+                    "`claude`, or switch the model source back to an Anthropic API key"
+                ) from exc
+            timed_out = threading.Event()
+
+            def stop() -> None:
+                timed_out.set()
+                process.kill()
+
+            lines: list[str] = []
+            # The context manager closes the pipes and waits for the process.
+            with process:
+                timer = threading.Timer(self.timeout, stop)
+                timer.start()
+                writer = threading.Thread(target=_write_prompt, args=(process, prompt), daemon=True)
+                writer.start()
+                started = False
+                try:
+                    for line in process.stdout or ():
+                        if not started and on_start is not None and _answer_started(line):
+                            started = True
+                            on_start()
+                        if not _is_stream_event(line):
+                            lines.append(line)
+                    returncode = process.wait()
+                finally:
+                    timer.cancel()
+                    writer.join(timeout=5)
+            if timed_out.is_set():
+                raise ClaudeCodeError(f"Claude Code did not finish within {self.timeout:.0f}s")
+            errors.seek(0)
+            stderr = errors.read().decode("utf-8", errors="replace")
+        return "".join(lines), returncode, stderr
+
+
+def _write_prompt(process: subprocess.Popen[str], prompt: str) -> None:
+    """The prompt goes in on stdin, from a thread so a large one cannot block reading stdout."""
+    if process.stdin is None:  # pragma: no cover - set by stdin=PIPE
+        return
+    try:
+        process.stdin.write(prompt)
+        process.stdin.close()
+    except (BrokenPipeError, OSError):
+        # The process ended early; its exit code and output say why.
+        pass
+
+
+def _is_stream_event(line: str) -> bool:
+    """A partial-message event: the answer as it streams. Only the finished events are kept."""
+    return '"stream_event"' in line[:_EVENT_HEAD_CHARS]
+
+
+def _answer_started(line: str) -> bool:
+    if not _is_stream_event(line):
+        return False
+    try:
+        event = json.loads(line)
+    except json.JSONDecodeError:
+        return False
+    inner = event.get("event") if isinstance(event, dict) else None
+    return isinstance(inner, dict) and inner.get("type") == "message_start"
 
 
 def parse_output(stdout: str, returncode: int, stderr: str, model: str) -> ClaudeCodeResult:
@@ -170,7 +253,8 @@ def parse_output(stdout: str, returncode: int, stderr: str, model: str) -> Claud
         detail = str(final.get("result") or final.get("subtype") or "unknown error")
         status = final.get("api_error_status")
         prefix = f"Claude Code failed (HTTP {status})" if status else "Claude Code failed"
-        raise ClaudeCodeError(f"{prefix}: {detail[:_ERROR_CHARS]}")
+        error = UsageLimitError if status == _TOO_MANY_REQUESTS else ClaudeCodeError
+        raise error(f"{prefix}: {detail[:_ERROR_CHARS]}")
     usage = final.get("usage") or {}
     structured = final.get("structured_output")
     return ClaudeCodeResult(

@@ -51,6 +51,8 @@ MODEL_MIN_FILES = 4
 GROUPS_KEY = "groups"
 GROUPING_KEY = "grouping"
 FULL_GROUPS_KEY = "groups_full"
+# And the groups of the files agents that stopped part-way last time review again.
+RESUME_GROUPS_KEY = "groups_resume"
 _LABEL_MAX = 80
 _LABEL_PLACES = 3
 _TEST_DIRS = frozenset({"test", "tests", "__tests__", "spec", "specs", "testing"})

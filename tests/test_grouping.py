@@ -50,7 +50,7 @@ from assay.pipeline.planning import PLAN_KEY, plan_text
 from assay.pipeline.specialists import across_groups
 from assay.review.verdict import compute_verdict
 from assay.web.views import live_agents, run_view
-from tests.harness import Harness, Scenario, agent_slug
+from tests.harness import NUMBER, Harness, Scenario, agent_slug
 from tests.llm_fake import Reply
 
 PR = PrDescription("Big change", "Many files.", "dev", "main", "feature", "acme/shop")
@@ -787,3 +787,93 @@ class TestGroupOutcomes:
         )
         maintainability = _rows(h, run_id)["maintainability"]
         assert sorted(maintainability.files_examined) == REVIEWABLE
+
+
+# --- partial results in later runs ----------------------------------------------------------
+
+
+def _shown(request: dict[str, Any]) -> set[str]:
+    """The files whose diff a review request showed."""
+    pack = request["system"][0]["text"]
+    start = pack.index("<diff>" + chr(10) + "Columns:")
+    diff = pack[start : pack.index("</diff>", start)]
+    return {
+        line[4:].split(" (", 1)[0]
+        for line in diff.splitlines()
+        if line.startswith("### ") and " (" in line
+    }
+
+
+def _fail_group_two(h: Harness, monkeypatch: pytest.MonkeyPatch, slug: str) -> None:
+    normal = h.agent_reply
+
+    def reply(body: dict[str, Any]) -> Reply:
+        if agent_slug(body) == slug and "This is group 2 of" in body["system"][0]["text"]:
+            return Reply.error(400, "invalid_request_error")
+        return normal(body)
+
+    monkeypatch.setattr(h, "agent_reply", reply)
+
+
+class TestPartialResultsLater:
+    def test_a_cross_check_keeps_a_partial_result_as_it_is(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        h = _harness(tmp_path)
+        _fail_group_two(h, monkeypatch, "correctness")
+        first = _analyse(h)
+        monkeypatch.undo()
+        groups = [ReviewGroup.from_json(g) for g in _run(h, first).config[GROUPS_KEY]]
+        before = len(h.anthropic.requests)
+        with session_scope(h.sessions) as session:
+            pr = get_or_create_pr(session, h.services, parse_pr_ref(h.url))
+            second = queue_analysis(session, h.services, pr, cross_check=True).id
+        run_analysis(h.services, second)
+
+        # The diff is the same, so nothing is reviewed again: not the groups that failed either.
+        assert _reviews(h, before) == []
+        correctness = _rows(h, second)["correctness"]
+        assert correctness.status is AgentRunStatus.PARTIAL
+        assert correctness.carried_from_run_id == first
+        assert correctness.error is not None
+        assert correctness.error.startswith("group 2 failed: ")
+        skipped = {s["path"]: s["reason"] for s in correctness.files_skipped}
+        for path in groups[1].files:
+            assert skipped[path] == "its review group failed"
+        assert "still not reviewed" in correctness.selection_reason
+        assert _rows(h, second)["security"].status is AgentRunStatus.DONE
+
+    def test_a_re_analysis_resumes_only_what_was_not_reviewed(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        h = _harness(tmp_path)
+        _fail_group_two(h, monkeypatch, "correctness")
+        first = _analyse(h)
+        monkeypatch.undo()
+        groups = [ReviewGroup.from_json(g) for g in _run(h, first).config[GROUPS_KEY]]
+        missed = set(groups[1].files)
+        others = sorted(p for i, g in enumerate(groups) if i != 1 for p in g.files)
+        changed = next(p for p in others if p in BIG_PR and p not in missed)
+        h.remote.checkout("feature")
+        h.remote.write(changed, BIG_PR[changed] + "\n# more\n")
+        sha = h.remote.commit("follow-up")
+        h.remote.checkout("main")
+        h.remote.git("update-ref", f"refs/pull/{NUMBER}/head", sha)
+        h.pull.head_sha = sha
+        before = len(h.anthropic.requests)
+        second = _analyse(h)
+
+        shown: dict[str, set[str]] = {}
+        for request in _reviews(h, before):
+            slug = agent_slug(request)
+            assert slug is not None
+            shown.setdefault(slug, set()).update(_shown(request))
+        # The agent that stopped part-way reviews the change and the files it never got to;
+        # the agents that finished review only the change.
+        assert shown["correctness"] == {changed} | missed
+        assert shown["security"] == {changed}
+        correctness = _rows(h, second)["correctness"]
+        assert correctness.status is AgentRunStatus.DONE
+        assert correctness.carried_from_run_id == first
+        assert set(correctness.files_examined) == set(REVIEWABLE)
+        assert "changed or not yet reviewed" in correctness.selection_reason

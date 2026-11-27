@@ -25,7 +25,12 @@ from sqlalchemy.orm import Session, sessionmaker
 from assay.analysis.secret_scan import mask_secrets
 from assay.db.engine import session_scope
 from assay.db.models import LlmCall
-from assay.llm.claude_code import ClaudeCodeCall, ClaudeCodeError, ClaudeCodeResult
+from assay.llm.claude_code import (
+    ClaudeCodeCall,
+    ClaudeCodeError,
+    ClaudeCodeResult,
+    UsageLimitError,
+)
 from assay.llm.claude_code import Runner as ClaudeCodeRunner
 from assay.llm.json_repair import repair_object
 from assay.llm.pricing import cost_usd
@@ -45,6 +50,9 @@ API_SOURCE = "api"
 CLAUDE_CODE_SOURCE = "claude_code"
 # Claude Code runs are whole processes on the user's plan: fewer at once than API calls.
 DEFAULT_CLAUDE_CODE_PARALLEL = 3
+# After Claude Code reports the usage limit, calls fail at once for this long instead of each
+# starting Claude Code only to be refused; the first call after it finds out whether it reset.
+USAGE_LIMIT_HOLD_SECONDS = 300.0
 
 
 class LlmError(Exception):
@@ -191,6 +199,24 @@ def _system(blocks: list[SystemBlock]) -> list[dict[str, Any]]:
     return system
 
 
+def claude_code_prompt(blocks: list[SystemBlock], user: str) -> tuple[str, str]:
+    """The system prompt and the prompt for a Claude Code run, masked.
+
+    Claude Code caches the system prompt as one piece, so a cache entry is reused only by a
+    call whose whole system prompt is the same. The system prompt is therefore the blocks up
+    to the last one marked for caching (the shared pack); the blocks after it (an agent's own
+    instructions, say) go at the start of the prompt, so calls that share the pack share its
+    cache entry. With no block marked, everything stays in the system prompt.
+    """
+    cut = max((i + 1 for i, block in enumerate(blocks) if block.cache), default=len(blocks))
+    system = "\n\n".join(mask_secrets(block.text) for block in blocks[:cut])
+    rest = [mask_secrets(block.text) for block in blocks[cut:]]
+    prompt = mask_secrets(user)
+    if rest:
+        prompt = "\n\n".join([*rest, prompt])
+    return system, prompt
+
+
 def _mask_user_content(content: Any) -> Any:  # noqa: ANN401 - API message content
     """Mask text a user message carries: the question and tool results.
 
@@ -304,6 +330,9 @@ class LlmGateway:
         self._claude_code_slots = threading.BoundedSemaphore(
             max(1, min(max_concurrent, claude_code_parallel))
         )
+        # The usage-limit refusal last seen and when (USAGE_LIMIT_HOLD_SECONDS).
+        self._limit_lock = threading.Lock()
+        self._limited: tuple[float, str] | None = None
 
     def uses_claude_code(self) -> bool:
         """Whether requests go through the user's Claude Code rather than the API."""
@@ -425,11 +454,17 @@ class LlmGateway:
         """One Claude Code run under its own concurrency cap, logged either way."""
         if self._claude_code is None:
             raise LlmError("Claude Code is not set up in this app")
+        held = self._usage_limit_held()
+        if held is not None:
+            raise LlmError(f"{meta.purpose}: {held}; not tried again yet")
         started = self._clock()
         with self._claude_code_slots:
             try:
                 result = self._claude_code(call)
             except ClaudeCodeError as exc:
+                if isinstance(exc, UsageLimitError):
+                    with self._limit_lock:
+                        self._limited = (self._clock(), str(exc))
                 self._log(
                     meta,
                     meta.model,
@@ -460,16 +495,27 @@ class LlmGateway:
         )
         return result, call_id
 
+    def _usage_limit_held(self) -> str | None:
+        """The usage-limit refusal, while calls are held back after it; None otherwise."""
+        with self._limit_lock:
+            if self._limited is None:
+                return None
+            seen, message = self._limited
+            if self._clock() - seen >= USAGE_LIMIT_HOLD_SECONDS:
+                self._limited = None
+                return None
+            return message
+
     def _claude_code_json(self, request: LlmRequest, meta: _CallMeta) -> LlmResult:
-        if request.on_stream_start is not None:
-            # No stream to wait for: Claude Code caches on its own, so siblings may start now.
-            request.on_stream_start()
+        system, prompt = claude_code_prompt(request.system, request.user)
         call = ClaudeCodeCall(
             model=request.model,
-            system="\n\n".join(mask_secrets(block.text) for block in request.system),
-            prompt=mask_secrets(request.user),
+            system=system,
+            prompt=prompt,
             schema=request.schema,
             effort=request.effort,
+            # Siblings wait for this answer to start: by then the shared system prompt is cached.
+            on_start=request.on_stream_start,
         )
         result, call_id = self._run_claude_code(call, meta)
         usage = Usage(
@@ -511,11 +557,12 @@ class LlmGateway:
         Tool output is masked by the tools themselves (chat.tools), as with the API.
         """
         meta = _CallMeta(task.purpose, task.model, task.run_id, task.agent_run_id)
+        system, prompt = claude_code_prompt(task.system, task.prompt)
         with ToolServer(task.tools, run_tool) as server:
             call = ClaudeCodeCall(
                 model=task.model,
-                system="\n\n".join(mask_secrets(block.text) for block in task.system),
-                prompt=mask_secrets(task.prompt),
+                system=system,
+                prompt=prompt,
                 schema=task.schema,
                 effort=task.effort,
                 # Room for the tool rounds, plus the structured answer.

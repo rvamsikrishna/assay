@@ -7,6 +7,10 @@ that run's results; only the others are reviewed again:
 - an agent that finished cleanly at the same prompt version reviews just the changed files,
   and its earlier raw findings in the other files are carried into this run;
 - if no reviewable file changed, it is not called at all and everything is carried;
+- an agent that finished only part of the PR last time (the spending cap or the usage limit
+  stopped some of its groups) keeps what it did review and reviews the changed files plus the
+  files it never got to, instead of the whole PR again; a cross-check, which only asks the
+  contract agent to compare the PRs again, carries such a result as it is, gaps and all;
 - any other agent (new, edited, failed last time, or the contract agent, whose input is the
   other PRs in the change set) runs on the whole PR as usual.
 
@@ -16,7 +20,7 @@ line numbers follow the new head.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from sqlalchemy import select
@@ -126,7 +130,8 @@ def reused_baseline(config: dict[str, Any]) -> int | None:
 
 @dataclass(frozen=True)
 class EarlierResult:
-    """An agent's clean result in the baseline run, to build on."""
+    """An agent's result in the baseline run, to build on: clean, or partial (`complete` is
+    False), when the files it did not review are left out of `files_examined`."""
 
     agent_run_id: int
     run_id: int
@@ -134,6 +139,17 @@ class EarlierResult:
     files_examined: list[str]
     categories_checked: list[str] | None
     payloads: list[dict[str, Any]]
+    complete: bool = True
+    # Why a partial result is partial, and the files it did not review with the reasons.
+    error: str | None = None
+    files_skipped: list[dict[str, str]] = field(default_factory=list)
+
+    def missing(self, reviewable: list[str]) -> list[str]:
+        """Reviewable files this result never reviewed (none for a clean result)."""
+        if self.complete:
+            return []
+        examined = set(self.files_examined)
+        return [path for path in reviewable if path not in examined]
 
 
 @dataclass(frozen=True)
@@ -144,17 +160,19 @@ class Carry:
     payloads: list[dict[str, Any]]
     files: list[str]
     categories_checked: list[str] | None = None
+    # A partial earlier result kept as it is (a cross-check): its status, reason and gaps.
+    partial: EarlierResult | None = None
 
 
 def earlier_results(session: Session, baseline_run_id: int) -> dict[str, EarlierResult]:
-    """Agents that finished cleanly in the baseline run, by slug, with their raw findings.
-
-    Partial, failed, refused and skipped runs are left out: their agents review the whole PR.
+    """Agents that finished in the baseline run, cleanly or in part, by slug, with their raw
+    findings. Failed, refused and skipped runs are left out: their agents review the whole PR.
     """
     results: dict[str, EarlierResult] = {}
     for agent_run in session.scalars(
         select(AgentRun).where(
-            AgentRun.run_id == baseline_run_id, AgentRun.status == AgentRunStatus.DONE
+            AgentRun.run_id == baseline_run_id,
+            AgentRun.status.in_([AgentRunStatus.DONE, AgentRunStatus.PARTIAL]),
         )
     ):
         payloads = list(
@@ -175,6 +193,9 @@ def earlier_results(session: Session, baseline_run_id: int) -> dict[str, Earlier
                 else None
             ),
             payloads=payloads,
+            complete=agent_run.status is AgentRunStatus.DONE,
+            error=agent_run.error,
+            files_skipped=[dict(item) for item in agent_run.files_skipped or []],
         )
     return results
 
@@ -186,11 +207,13 @@ def carried_payloads(
     return [p for p in payloads if str(p.get("path", "")) not in changed]
 
 
-def carry_for(earlier: EarlierResult, plan: IncrementalPlan) -> Carry:
-    changed = plan.review_only
+def carry_for(earlier: EarlierResult, review: frozenset[str], *, as_is: bool = False) -> Carry:
+    """What an agent keeps when it reviews `review` again. `as_is` keeps a partial result
+    whole, with its gaps, for a run that reviews nothing again (a cross-check)."""
     return Carry(
         run_id=earlier.run_id,
-        payloads=carried_payloads(earlier.payloads, changed),
-        files=[f for f in earlier.files_examined if f not in changed],
+        payloads=carried_payloads(earlier.payloads, review),
+        files=[f for f in earlier.files_examined if f not in review],
         categories_checked=earlier.categories_checked,
+        partial=earlier if as_is and not earlier.complete else None,
     )
