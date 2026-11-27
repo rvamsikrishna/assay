@@ -95,9 +95,12 @@ from assay.review.agents import (
     rule_reason,
 )
 from assay.review.categories import CATEGORIES
-from assay.review.effort import rounds_for
+from assay.review.effort import preset, rounds_for
 from assay.review.prompts import (
     AGENT_FRAME,
+    COMBINED_FOCUS,
+    COMBINED_FRAME,
+    COMBINED_OTHERS,
     REVIEW_TASK,
     ROUND_TWO_TASK,
     SHARED_PREAMBLE,
@@ -114,6 +117,7 @@ from assay.review.schema import (
     TriageOutput,
     parse_items,
 )
+from assay.review.strictness import reviewer_note, strictness
 from assay.secrets import SecretError
 from assay.services import Services
 
@@ -121,6 +125,13 @@ from assay.services import Services
 # cache it writes. After this they start anyway and pay for their own cache write.
 FIRST_STREAM_WAIT_SECONDS = 90.0
 CONTRACT_SLUG = CONTRACT_SPEC.slug
+# The call that asks several agents at once (review.effort): not an agent of its own; its
+# findings go back to the agents it asked, by heading.
+COMBINED_SLUG = "combined"
+# Most findings one call reports: the answer is the most expensive part of a call, and most
+# reviews' findings were low or nits that were never used.
+MAX_FINDINGS = 8
+COMBINED_MAX_FINDINGS = 12
 LINKED_DIFF_MAX_CHARS = 150_000
 _TRIAGE_FILES_MAX = 300
 _TRIAGE_DESCRIPTION_MAX = 3000
@@ -461,6 +472,10 @@ class _AgentJob:
     # Rounds at the run's review effort (review.effort), and the run's plan, if any.
     rounds: int = 1
     plan: str | None = None
+    # What this repository's reviews leave out (review.strictness.reviewer_note).
+    limits: str | None = None
+    # A combined job (COMBINED_SLUG): the agents it asks at once, each with its own row.
+    members: tuple[_AgentJob, ...] = ()
 
 
 def database_context(mirror: Mirror, view: SnapshotView, signals: dict[str, Any]) -> str | None:
@@ -506,11 +521,189 @@ def database_context(mirror: Mirror, view: SnapshotView, signals: dict[str, Any]
     )
 
 
+def _headings(categories: tuple[str, ...]) -> str:
+    return ", ".join(f"{slug} ({CATEGORIES.get(slug, slug)})" for slug in categories)
+
+
 def agent_system(agent: AgentConfig) -> str:
-    headings = ", ".join(f"{slug} ({CATEGORIES.get(slug, slug)})" for slug in agent.categories)
+    if agent.slug == COMBINED_SLUG:
+        return agent.prompt  # written whole by combined_job
     return AGENT_FRAME.format(
-        name=agent.name, slug=agent.slug, prompt=agent.prompt.strip(), categories=headings
+        name=agent.name,
+        slug=agent.slug,
+        prompt=agent.prompt.strip(),
+        categories=_headings(agent.categories),
+        max_findings=MAX_FINDINGS,
     )
+
+
+def combined_system(agents: list[AgentConfig]) -> str:
+    """The instructions of one call that asks these agents at once."""
+    focuses = "\n\n".join(
+        COMBINED_FOCUS.format(
+            name=a.name, slug=a.slug, categories=", ".join(a.categories), prompt=a.prompt.strip()
+        )
+        for a in agents
+    )
+    categories = tuple(dict.fromkeys(c for a in agents for c in a.categories))
+    asked = {a.slug for a in agents}
+    others = "" if set(REQUIRED_SLUGS) <= asked else COMBINED_OTHERS
+    return COMBINED_FRAME.format(
+        focuses=focuses,
+        categories=_headings(categories),
+        others=others,
+        max_findings=COMBINED_MAX_FINDINGS,
+    )
+
+
+def joins_combined(agent: AgentConfig, combine: str) -> bool:
+    """Whether the agent is asked in the combined call at this review effort. Agents with
+    inputs of their own (the database schema, the other PRs) or that are not a reviewer of
+    this app (PR-Agent) are always asked on their own."""
+    if combine == "none" or agent.extra_context or agent.slug in (CONTRACT_SLUG, PR_AGENT_SLUG):
+        return False
+    return combine == "all" or not agent.required_by_code
+
+
+def combine_mode(services: Services, level: str) -> str:
+    """Which agents are asked together at this review effort (review.effort.Preset.combine);
+    none when combining is turned off (Settings.combine_reviewers)."""
+    return preset(level).combine if services.settings.combine_reviewers else "none"
+
+
+def review_calls(services: Services, level: str, agents: list[AgentConfig]) -> int:
+    """How many reviewer calls these agents make at this review effort: one each, except the
+    agents asked together, which make one between them."""
+    combine = combine_mode(services, level)
+    together = sum(1 for agent in agents if joins_combined(agent, combine))
+    return len(agents) - together + (1 if together > 1 else together)
+
+
+def combine_jobs(services: Services, jobs: list[_AgentJob], level: str) -> list[_AgentJob]:
+    """The jobs with the agents this review effort asks together replaced by one combined
+    job. Fewer than two such agents are asked on their own, as before."""
+    combine = combine_mode(services, level)
+    members = [job for job in jobs if joins_combined(job.agent, combine)]
+    if len(members) < 2:
+        return jobs
+    rest = [job for job in jobs if job not in members]
+    return [*rest, combined_job(services, members)]
+
+
+def combined_job(services: Services, members: list[_AgentJob]) -> _AgentJob:
+    agents = [job.agent for job in members]
+    first = members[0]
+    names = ", ".join(a.slug for a in agents)
+    agent = AgentConfig(
+        slug=COMBINED_SLUG,
+        name="Combined",
+        when_relevant="",
+        categories=tuple(dict.fromkeys(c for a in agents for c in a.categories)),
+        always_run=False,
+        rules=(),
+        extra_context=(),
+        enabled=True,
+        model_override=services.model("combined"),
+        version=0,
+        prompt=combined_system(agents),
+    )
+    selection = Selection(
+        COMBINED_SLUG,
+        0,
+        True,
+        any(job.selection.required for job in members),
+        "rule",
+        f"asked together: {names}",
+    )
+    return _AgentJob(
+        selection,
+        agent,
+        None,
+        first.view,
+        agent_run_id=first.agent_run_id,
+        rounds=max(job.rounds for job in members),
+        plan=first.plan,
+        limits=first.limits,
+        members=tuple(members),
+    )
+
+
+def _owners(members: tuple[_AgentJob, ...]) -> dict[str, str]:
+    """Which member a finding under each heading belongs to: the most specific agent that
+    covers the heading (fewest headings), then the first."""
+    owner: dict[str, str] = {}
+    for job in sorted(members, key=lambda j: len(j.agent.categories)):
+        for category in job.agent.categories:
+            owner.setdefault(category, job.agent.slug)
+    return owner
+
+
+def _record_job(  # noqa: PLR0913 - one job's result, as _record takes it
+    services: Services,
+    run_id: int,
+    job: _AgentJob,
+    pack: ContextPack,
+    *,
+    selection: Selection | None = None,
+    output: ReviewOutput | None = None,
+    status: AgentRunStatus = AgentRunStatus.FAILED,
+    error: str | None = None,
+    call_id: int | None = None,
+    cost: float = 0.0,
+) -> None:
+    """Write a job's result: an agent's own, or a combined job's, shared out to the agents
+    it asked, each finding to the agent whose heading it falls under."""
+    if not job.members:
+        _record(
+            services,
+            run_id,
+            selection or job.selection,
+            job.agent,
+            pack,
+            output=output,
+            status=status,
+            error=error,
+            call_id=call_id,
+            cost=cost,
+            carried=job.carry,
+        )
+        return
+    owner = _owners(job.members)
+    first = job.members[0].agent.slug
+    for index, member in enumerate(job.members):
+        slug = member.agent.slug
+        part = None
+        if output is not None:
+            findings = [
+                f for f in output.findings if owner.get(str(f.get("category")), first) == slug
+            ]
+            checked = [c for c in member.agent.categories if c in output.categories_checked]
+            part = output.model_copy(update={"findings": findings, "categories_checked": checked})
+        others = ", ".join(m.agent.slug for m in job.members if m is not member)
+        # A selection given for the job (not run: the cap) says why for every agent it asked.
+        reason = selection.reason if selection is not None else member.selection.reason
+        _record(
+            services,
+            run_id,
+            dataclasses.replace(member.selection, reason=f"{reason}; asked together with {others}"),
+            member.agent,
+            pack,
+            output=part,
+            status=status,
+            error=error,
+            # The call is one: linked to the first agent, its cost shared out.
+            call_id=call_id if index == 0 else None,
+            cost=cost / len(job.members),
+            carried=member.carry,
+        )
+
+
+def _start_members(services: Services, job: _AgentJob) -> None:
+    """Show the agents a combined job asks as running; the first one's row logs the call."""
+    lead = job.members[0].agent.slug if job.members else ""
+    for member in job.members[1:]:
+        if member.agent_run_id is not None:
+            start_agent(services, member.agent_run_id, f"asked together with {lead}")
 
 
 def stage_review(services: Services, run_id: int) -> None:
@@ -538,7 +731,7 @@ def stage_review(services: Services, run_id: int) -> None:
         incremental = IncrementalPlan.from_json(run.config.get("incremental"))
         earlier = earlier_results(session, incremental.baseline_run_id) if incremental else {}
         cross_check = run.config.get("mode") == LINKED_MODE
-        level = run_effort(session, services, run)
+        level, limits = _review_settings(session, services, run)
         review_plan = plan_text(run.config)
     if not todo:
         return
@@ -568,6 +761,7 @@ def stage_review(services: Services, run_id: int) -> None:
                     agent_run_id=row_ids[selection.slug],
                     rounds=rounds_for(level, agent.slug),
                     plan=review_plan,
+                    limits=limits,
                 )
             )
         elif not pack.files_included:
@@ -590,6 +784,7 @@ def stage_review(services: Services, run_id: int) -> None:
                     row_ids[scoped.slug],
                     rounds=rounds_for(level, agent.slug),
                     plan=review_plan,
+                    limits=limits,
                 )
             )
 
@@ -600,13 +795,21 @@ def stage_review(services: Services, run_id: int) -> None:
     resume_batch = basis.resume_batch(services, run_id, view, resume_jobs)
     _record_context(services, run_id, basis.full_pack, [full_batch, scoped_batch, resume_batch])
     tally = _Tally()
-    # One group per pack, so each group's first agent writes the cache the others read.
+    # One group per pack, so each group's first agent writes the cache the others read. The
+    # agents this review effort asks together become one combined job per pack.
     try:
-        _run_jobs(services, run_id, full_jobs, basis.full_pack, full_batch, tally)
-        _run_jobs(services, run_id, scoped_jobs, basis.scoped_pack, scoped_batch, tally)
-        _run_jobs(services, run_id, resume_jobs, basis.resume_pack, resume_batch, tally)
+        _run_jobs(services, run_id, full_jobs, basis.full_pack, full_batch, tally, level)
+        _run_jobs(services, run_id, scoped_jobs, basis.scoped_pack, scoped_batch, tally, level)
+        _run_jobs(services, run_id, resume_jobs, basis.resume_pack, resume_batch, tally, level)
     finally:
         tally.save(services, run_id)
+
+
+def _review_settings(session: Session, services: Services, run: AnalysisRun) -> tuple[str, str]:
+    """The run's review effort, and what its repository's reviews leave out."""
+    pr = session.get(PullRequest, run.pr_id)
+    level = strictness(pr.repo.strictness if pr is not None else None)
+    return run_effort(session, services, run), reviewer_note(level)
 
 
 @dataclass(frozen=True)
@@ -700,10 +903,13 @@ def _run_jobs(
     pack: ContextPack,
     batch: _Groups | None,
     tally: _Tally,
+    level: str,
 ) -> None:
-    """Agents on one pack in parallel, or, for a large PR, group by group."""
+    """Agents on one pack in parallel, or, for a large PR, group by group. The agents this
+    review effort (`level`) asks together run as one combined job."""
     if not jobs:
         return
+    jobs = combine_jobs(services, jobs, level)
     if batch is None:
         run_in_parallel(
             [partial(_run_agent, services, run_id, job, pack, tally=tally) for job in jobs]
@@ -904,6 +1110,7 @@ def agent_request(  # noqa: PLR0913 - one request, built from many parts
     purpose: str | None = None,
     plan: str | None = None,
     raised: list[dict[str, Any]] | None = None,
+    limits: str | None = None,
 ) -> LlmRequest:
     """What an agent is sent: the cached shared pack, the run's plan (the same for every
     agent), its own prompt, and any extra context. `raised` makes it a later round: the
@@ -912,6 +1119,8 @@ def agent_request(  # noqa: PLR0913 - one request, built from many parts
     if plan:
         system.append(SystemBlock(plan))
     system.append(SystemBlock(agent_system(agent)))
+    if limits:
+        system.append(SystemBlock(limits))
     if extra:
         system.append(SystemBlock(extra))
     user = REVIEW_TASK
@@ -1076,15 +1285,7 @@ def _run_agent(
     if over_cap(services, run_id):
         on_start()
         selection = dataclasses.replace(job.selection, reason=f"not run: {OVER_CAP}")
-        _record(
-            services,
-            run_id,
-            selection,
-            agent,
-            pack,
-            status=AgentRunStatus.SKIPPED,
-            carried=job.carry,
-        )
+        _record_job(services, run_id, job, pack, selection=selection, status=AgentRunStatus.SKIPPED)
         return
     if agent.slug == PR_AGENT_SLUG:
         on_start()  # it shares no cache, so the others need not wait for it
@@ -1093,24 +1294,23 @@ def _run_agent(
     row_id = job.agent_run_id
     if row_id is not None:
         start_agent(services, row_id, "waiting for the model")
+    _start_members(services, job)
     outcome = _review_once(services, run_id, job, pack, on_start)
     if tally is not None:
         tally.count(agent.slug, repaired=outcome.repaired, added=outcome.added)
     status = outcome.status
     if status is AgentRunStatus.DONE and (outcome.cut_off or not pack.complete):
         status = AgentRunStatus.PARTIAL
-    _record(
+    _record_job(
         services,
         run_id,
-        job.selection,
-        agent,
+        job,
         pack,
         output=outcome.output,
         status=status,
         error=outcome.error,
         call_id=outcome.call_id,
         cost=outcome.cost,
-        carried=job.carry,
     )
 
 
@@ -1217,6 +1417,7 @@ def _run_grouped(
                 if earlier
                 else f"reviewing in {total} groups",
             )
+        _start_members(services, job)
     tasks = list(alongside)
     for index, (group, pack) in enumerate(zip(batch.groups, batch.packs, strict=True)):
         todo = [job for job in jobs if index not in results[job.selection.slug]]
@@ -1408,20 +1609,19 @@ def _finish_grouped(
     if combined.per_group:
         findings = across_groups(combined.per_group)
         output = ReviewOutput(findings=findings, categories_checked=combined.checked)
-    selection = job.selection
+    selection = None
     if status is AgentRunStatus.SKIPPED:
-        selection = dataclasses.replace(selection, reason=f"not run: {OVER_CAP}")
-    _record(
+        selection = dataclasses.replace(job.selection, reason=f"not run: {OVER_CAP}")
+    _record_job(
         services,
         run_id,
-        selection,
-        job.agent,
+        job,
         ContextPack(text="", files_included=examined, files_skipped={**skipped, **gaps}),
+        selection=selection,
         output=output,
         status=status,
         error=combined.error,
         cost=combined.cost,
-        carried=job.carry,
     )
 
 
@@ -1467,6 +1667,7 @@ def _ask_agent(
             purpose=f"review:{job.agent.slug}:round{round_number}" if round_number > 1 else None,
             plan=job.plan,
             raised=raised,
+            limits=job.limits,
         ),
         agent_run_id=job.agent_run_id,
     )

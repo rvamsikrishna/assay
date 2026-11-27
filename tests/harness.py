@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -52,6 +53,8 @@ ALL_CATEGORIES = [
     "maintainability",
 ]
 _AGENT_RE = re.compile(r"\(agent `([a-z0-9-]+)`\)")
+# A combined call (pipeline.specialists.combined_system) names each agent it asks.
+_COMBINED_RE = re.compile(r'<focus reviewer="[^"]*" agent="([a-z0-9-]+)"')
 
 _BASE_FINDING: dict[str, Any] = {
     "why_it_matters": "It matters.",
@@ -380,6 +383,14 @@ def agent_slug(body: dict[str, Any]) -> str | None:
     return None
 
 
+def combined_slugs(body: dict[str, Any]) -> list[str]:
+    """The agents a combined call asks, in order; [] for any other request."""
+    for block in body.get("system", [])[1:]:
+        if found := _COMBINED_RE.findall(block["text"]):
+            return list(found)
+    return []
+
+
 def request_round(body: dict[str, Any]) -> int:
     """1 for an agent's first request, 2 for a later round (review.effort)."""
     content = body["messages"][0]["content"] if body.get("messages") else ""
@@ -428,6 +439,11 @@ class Scenario:
     plan_reply: Reply | None = None
     # The pack budget (Settings.max_context_chars); small values make the PR reviewed in groups.
     max_context_chars: int = 160_000
+    # Agents asked together in one call (Settings.combine_reviewers). Off, so tests see each
+    # agent's own request, unless a test is about the combined call.
+    combine: bool = False
+    # The combined call's answer; otherwise each agent's answer, together.
+    combined_reply: Reply | None = None
     # The small model's grouping of files (pipeline.grouping); by default, one group per folder.
     grouping_reply: Reply | None = None
     # The feature overview (assay.features); by default feature_overview() below.
@@ -473,6 +489,7 @@ class Harness:
             max_concurrent_llm_calls=2,
             default_repo_effort=self.scenario.effort,
             max_context_chars=self.scenario.max_context_chars,
+            combine_reviewers=self.scenario.combine,
         )
         settings.ensure_dirs()
         engine = make_engine(settings.db_path)
@@ -511,14 +528,16 @@ class Harness:
         if "tools" in body:
             return self.chat_reply(body)
         properties = body["output_config"]["format"]["schema"]["properties"]
-        if "findings" in properties:
-            return self.agent_reply(body)
-        if "decisions" in properties:
-            return self.scenario.triage_reply or self.triage(body)
-        if "file_groups" in properties:
-            return self.scenario.grouping_reply or self.grouping(body)
-        if "groups" in properties:
-            return self.scenario.merge_reply or self.merge(body)
+        # A scripted reply for the request's kind, else the default script for it.
+        routes: dict[str, tuple[Reply | None, Callable[[dict[str, Any]], Reply]]] = {
+            "findings": (None, self.agent_reply),
+            "decisions": (self.scenario.triage_reply, self.triage),
+            "file_groups": (self.scenario.grouping_reply, self.grouping),
+            "groups": (self.scenario.merge_reply, self.merge),
+        }
+        for key, (scripted, default) in routes.items():
+            if key in properties:
+                return scripted or default(body)
         if "risks" in properties:
             return self.risks_reply(body, properties)
         if "comments" in properties:
@@ -663,6 +682,9 @@ class Harness:
         return found
 
     def agent_reply(self, body: dict[str, Any]) -> Reply:
+        members = combined_slugs(body)
+        if members:
+            return self.combined_reply(body, members)
         slug = agent_slug(body)
         assert slug is not None, "agent request without an agent role"
         if request_round(body) > 1 and slug in self.scenario.round_two_replies:
@@ -683,6 +705,23 @@ class Harness:
             },
             cache_write=5000 if slug == "security" else 0,
             cache_read=0 if slug == "security" else 5000,
+        )
+
+    def combined_reply(self, body: dict[str, Any], members: list[str]) -> Reply:
+        """A combined call answers as each agent it asks would, in one answer."""
+        if self.scenario.combined_reply is not None:
+            return self.scenario.combined_reply
+        findings: list[dict[str, Any]] = []
+        for slug in members:
+            single = {**body, "system": [body["system"][0], {"text": f"(agent `{slug}`)"}]}
+            answer = json.loads("".join(t for kind, t in self.agent_reply(single).blocks))
+            findings += answer["findings"]
+        return Reply.json(
+            {
+                "findings": findings,
+                "files_examined": ["api.py", "config.py"],
+                "categories_checked": list(ALL_CATEGORIES),
+            }
         )
 
     def triage(self, body: dict[str, Any]) -> Reply:

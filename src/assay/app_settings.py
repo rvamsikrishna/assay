@@ -19,8 +19,9 @@ MODEL_SOURCE_KEY: Final = "model_source"
 MODEL_SOURCES: Final = ("api", "claude_code")
 MODELS_KEY: Final = "models"
 # The model for each role, when the user chose one: small (triage, merging, re-checks,
-# verdict sentences), specialist (agents, explanations, diagrams, chat, drafts) and verifier.
-MODEL_ROLES: Final = ("small", "specialist", "verifier")
+# verdict sentences), specialist (agents, explanations, diagrams, chat, drafts), combined (the
+# call that asks several reviewers at once) and verifier.
+MODEL_ROLES: Final = ("small", "specialist", "combined", "verifier")
 _MODEL_ID: Final = re.compile(r"^claude-[a-z0-9][a-z0-9.-]{1,60}$")
 INTAKE_KEY: Final = "intake"
 INTAKE_STATUS_KEY: Final = "intake_status"

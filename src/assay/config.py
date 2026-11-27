@@ -95,8 +95,14 @@ class Settings:
     port: int = 8765
     max_concurrent_llm_calls: int = 4
     specialist_model: str = DEFAULT_MODELS["specialist"]
+    # The combined call that asks several reviewers at once (review.effort, low and medium).
+    combined_model: str = DEFAULT_MODELS["specialist"]
+    # Off, every agent is asked on its own at any review effort (the bench can compare both).
+    combine_reviewers: bool = True
     small_model: str = DEFAULT_MODELS["triage"]
-    review_effort: str = "high"
+    # How hard each reviewer thinks. Thinking is output, the most expensive part of a call;
+    # high spent far more for the same findings.
+    review_effort: str = "medium"
     review_max_tokens: int = 64000
     # The review effort of a repository whose effort the user has not chosen (review.effort).
     default_repo_effort: str = "medium"

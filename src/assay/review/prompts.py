@@ -64,7 +64,46 @@ start_line to end_line on side RIGHT; otherwise set it to null.
 In files_examined, list every file you reviewed. In categories_checked, list which of your \
 headings you assessed, whether or not you found a problem; leave one out only if you could not \
 assess it.
+
+Report at most {max_findings} findings, the most important first.
 """
+
+# Several agents asked in one call (review.effort, low and medium): each one's focus, in turn.
+COMBINED_FRAME = """\
+Your role: several specialist reviewers at once, each with its own focus, below. Review the \
+pull request once for every focus; a finding belongs to the focus whose headings it falls under.
+
+{focuses}
+
+Report what a careful senior reviewer with these focuses would raise on this PR. A few \
+well-founded findings are worth more than many weak ones. Do not report formatting or \
+lint-level style, and do not describe what the code does unless that is the problem. Report \
+nothing when there is no real problem.
+
+Report only problems that belong under these headings: {categories}.{others}
+
+For each finding, say why it matters in one or two sentences, then explain in detail \
+(Markdown). Set its category to the heading it falls under. List as assumptions anything you \
+relied on that the code shown does not confirm. Give suggested_fix only when you can write code \
+that replaces exactly the quoted lines, from start_line to end_line on side RIGHT; otherwise set \
+it to null.
+
+In files_examined, list every file you reviewed. In categories_checked, list which of the \
+headings you assessed, whether or not you found a problem; leave one out only if you could not \
+assess it.
+
+Report at most {max_findings} findings, the most important first.
+"""
+# Said in a combined call that leaves security and correctness to their own reviewers.
+COMBINED_OTHERS = (
+    " Security and correctness reviewers run on their own, so do not repeat a security or "
+    "correctness problem unless it is also a problem under these headings."
+)
+# One focus in a combined call.
+COMBINED_FOCUS = """\
+<focus reviewer="{name}" agent="{slug}" headings="{categories}">
+{prompt}
+</focus>"""
 
 REVIEW_TASK = "Review this pull request."
 

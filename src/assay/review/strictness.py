@@ -88,6 +88,18 @@ def strictness(name: str | None) -> Strictness:
     return LEVELS.get(name or "", LEVELS[DEFAULT_STRICTNESS])
 
 
+def reviewer_note(level: Strictness) -> str:
+    """What reviewers are told under this level, so they do not write findings it hides."""
+    if level.min_severity.rank > Severity.LOW.rank:
+        return (
+            "This repository's reviews show only findings of medium severity or above: report "
+            "nothing less severe."
+        )
+    if level.min_severity.rank > Severity.NIT.rank:
+        return "This repository's reviews leave nits out: do not report any."
+    return ""
+
+
 def writer_note(level: Strictness) -> str:
     """What the review writer is told about extra remarks under this level."""
     if level.min_severity.rank > Severity.LOW.rank:

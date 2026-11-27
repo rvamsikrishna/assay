@@ -111,7 +111,7 @@ class Services:
     def model(self, role: str) -> str:
         """The model for a role: the user's choice in the app, else the default from settings.
 
-        small, specialist or verifier (app_settings.MODEL_ROLES).
+        small, specialist, combined or verifier (app_settings.MODEL_ROLES).
         """
         with self.sessions() as session:
             chosen = model_choices(session).get(role)

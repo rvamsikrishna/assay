@@ -84,6 +84,7 @@ from assay.pipeline.relocate import (
 from assay.pipeline.specialists import (
     clear_agent_runs,
     plan_selection,
+    review_calls,
     reviewable_files,
     stage_review,
     stage_triage,
@@ -267,7 +268,7 @@ def _waits_for_approval(services: Services, run_id: int) -> bool:
     ]
     guess = estimate(
         len(pack.text),
-        len(slugs),
+        review_calls(services, level, [a for a in agents if a.slug in slugs]),
         specialist_model=services.model("specialist"),
         verifier_model=services.model("verifier"),
         small_model=services.model("small"),

@@ -8,6 +8,7 @@ import type { ModelRole, ModelsView } from "../types";
 const ROLES: readonly (readonly [ModelRole, string, string])[] = [
   ["small", "Small tasks", "Triage, merging findings, re-checks, verdict sentences"],
   ["specialist", "Reviewers", "The specialist agents, explanations, diagrams, chat and drafts"],
+  ["combined", "Combined reviewers", "Reviewers asked together in one call, at low and medium review effort"],
   ["verifier", "Verification", "Checking each finding against the code"],
 ];
 

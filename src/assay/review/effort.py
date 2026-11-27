@@ -8,6 +8,12 @@ Two extras cost more and find more on larger PRs (after alibaba/open-code-review
 - a second round: the reviewer is asked again, with its first-round findings listed as already
   raised, to look only for what it missed. A round that adds nothing ends the rounds. Medium
   gives security and correctness a second round; high gives one to every reviewer.
+
+It also sets how many calls the reviewers make. Each agent asked on its own costs a call with
+the whole pack, a model of its own and its own answer, so at low and medium the agents are
+asked together, in one combined call (pipeline.specialists): low asks every agent at once;
+medium keeps security and correctness on their own and asks the rest together; high asks each
+agent on its own.
 """
 
 from __future__ import annotations
@@ -35,6 +41,8 @@ class Preset:
     description: str
     plan: Literal["never", "large", "always"]
     second_round: Literal["none", "required", "all"]
+    # Which agents are asked together in one call: all, all but the required ones, or none.
+    combine: Literal["all", "optional", "none"]
 
     def to_json(self) -> dict[str, Any]:
         return asdict(self)
@@ -44,24 +52,29 @@ PRESETS: Final = {
     "low": Preset(
         "low",
         "Low",
-        "One pass per reviewer, no plan. The cheapest.",
+        "All reviewers in one call, one pass, no plan. The cheapest.",
         plan="never",
         second_round="none",
+        combine="all",
     ),
     "medium": Preset(
         "medium",
         "Medium",
-        "Security and correctness look a second time for what they missed. Large PRs get a "
-        "short plan of risky spots first.",
+        "Security and correctness each review on their own and look a second time for what "
+        "they missed; the other reviewers share one call. Large PRs get a short plan of risky "
+        "spots first.",
         plan="large",
         second_round="required",
+        combine="optional",
     ),
     "high": Preset(
         "high",
         "High",
-        "Every reviewer looks a second time, and every PR gets a plan first. Costs the most.",
+        "Every reviewer reviews on its own with its own model and looks a second time, and "
+        "every PR gets a plan first. Costs the most.",
         plan="always",
         second_round="all",
+        combine="none",
     ),
 }
 

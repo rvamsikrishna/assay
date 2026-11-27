@@ -606,7 +606,7 @@ export interface NewRule {
   reason: string;
 }
 
-export type ModelRole = "small" | "specialist" | "verifier";
+export type ModelRole = "small" | "specialist" | "combined" | "verifier";
 
 /** The model for each role (GET /api/settings/models). */
 export interface ModelsView {

@@ -177,7 +177,10 @@ def _add_model_options(parser: argparse.ArgumentParser) -> None:
         action="append",
         default=[],
         metavar="ROLE=MODEL",
-        help="a model per role (small, specialist, verifier), such as verifier=claude-sonnet-5-5",
+        help=(
+            "a model per role (small, specialist, combined, verifier), "
+            "such as verifier=claude-sonnet-5-5"
+        ),
     )
 
 

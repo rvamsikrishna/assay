@@ -10,6 +10,7 @@ const VIEW: ModelsView = {
   roles: {
     small: { model: "claude-haiku-5-5", default: "claude-haiku-5-5", chosen: false },
     specialist: { model: "claude-sonnet-5-5", default: "claude-sonnet-5-5", chosen: false },
+    combined: { model: "claude-sonnet-5-5", default: "claude-sonnet-5-5", chosen: false },
     verifier: { model: "claude-sonnet-5-5", default: "claude-opus-5-5", chosen: true },
   },
   suggestions: ["claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5"],
@@ -31,7 +32,12 @@ describe("ModelsForm", () => {
     await user.selectOptions(screen.getByLabelText("Reviewers model"), "__other");
     await user.type(screen.getByLabelText("Reviewers model ID"), "claude-opus-5");
     await user.click(screen.getByRole("button", { name: "Save models" }));
-    expect(save).toHaveBeenCalledWith({ small: null, specialist: "claude-opus-5", verifier: null });
+    expect(save).toHaveBeenCalledWith({
+      small: null,
+      specialist: "claude-opus-5",
+      combined: null,
+      verifier: null,
+    });
     expect(await screen.findByRole("status")).toHaveTextContent("Saved.");
   });
 
