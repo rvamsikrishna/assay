@@ -11,7 +11,11 @@ safety, concurrency, declaration mismatches, behaviour changes, unused parameter
 rejected: the verifier names the subject, and a refutation of one counts as plausible. The code
 holds that rule, not only the prompt.
 
-The most severe findings are verified first, up to a cap; the rest are labelled unverified.
+High and critical findings get that check, most severe first, up to a cap; the rest are
+labelled unverified. Medium findings are checked together instead, in one call per batch, against
+the code in the pack and without tools (BATCH_VERIFIER): each tool-using check is a conversation
+of several turns, and checking every medium finding that way was a tenth of what reviews cost.
+Their decisions go through the same evidence check and rules.
 Each finding's result is written as soon as it exists, so a resumed run only checks the rest.
 The verifier's row in the checks table is running from the start, and logs each finding it
 takes up and each piece of code it reads, so the PR page can follow it.
@@ -45,7 +49,7 @@ from assay.db.models import (
 from assay.db.types import utcnow
 from assay.git.diff_parse import DiffFile, DiffSide
 from assay.groups import chat_scope
-from assay.llm.gateway import LlmError, SystemBlock, ToolTask, ToolTurnRequest
+from assay.llm.gateway import LlmError, LlmRequest, SystemBlock, ToolTask, ToolTurnRequest
 from assay.pipeline.budget import OVER_CAP
 from assay.pipeline.budget import over_cap as spending_cap_reached
 from assay.pipeline.common import (
@@ -59,8 +63,9 @@ from assay.pipeline.common import (
 from assay.pipeline.progress import add_activity, notify, with_line
 from assay.pipeline.specialists import clear_agent_runs, run_in_parallel
 from assay.review.anchor import ReadLines, check_anchor
-from assay.review.prompts import SHARED_PREAMBLE, VERIFIER
+from assay.review.prompts import BATCH_VERIFIER, SHARED_PREAMBLE, VERIFIER
 from assay.review.schema import (
+    BATCH_VERIFICATION_SCHEMA,
     PROTECTED_SUBJECTS,
     VERIFICATION_SCHEMA,
     EvidenceItem,
@@ -87,6 +92,11 @@ SUBJECT_LABELS = {
     "unused_parameter": "unused parameter",
 }
 VERIFIER_REASON = "checks findings of medium severity or above"
+# Medium findings checked together (BATCH_VERIFIER): how many at most, and how many a call.
+BATCH_MAX = 30
+BATCH_SIZE = 15
+BATCH_PURPOSE = "verify:batch"
+VERIFY_PURPOSES = ("verify", BATCH_PURPOSE)
 
 RunTool = Callable[[str, dict[str, Any]], ToolOutcome]
 
@@ -112,17 +122,26 @@ def needs_verification(finding: Finding) -> bool:
     )
 
 
-def choose(findings: list[Finding], cap: int) -> tuple[list[Finding], list[Finding]]:
-    """The findings to verify now, most severe first, and those over the cap.
+@dataclass(frozen=True)
+class Choice:
+    """The findings to verify now: high and critical ones with the tools, most severe first,
+    and medium ones checked together; and those over the caps."""
 
-    Findings already decided (by an earlier, interrupted attempt) count against the cap.
-    """
+    with_tools: list[Finding]
+    together: list[Finding]
+    over_cap: list[Finding]
+
+
+def choose(findings: list[Finding], cap: int) -> Choice:
+    """Findings already decided (by an earlier, interrupted attempt) count against the cap."""
     done = sum(1 for f in findings if f.verification.get("status") in DECIDED)
     waiting = sorted(
         (f for f in findings if needs_verification(f)), key=lambda f: (-f.severity.rank, f.id)
     )
+    severe = [f for f in waiting if f.severity.rank >= Severity.HIGH.rank]
+    medium = [f for f in waiting if f.severity.rank < Severity.HIGH.rank]
     room = max(0, cap - done)
-    return waiting[:room], waiting[room:]
+    return Choice(severe[:room], medium[:BATCH_MAX], severe[room:] + medium[BATCH_MAX:])
 
 
 def finding_brief(finding: Finding) -> str:
@@ -245,6 +264,65 @@ def _ask_through_claude_code(
     except LlmError as exc:
         return Outcome("failed", error=str(exc))
     return parse_outcome(json.dumps(result.data))
+
+
+def check_together(
+    services: Services, ctx: _Context, briefs: list[_Brief], on_start: Callable[[], None]
+) -> None:
+    """Check medium findings in one call against the pack, and store each decision."""
+    on_start()  # a different model from the tool-using checks: nothing to share
+    if spending_cap_reached(services, ctx.run_id):
+        _not_run(services, [b.finding_id for b in briefs])
+        return
+    titles = "; ".join(b.title for b in briefs)
+    add_activity(services, ctx.agent_run_id, f"checking {len(briefs)} together: {titles}")
+    numbered = "\n\n".join(f"Finding {n}:\n{b.text}" for n, b in enumerate(briefs, start=1))
+    request = LlmRequest(
+        purpose=BATCH_PURPOSE,
+        model=services.model("specialist"),
+        system=[ctx.system[0], SystemBlock(BATCH_VERIFIER)],
+        user=numbered,
+        schema=BATCH_VERIFICATION_SCHEMA,
+        max_tokens=32000,
+        effort=services.settings.verify_effort,
+        run_id=ctx.run_id,
+        agent_run_id=ctx.agent_run_id,
+    )
+    outcomes: dict[int, Outcome] = {}
+    error = "the finding was left out of the answer"
+    try:
+        result = services.llm.complete_json(request)
+    except LlmError as exc:
+        error = str(exc)
+    else:
+        if result.refused:
+            error = "the model declined"
+        for item in (result.data or {}).get("checks", []) if not result.refused else []:
+            if isinstance(item, dict) and isinstance(item.get("finding"), int):
+                number = item["finding"]
+                if 1 <= number <= len(briefs) and number not in outcomes:
+                    decision = {k: v for k, v in item.items() if k != "finding"}
+                    outcomes[number] = parse_outcome(json.dumps(decision))
+    view = ctx.view
+    read_lines = LineReader(local_mirror(services, view), view)
+    model = services.model("specialist")
+    with session_scope(services.sessions) as session:
+        for number, brief in enumerate(briefs, start=1):
+            finding = session.get(Finding, brief.finding_id)
+            if finding is None:
+                continue
+            outcome = outcomes.get(number) or Outcome("failed", error=error)
+            apply_outcome(finding, outcome, view.files_by_path, read_lines, model)
+            finding.verification = {**finding.verification, "method": "together"}
+
+
+def _not_run(services: Services, finding_ids: list[int]) -> None:
+    with session_scope(services.sessions) as session:
+        for finding_id in finding_ids:
+            finding = session.get(Finding, finding_id)
+            if finding is not None:
+                finding.verification = {"status": "not_run", "reason": SPENDING_REASON}
+                finding.confidence_basis += f"; not verified: {OVER_CAP}"
 
 
 def parse_outcome(text: str) -> Outcome:
@@ -410,11 +488,7 @@ def _verify_and_store(
     services, view, finding_id = ctx.services, ctx.view, brief.finding_id
     if spending_cap_reached(services, ctx.run_id):
         on_start()
-        with session_scope(services.sessions) as session:
-            finding = session.get(Finding, finding_id)
-            if finding is not None:
-                finding.verification = {"status": "not_run", "reason": SPENDING_REASON}
-                finding.confidence_basis += f"; not verified: {OVER_CAP}"
+        _not_run(services, [finding_id])
         return
     add_activity(services, ctx.agent_run_id, f"checking {index} of {ctx.total}: {brief.title}")
     outcome = ask_verifier(
@@ -437,23 +511,24 @@ def stage_verify(services: Services, run_id: int) -> None:
             raise PipelineError(f"analysis run {run_id} has no snapshot")
         view = load_snapshot_view(session, run.snapshot_id)
         findings = list(session.scalars(select(Finding).where(Finding.run_id == run_id)))
-        chosen, over_cap = choose(findings, cap)
+        choice = choose(findings, cap)
+        over_cap = choice.over_cap
         for finding in over_cap:
             finding.verification = {"status": "not_run", "reason": "over the verification cap"}
             if "not verified" not in finding.confidence_basis:
-                finding.confidence_basis += (
-                    f"; not verified: only the {cap} most severe findings are verified"
-                )
-        briefs = [_Brief(f.id, f.title, finding_brief(f)) for f in chosen]
+                finding.confidence_basis += "; not verified: over the verification cap"
+        briefs = [_Brief(f.id, f.title, finding_brief(f)) for f in choice.with_tools]
+        together = [_Brief(f.id, f.title, finding_brief(f)) for f in choice.together]
         scope = chat_scope(session, services, view.pr_id)
         # Findings an interrupted attempt already decided count as checked.
         decided = sum(1 for f in findings if f.verification.get("status") in DECIDED)
-        run.config = {**run.config, "verify_total": decided + len(briefs)}
-        agent_run_id = _start_row(session, run_id, len(briefs)) if briefs else None
+        total = len(briefs) + len(together)
+        run.config = {**run.config, "verify_total": decided + total}
+        agent_run_id = _start_row(session, run_id, total) if total else None
     if agent_run_id is not None:
         notify(services, run_id, final=True)
 
-    if briefs and agent_run_id is not None:
+    if total and agent_run_id is not None:
         pack = context_pack_for(services, view)
         system = [
             SystemBlock(SHARED_PREAMBLE + "\n" + pack.text, cache=True),
@@ -465,10 +540,14 @@ def stage_verify(services: Services, run_id: int) -> None:
             return ChatTools(mirror, view.head_sha, view.merge_base_sha, others=scope.others)
 
         ctx = _Context(services, run_id, view, system, tools_for, agent_run_id, len(briefs))
+        batches = [together[i : i + BATCH_SIZE] for i in range(0, len(together), BATCH_SIZE)]
         run_in_parallel(
             [
-                partial(_verify_and_store, ctx, index, brief)
-                for index, brief in enumerate(briefs, start=1)
+                *(
+                    partial(_verify_and_store, ctx, index, brief)
+                    for index, brief in enumerate(briefs, start=1)
+                ),
+                *(partial(check_together, services, ctx, batch) for batch in batches),
             ]
         )
     _record(services, run_id, len(over_cap))
@@ -517,7 +596,7 @@ def _record(services: Services, run_id: int, over_cap: int) -> None:
             reason += f"; {stopped} not verified: {OVER_CAP}"
         cost = session.scalar(
             select(func.coalesce(func.sum(LlmCall.cost_usd), 0.0)).where(
-                LlmCall.run_id == run_id, LlmCall.purpose == "verify"
+                LlmCall.run_id == run_id, LlmCall.purpose.in_(VERIFY_PURPOSES)
             )
         )
         status = AgentRunStatus.PARTIAL if failed or over_cap or stopped else AgentRunStatus.DONE
@@ -544,6 +623,6 @@ def _record(services: Services, run_id: int, over_cap: int) -> None:
         session.flush()
         session.execute(
             update(LlmCall)
-            .where(LlmCall.run_id == run_id, LlmCall.purpose == "verify")
+            .where(LlmCall.run_id == run_id, LlmCall.purpose.in_(VERIFY_PURPOSES))
             .values(agent_run_id=agent_run.id)
         )

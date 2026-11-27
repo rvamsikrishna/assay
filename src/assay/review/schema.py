@@ -274,6 +274,16 @@ VERIFICATION_SCHEMA = _strict_object(
     }
 )
 
+# Several findings checked in one call (prompts.BATCH_VERIFIER): a decision for each, by number.
+BATCH_VERIFICATION_SCHEMA = _strict_object(
+    {
+        "checks": {
+            "type": "array",
+            "items": _strict_object({"finding": _INTEGER, **VERIFICATION_SCHEMA["properties"]}),
+        }
+    }
+)
+
 EXPLANATION_SCHEMA = _strict_object(
     {
         "summary": _STRING,

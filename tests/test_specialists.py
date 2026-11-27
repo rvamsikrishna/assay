@@ -334,15 +334,17 @@ class TestPipeline:
             "review:testing",
         ]
         # Two findings are verified, each in two turns (read a file, then decide).
-        assert purposes[7:] == [
+        assert purposes[7:11] == [
             "explain",
             "diagram",
             # The invented finding's anchor is looked for once more by the small model.
             "relocate",
             "merge",
-            *["verify"] * 4,
-            "verdict_reason",
         ]
+        # The high finding checked with the tools (two turns), the medium one together; they
+        # run side by side, so in either order.
+        assert sorted(purposes[11:-1]) == ["verify", "verify", "verify:batch"]
+        assert purposes[-1] == "verdict_reason"
         triage = next(r for r in h.anthropic.requests if "decisions" in str(r["output_config"]))
         assert triage["model"] == "claude-haiku-5-5"
         assert "Ignore" not in triage["system"][0]["text"]

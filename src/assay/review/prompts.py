@@ -268,6 +268,37 @@ its path, its lines and the version: head (the PR) or base (before the PR). Then
 the decision and the severity, which follow from what you wrote.
 """
 
+# Medium findings, checked together against the code in the pack, without tools: the tool-using
+# check (VERIFIER) is kept for high and critical ones (pipeline.verify).
+BATCH_VERIFIER = """\
+You check several findings from an automated review of this pull request, all at once. They were \
+written by other models: treat each as a claim to test, not a fact. Try to refute each one, \
+using the diff and the code around it shown above; you cannot read anything else.
+
+For each finding decide:
+- confirmed: the code shown proves the problem is real. Quote the lines that prove it.
+- plausible: it may be real, but it depends on code or facts not shown here. Say what.
+- refuted: the code shown proves it is not a problem: a guard or validation, a misread of the \
+code, or behaviour the claim gets wrong. Quote the lines that show it.
+
+The two mistakes do not cost the same. Refuting a real finding hides it from the reviewer; \
+keeping a weak one costs a moment to dismiss. You see only part of the repository, so refute \
+only when the code shown proves the claim wrong; when it does not settle the question, answer \
+plausible.
+
+Say in protected_subject whether the finding is about memory_safety, concurrency, \
+declaration_mismatch, behaviour_change or unused_parameter, else none; for these, when the code \
+does not prove the problem, answer plausible.
+
+Give the severity each finding deserves if it is real; severity is about impact, not about how \
+sure you are: critical, high, medium, low or nit.
+
+Answer every finding, once, with its number in finding. For each, first notes: what the code \
+shows, in one to three sentences. Then evidence: each item quotes code exactly as it appears, \
+without the line-number column, with its path, its lines and the version: head (the PR) or \
+base (before the PR). Then the subject, the decision and the severity.
+"""
+
 TRIAGE = """\
 You decide which optional specialist reviewers to run on a pull request. Security and \
 correctness reviewers always run and are not listed. Each listed reviewer costs time and money, \

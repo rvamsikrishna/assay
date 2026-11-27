@@ -7,9 +7,13 @@ import type { ModelRole, ModelsView } from "../types";
 
 const ROLES: readonly (readonly [ModelRole, string, string])[] = [
   ["small", "Small tasks", "Triage, merging findings, re-checks, verdict sentences"],
-  ["specialist", "Reviewers", "The specialist agents, explanations, diagrams, chat and drafts"],
+  [
+    "specialist",
+    "Reviewers",
+    "The specialist agents, explanations, diagrams, chat, drafts, and checking medium findings together",
+  ],
   ["combined", "Combined reviewers", "Reviewers asked together in one call, at low and medium review effort"],
-  ["verifier", "Verification", "Checking each finding against the code"],
+  ["verifier", "Verification", "Checking high and critical findings against the code"],
 ];
 
 const OTHER = "__other";

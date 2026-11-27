@@ -28,6 +28,7 @@ from assay.github.urls import parse_pr_ref
 from assay.llm.claude_code import ClaudeCode
 from assay.pipeline.analysis import get_or_create_pr, queue_analysis, run_analysis
 from assay.pipeline.verify import (
+    BATCH_MAX,
     VERIFIER_VERSION,
     choose,
     needs_verification,
@@ -107,6 +108,8 @@ class TestVerification:
         key_error = findings[KEY_ERROR]
         assert key_error.confidence_tier is ConfidenceTier.LIKELY
         assert key_error.verification["status"] == "plausible"
+        # A medium finding: checked with the others of its kind in one call, without tools.
+        assert key_error.verification["method"] == "together"
         assert key_error.confidence_basis.startswith("verifier found it plausible")
 
         # Deterministic, unanchored and low findings are not sent to the verifier.
@@ -121,10 +124,15 @@ class TestVerification:
         )
         with h.sessions() as session:
             calls = list(session.scalars(select(LlmCall).where(LlmCall.purpose == "verify")))
-        assert len(calls) == 4
-        assert {c.agent_run_id for c in calls} == {agent.id}
+            (together,) = session.scalars(
+                select(LlmCall).where(LlmCall.purpose == "verify:batch")
+            ).all()
+        # The high finding read the code with the tools (two turns); the medium one was checked
+        # together, in one call.
+        assert len(calls) == 2
+        assert {c.agent_run_id for c in [*calls, together]} == {agent.id}
         assert {c.model for c in calls} == {"claude-opus-5-5"}
-        assert agent.cost_usd == pytest.approx(sum(c.cost_usd for c in calls))
+        assert agent.cost_usd == pytest.approx(sum(c.cost_usd for c in [*calls, together]))
 
     def test_the_request(self, h: Harness) -> None:
         _analyse(h)
@@ -284,11 +292,23 @@ class TestVerification:
         assert sql.verification["status"] == "failed"
         assert sql.confidence_basis.startswith("verification failed (")
         assert "raised independently by 2 checks" in sql.confidence_basis
+        # The medium finding is checked together, without the failing tool-using check.
+        assert _findings(h, run_id)[KEY_ERROR].verification["status"] == "plausible"
         agent = _verifier_run(h, run_id)
         assert (agent.status, agent.error) == (
             AgentRunStatus.PARTIAL,
-            "2 finding(s) could not be verified",
+            "1 finding(s) could not be verified",
         )
+
+    def test_checks_together_that_fail_or_leave_a_finding_out(self, tmp_path: Path) -> None:
+        h = Harness(tmp_path, Scenario(batch_verify_reply=Reply.error(500, "api_error")))
+        key_error = _findings(h, _analyse(h))[KEY_ERROR]
+        assert key_error.verification["status"] == "failed"
+        assert key_error.verification["method"] == "together"
+        assert key_error.confidence_basis.startswith("verification failed (verify:batch: ")
+        empty = Harness(tmp_path / "empty", Scenario(batch_verify_reply=Reply.json({"checks": []})))
+        left_out = _findings(empty, _analyse(empty))[KEY_ERROR]
+        assert left_out.verification["error"] == "the finding was left out of the answer"
 
     def test_refusal_and_bad_output(self, tmp_path: Path) -> None:
         refusal = Reply(
@@ -313,22 +333,18 @@ class TestVerification:
         sql = _findings(h, _analyse(h))[MERGED_SQL_TITLE]
         assert sql.verification["error"] == "the answer was cut off"
 
-    def test_cap_verifies_the_most_severe_first(self, h: Harness) -> None:
-        h.services.settings = dataclasses.replace(h.services.settings, max_verifications=1)
+    def test_the_cap_limits_the_checks_with_tools(self, h: Harness) -> None:
+        h.services.settings = dataclasses.replace(h.services.settings, max_verifications=0)
         run_id = _analyse(h)
         findings = _findings(h, run_id)
-        assert findings[MERGED_SQL_TITLE].verification["status"] == "confirmed"
-        key_error = findings[KEY_ERROR]
-        assert key_error.verification == {
-            "status": "not_run",
-            "reason": "over the verification cap",
-        }
-        assert key_error.confidence_basis.endswith(
-            "not verified: only the 1 most severe findings are verified"
-        )
+        sql = findings[MERGED_SQL_TITLE]
+        assert sql.verification == {"status": "not_run", "reason": "over the verification cap"}
+        assert sql.confidence_basis.endswith("not verified: over the verification cap")
+        # Medium findings are checked together, outside the cap.
+        assert findings[KEY_ERROR].verification["status"] == "plausible"
         agent = _verifier_run(h, run_id)
         assert agent.status is AgentRunStatus.PARTIAL
-        assert agent.selection_reason.endswith("1 confirmed; 1 over the cap")
+        assert agent.selection_reason.endswith("1 plausible; 1 over the cap")
 
     def test_resumed_stage_does_not_verify_twice(self, h: Harness) -> None:
         run_id = _analyse(h)
@@ -371,7 +387,18 @@ class TestChoose:
             _finding(8, Severity.HIGH, verification={"status": "confirmed"}),
         ]
         assert [f.id for f in findings if needs_verification(f)] == [1, 2, 3]
-        chosen, over = choose(findings, 3)
-        # One decision already exists, so two more fit under the cap.
-        assert [f.id for f in chosen] == [2, 3]
-        assert [f.id for f in over] == [1]
+        choice = choose(findings, 3)
+        # One decision already exists, so two more fit under the cap; the medium finding is
+        # checked together.
+        assert [f.id for f in choice.with_tools] == [2, 3]
+        assert [f.id for f in choice.together] == [1]
+        assert choice.over_cap == []
+        tight = choose(findings, 2)
+        assert ([f.id for f in tight.with_tools], [f.id for f in tight.over_cap]) == ([2], [3])
+
+    def test_medium_findings_checked_together_up_to_a_limit(self) -> None:
+        findings = [_finding(n, Severity.MEDIUM) for n in range(1, BATCH_MAX + 3)]
+        choice = choose(findings, 10)
+        assert choice.with_tools == []
+        assert [f.id for f in choice.together] == list(range(1, BATCH_MAX + 1))
+        assert [f.id for f in choice.over_cap] == [BATCH_MAX + 1, BATCH_MAX + 2]

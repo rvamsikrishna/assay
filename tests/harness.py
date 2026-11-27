@@ -444,6 +444,8 @@ class Scenario:
     combine: bool = False
     # The combined call's answer; otherwise each agent's answer, together.
     combined_reply: Reply | None = None
+    # The answer to medium findings checked together (pipeline.verify.check_together).
+    batch_verify_reply: Reply | None = None
     # The small model's grouping of files (pipeline.grouping); by default, one group per folder.
     grouping_reply: Reply | None = None
     # The feature overview (assay.features); by default feature_overview() below.
@@ -532,6 +534,7 @@ class Harness:
         routes: dict[str, tuple[Reply | None, Callable[[dict[str, Any]], Reply]]] = {
             "findings": (None, self.agent_reply),
             "decisions": (self.scenario.triage_reply, self.triage),
+            "checks": (self.scenario.batch_verify_reply, self.batch_verifier_reply),
             "file_groups": (self.scenario.grouping_reply, self.grouping),
             "groups": (self.scenario.merge_reply, self.merge),
         }
@@ -789,6 +792,16 @@ class Harness:
             "evidence": [],
             "notes": "Depends on how callers use it.",
         }
+
+    def batch_verifier_reply(self, body: dict[str, Any]) -> Reply:
+        """Medium findings checked together: each decided as the verifier would."""
+        text = body["messages"][0]["content"]
+        checks = []
+        for number, part in enumerate(text.split("Finding to check (JSON):\n")[1:], start=1):
+            claim = json.loads(part.split("\n\nFinding ", 1)[0])
+            decision = {"protected_subject": "none", **self.verify_decision(claim)}
+            checks.append({"finding": number, **decision})
+        return Reply.json({"checks": checks})
 
     def verifier_reply(self, body: dict[str, Any]) -> Reply:
         """Read the anchored file once, then decide."""

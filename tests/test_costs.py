@@ -100,7 +100,8 @@ def test_costs_by_pr_agent_purpose_and_model(client: TestClient, h: Harness) -> 
     assert {"Specialist reviews", "Triage", "Verification", "Chat", "Prompt trials"} <= set(
         purposes
     )
-    assert purposes["Verification"]["calls"] == 4
+    # The high finding's two turns with the tools, and the medium one checked together.
+    assert purposes["Verification"]["calls"] == 3
     assert {m["model"] for m in report["by_model"]} >= {"claude-sonnet-5-5", "claude-opus-5-5"}
 
     agents = {a["agent"]: a for a in report["by_agent"]}

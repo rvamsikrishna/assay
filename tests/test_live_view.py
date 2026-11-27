@@ -232,14 +232,16 @@ class TestVerifier:
             assert status is AgentRunStatus.RUNNING
         steps = seen[-1][1]
         assert steps[0] == "2 findings to check"
-        assert any(s.startswith("checking 1 of 2: ") for s in steps)
+        # The high finding with the tools, the medium one with the others of its kind.
+        assert any(s.startswith("checking 1 of 1: ") for s in steps)
         assert all(c is not None for _status, _steps, calls in seen for c in calls)
         row = _rows(h, run_id)[VERIFIER_SLUG]
         assert row.status is AgentRunStatus.DONE
         assert row.finished_at is not None
         final = _texts(row)
+        assert any(s.startswith("checking 1 together: ") for s in final)
         # Each file the verifier read is logged, from the tools' own summaries.
-        assert sum(1 for s in final if "api.py" in s and not s.startswith("checking")) == 2
+        assert sum(1 for s in final if "api.py" in s and not s.startswith("checking")) == 1
         assert final[-1].startswith("done: ")
 
 
