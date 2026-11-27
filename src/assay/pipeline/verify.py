@@ -267,9 +267,19 @@ def _ask_through_claude_code(
 
 
 def check_together(
-    services: Services, ctx: _Context, briefs: list[_Brief], on_start: Callable[[], None]
+    services: Services,
+    ctx: _Context,
+    briefs: list[_Brief],
+    on_start: Callable[[], None],
+    *,
+    split: bool = True,
 ) -> None:
-    """Check medium findings in one call against the pack, and store each decision."""
+    """Check medium findings in one call against the pack, and store each decision.
+
+    A call that fails (one answer about many findings is more likely to break the schema) is
+    tried again once as two halves, so one bad answer does not leave every finding in it
+    unverified; `split` is off for the halves, which keeps it to three calls at most.
+    """
     on_start()  # a different model from the tool-using checks: nothing to share
     if spending_cap_reached(services, ctx.run_id):
         _not_run(services, [b.finding_id for b in briefs])
@@ -293,6 +303,12 @@ def check_together(
     try:
         result = services.llm.complete_json(request)
     except LlmError as exc:
+        if split and len(briefs) > 1:
+            half = len(briefs) // 2
+            add_activity(services, ctx.agent_run_id, "the check failed; trying again in halves")
+            for part in (briefs[:half], briefs[half:]):
+                check_together(services, ctx, part, _nothing, split=False)
+            return
         error = str(exc)
     else:
         if result.refused:
@@ -314,6 +330,10 @@ def check_together(
             outcome = outcomes.get(number) or Outcome("failed", error=error)
             apply_outcome(finding, outcome, view.files_by_path, read_lines, model)
             finding.verification = {**finding.verification, "method": "together"}
+
+
+def _nothing() -> None:
+    """The start callback of a retried half: its batch already let the others start."""
 
 
 def _not_run(services: Services, finding_ids: list[int]) -> None:

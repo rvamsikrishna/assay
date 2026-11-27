@@ -37,7 +37,14 @@ from assay.pipeline.verify import (
 )
 from assay.review.prompts import VERIFIER
 from assay.review.schema import VERIFICATION_SCHEMA
-from tests.harness import MERGED_SQL_TITLE, SORT_QUOTE, SQL_QUOTE, Harness, Scenario
+from tests.harness import (
+    MERGED_SQL_TITLE,
+    SORT_QUOTE,
+    SQL_QUOTE,
+    Harness,
+    Scenario,
+    review_findings,
+)
 from tests.llm_fake import Reply
 from tests.test_claude_code import HarnessRunner, _gateway
 
@@ -299,6 +306,53 @@ class TestVerification:
             AgentRunStatus.PARTIAL,
             "1 finding(s) could not be verified",
         )
+
+    def test_a_failed_check_together_is_tried_again_in_halves(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        count_quote = 'return db.execute("SELECT count(*) FROM orders")'
+        scan: dict[str, Any] = {
+            "why_it_matters": "It matters.",
+            "detail": "Details.",
+            "assumptions": [],
+            "suggested_fix": None,
+            "category": "performance",
+            "severity": "medium",
+            "title": "count_orders scans the whole table",
+            "path": "api.py",
+            "side": "RIGHT",
+            "start_line": 11,
+            "end_line": 11,
+            "quote": count_quote,
+        }
+        answer = {
+            "findings": [*review_findings(), scan],
+            "files_examined": ["api.py"],
+            "categories_checked": ["correctness", "performance"],
+        }
+        h = Harness(tmp_path, Scenario(agent_replies={"correctness": Reply.json(answer)}))
+        normal = h.batch_verifier_reply
+
+        def only_one_at_a_time(body: dict[str, Any]) -> Reply:
+            # An answer about several findings breaks; one about a single finding works.
+            if body["messages"][0]["content"].count("Finding to check (JSON)") > 1:
+                return Reply.error(500, "api_error")
+            return normal(body)
+
+        monkeypatch.setattr(h, "batch_verifier_reply", only_one_at_a_time)
+        run_id = _analyse(h)
+        findings = _findings(h, run_id)
+        for title in (KEY_ERROR, "count_orders scans the whole table"):
+            assert findings[title].verification["status"] == "plausible", title
+        with h.sessions() as session:
+            batches = session.scalars(
+                select(LlmCall.error).where(LlmCall.purpose == "verify:batch")
+            ).all()
+        # The pair failed, then each half was checked on its own.
+        assert len(batches) == 3
+        assert sum(1 for error in batches if error) == 1
+        steps = [line["text"] for line in _verifier_run(h, run_id).activity]
+        assert "the check failed; trying again in halves" in steps
 
     def test_checks_together_that_fail_or_leave_a_finding_out(self, tmp_path: Path) -> None:
         h = Harness(tmp_path, Scenario(batch_verify_reply=Reply.error(500, "api_error")))
