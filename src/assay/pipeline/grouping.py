@@ -529,8 +529,16 @@ def decide(
     asked, reason, call_id = ask_model(services, run_id, whole, sizes, budget)
     if asked is None:
         return Grouping(groups, "rules", reason, call_id)
-    split = [g for g in groups if g.window is not None]
-    return Grouping(asked + split, "model", reason, call_id)
+    return Grouping(asked + over_budget(groups, sizes, budget), "model", reason, call_id)
+
+
+def over_budget(
+    groups: list[ReviewGroup], sizes: dict[str, FileSize], budget: int
+) -> list[ReviewGroup]:
+    """The rules' groups of files whose diff is over the budget, which the model is not shown:
+    their windows, or the file as a group of its own when it has a single hunk (no window),
+    so none is left out."""
+    return [g for g in groups if any(sizes[path].diff > budget for path in g.files)]
 
 
 def stored_groups(config: dict[str, Any], key: str = GROUPS_KEY) -> list[ReviewGroup] | None:

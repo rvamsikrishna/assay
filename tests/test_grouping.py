@@ -41,6 +41,7 @@ from assay.pipeline.grouping import (
     ReviewGroup,
     clusters,
     label_for,
+    over_budget,
     parse_model_groups,
     rule_groups,
     subject_of,
@@ -221,6 +222,22 @@ class TestRuleGroups:
     def test_one_huge_hunk_is_one_window(self) -> None:
         (huge,) = _files({"big.py": 50})
         assert windows(huge, budget=10) == [ReviewGroup("big.py", ("big.py",))]
+
+    def test_files_over_the_budget_are_kept_beside_the_models_groups(self) -> None:
+        # The model is shown only the files within the budget; the others come back from the
+        # rules' groups: a file split into windows, and one with a single hunk, which has none.
+        split = _many_hunks("core/engine.py", 9)
+        (single,) = _files({"core/blob.py": 60})
+        (small,) = _files({"core/util.py": 3})
+        files = [split, single, small]
+        sizes = _sizes(files)
+        budget = min(sizes["core/engine.py"].diff, sizes["core/blob.py"].diff) // 2
+        assert sizes["core/util.py"].diff <= budget
+        groups, _mixed = rule_groups(files, sizes, budget)
+        kept = over_budget(groups, sizes, budget)
+        assert {p for g in kept for p in g.files} == {"core/engine.py", "core/blob.py"}
+        assert ReviewGroup("core/blob.py", ("core/blob.py",)) in kept
+        assert all(g.window is not None for g in kept if g.files == ("core/engine.py",))
 
     def test_groups_round_trip(self) -> None:
         group = ReviewGroup("x.py (part 1 of 2)", ("x.py",), (0, 3, 1, 2))
