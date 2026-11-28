@@ -8,6 +8,9 @@ For each posted comment, two signals, recorded and shown, not yet acted on:
   was posted on and the PR's head now (the same line mapping drafts use, draft_carry). A
   comment whose lines then changed is the clearest sign it led to a change, though not proof.
 
+The PR's review comments, the author's replies among them, are read again too (REST, with the
+ETag cache), so replies show without a new analysis (assay.follow_up).
+
 Refreshed by the check for new commits (updates.check_pr) for PRs with posted comments.
 """
 
@@ -17,15 +20,17 @@ import logging
 from dataclasses import dataclass
 from typing import Any, Final
 
-from sqlalchemy import select
+from sqlalchemy import delete, select
+from sqlalchemy.orm import Session
 
 from assay.db.engine import session_scope
-from assay.db.models import PostedComment, PostedReview, PullRequest, Side
+from assay.db.models import PostedComment, PostedReview, PrThread, PullRequest, Side
 from assay.db.types import utcnow
 from assay.git.diff_parse import DiffFile
 from assay.git.line_map import map_range
 from assay.git.mirror import MirrorError
 from assay.git.runner import GitError
+from assay.github.reader import GitHubReader, ReviewComment
 from assay.github.rest import GitHubError, GitHubRest
 from assay.github.urls import PrRef
 from assay.services import Services
@@ -129,10 +134,12 @@ def refresh(services: Services, pr_id: int) -> dict[str, int]:
 
     with services.github(ref.owner) as rest:
         threads = read_threads(rest, ref)
+        comments = GitHubReader(rest).review_comments(ref)
     changed = _lines_changed(services, ref, remote_url, head, posted)
 
     counts = {"resolved": 0, "lines_changed": 0, "replies": 0}
     with session_scope(services.sessions) as session:
+        store_threads(session, pr_id, comments)
         for item in posted:
             comment = session.get(PostedComment, item.id)
             if comment is None:  # pragma: no cover - deleted meanwhile
@@ -152,6 +159,29 @@ def refresh(services: Services, pr_id: int) -> dict[str, int]:
     if threads is None:
         log.warning("review threads of %s could not be read", ref)
     return counts
+
+
+def store_threads(session: Session, pr_id: int, comments: list[ReviewComment]) -> None:
+    """Replace the PR's review comments with the ones just read from GitHub."""
+    session.execute(delete(PrThread).where(PrThread.pr_id == pr_id))
+    for comment in comments:
+        session.add(
+            PrThread(
+                pr_id=pr_id,
+                github_id=comment.id,
+                in_reply_to_id=comment.in_reply_to_id,
+                author=comment.author,
+                path=comment.path,
+                side=Side(comment.side) if comment.side else None,
+                line=comment.line,
+                start_line=comment.start_line,
+                original_line=comment.original_line,
+                commit_id=comment.commit_id,
+                body=comment.body,
+                html_url=comment.html_url,
+                created_at_github=comment.created_at,
+            )
+        )
 
 
 def _lines_changed(

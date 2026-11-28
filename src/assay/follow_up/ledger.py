@@ -1,4 +1,4 @@
-"""Where each comment you posted stands, and how many remain (Follow-up, step 1).
+"""Where each comment you posted stands, and how many remain (Follow-up, steps 1 and 2).
 
 A comment made from a finding follows that finding through the analyses since: tracking
 (pipeline.tracking) links each run's finding to the one it continues (`previous_finding_id`),
@@ -12,12 +12,14 @@ Statuses, worked out on every read and never stored:
 - waiting: nothing has changed yet;
 - settled: you accepted the author's reply, or dropped the comment.
 
-Fixed and settled ones are done; the rest are remaining.
+Fixed and settled ones are done; the rest are remaining. The author's replies come from the
+PR's review comments (PrThread), refreshed by the check for new commits.
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from typing import Final
 
 from sqlalchemy import select
@@ -30,6 +32,7 @@ from assay.db.models import (
     PostedComment,
     PostedReview,
     PrSnapshot,
+    PrThread,
 )
 from assay.pipeline.common import latest_run
 
@@ -49,6 +52,21 @@ class CommentState:
     reason: str
     # The comment's finding as the latest analysis has it, when it came from one.
     finding: Finding | None
+    replies: list[PrThread] = field(default_factory=list)
+    # Your GitHub login, from the thread's first comment; None when threads were not read.
+    reviewer: str | None = None
+
+    @property
+    def last_reply(self) -> PrThread | None:
+        return self.replies[-1] if self.replies else None
+
+    @property
+    def reply_waiting(self) -> bool:
+        """The author answered last, and you have not settled the comment."""
+        last = self.last_reply
+        if last is None or self.status in DONE:
+            return False
+        return self.reviewer is None or last.author.lower() != self.reviewer.lower()
 
 
 @dataclass(frozen=True)
@@ -58,6 +76,7 @@ class _Context:
     findings: dict[int, Finding]
     successors: dict[int, Finding]
     drafts: dict[int, DraftComment]
+    threads: list[PrThread]
 
 
 def _load(session: Session, pr_id: int) -> _Context:
@@ -70,7 +89,11 @@ def _load(session: Session, pr_id: int) -> _Context:
     drafts = {
         d.id: d for d in session.scalars(select(DraftComment).where(DraftComment.pr_id == pr_id))
     }
-    return _Context(snapshot.head_sha if snapshot else None, findings, successors, drafts)
+    threads = sorted(
+        session.scalars(select(PrThread).where(PrThread.pr_id == pr_id)),
+        key=lambda t: (t.created_at_github or datetime.min.replace(tzinfo=UTC), t.github_id),
+    )
+    return _Context(snapshot.head_sha if snapshot else None, findings, successors, drafts, threads)
 
 
 def _latest(finding: Finding, successors: dict[int, Finding]) -> Finding:
@@ -92,10 +115,18 @@ def comment_states(session: Session, pr_id: int) -> list[CommentState]:
     if not any(r.comments for r in reviews):
         return []
     ctx = _load(session, pr_id)
+    by_id = {t.github_id: t for t in ctx.threads}
     states: list[CommentState] = []
     for review in reviews:
         for comment in review.comments:
-            states.append(_state(comment, review, ctx))
+            state = _state(comment, review, ctx)
+            if comment.github_comment_id is not None:
+                root = by_id.get(comment.github_comment_id)
+                state.reviewer = root.author if root is not None else None
+                state.replies = [
+                    t for t in ctx.threads if t.in_reply_to_id == comment.github_comment_id
+                ]
+            states.append(state)
     return states
 
 
@@ -147,4 +178,5 @@ def counts(states: list[CommentState]) -> dict[str, int]:
         "posted": len(states),
         "remaining": sum(1 for s in states if s.status not in DONE),
         **tally,
+        "replies_waiting": sum(1 for s in states if s.reply_waiting),
     }

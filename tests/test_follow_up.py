@@ -116,6 +116,23 @@ def _states(h: Harness, pr_id: int) -> dict[int, CommentState]:
         return {s.comment.line: s for s in comment_states(session, pr_id)}
 
 
+def _author_reply(h: Harness, comment: PostedComment, text: str, reply_id: int = 9001) -> None:
+    h.pull.comments.append(
+        {
+            "id": reply_id,
+            "in_reply_to_id": comment.github_comment_id,
+            "user": {"login": "alice"},
+            "path": comment.path,
+            "line": comment.line,
+            "side": "RIGHT",
+            "commit_id": h.pull.head_sha,
+            "body": text,
+            "html_url": f"https://github.com/acme/shop/pull/1#discussion_r{reply_id}",
+            "created_at": "2026-11-27T10:00:00Z",
+        }
+    )
+
+
 # --- step 1: where each posted comment stands -----------------------------------------------
 
 
@@ -165,3 +182,57 @@ class TestStatus:
         detail = _client(h).get(f"/api/prs/{pr_id}").json()
         assert detail["follow_up"]["counts"] is None
         assert detail["pr"]["follow_up"] is None
+
+
+# --- step 2: the author's replies -----------------------------------------------------------
+
+
+class TestReplies:
+    def test_replies_are_read_with_the_check(self, h: Harness) -> None:
+        pr_id, comments = _posted(h)
+        _author_reply(h, comments[6], "The sort value is validated upstream.")
+        check_updates(h.services, [pr_id])
+        state = _states(h, pr_id)[6]
+        assert state.reviewer == "reviewer"
+        assert [r.body for r in state.replies] == ["The sort value is validated upstream."]
+        assert state.reply_waiting
+        assert not _states(h, pr_id)[5].reply_waiting
+
+    def test_your_own_answer_last_is_not_waiting(self, h: Harness) -> None:
+        pr_id, comments = _posted(h)
+        _author_reply(h, comments[6], "Validated upstream.")
+        h.pull.comments.append(
+            {
+                "id": 9002,
+                "in_reply_to_id": comments[6].github_comment_id,
+                "user": {"login": "reviewer"},
+                "path": "api.py",
+                "line": 6,
+                "side": "RIGHT",
+                "commit_id": h.pull.head_sha,
+                "body": "Where?",
+                "html_url": "",
+                "created_at": "2026-11-27T11:00:00Z",
+            }
+        )
+        check_updates(h.services, [pr_id])
+        state = _states(h, pr_id)[6]
+        assert [r.author for r in state.replies] == ["alice", "reviewer"]
+        assert not state.reply_waiting
+
+    def test_the_page_shows_the_thread(self, h: Harness) -> None:
+        pr_id, comments = _posted(h)
+        _author_reply(h, comments[6], "Validated upstream.")
+        check_updates(h.services, [pr_id])
+        detail = _client(h).get(f"/api/prs/{pr_id}").json()
+        by_line = {c["line"]: c for c in detail["follow_up"]["comments"]}
+        thread = by_line[6]
+        assert thread["status"] == "waiting"
+        assert thread["reply_waiting"] is True
+        assert thread["replies"][0]["author"] == "alice"
+        assert thread["replies"][0]["from_you"] is False
+        brief = detail["pr"]["follow_up"]
+        assert brief["replies_waiting"] == 1
+        assert brief["remaining"] == brief["posted"]
+        listed = _client(h).get("/api/prs").json()
+        assert listed[0]["follow_up"]["replies_waiting"] == 1

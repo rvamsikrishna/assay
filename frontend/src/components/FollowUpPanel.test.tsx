@@ -13,6 +13,7 @@ const counts = {
   changed: 0,
   waiting: 1,
   settled: 0,
+  replies_waiting: 1,
 };
 
 function withFollowUp(view: Partial<FollowUpView>) {
@@ -25,6 +26,17 @@ const answered = makeThread({
   id: 7,
   status: "open",
   reason: "re-checked after new commits: still there",
+  reply_waiting: true,
+  replies: [
+    {
+      id: 90,
+      author: "alice",
+      body: "The value is validated upstream.",
+      html_url: "",
+      created_at: null,
+      from_you: false,
+    },
+  ],
 });
 
 describe("FollowUpPanel", () => {
@@ -39,10 +51,11 @@ describe("FollowUpPanel", () => {
     expect(screen.getByText("1 fixed · 1 still open · 1 no change yet")).toBeInTheDocument();
   });
 
-  it("shows each comment with where it stands", () => {
+  it("shows the thread and the author's replies", () => {
     render(<FollowUpPanel detail={withFollowUp({ counts, comments: [answered] })} />);
     const card = screen.getByTestId("fu-thread-7");
     expect(within(card).getByText("still open")).toBeInTheDocument();
-    expect(within(card).getByText("re-checked after new commits: still there")).toBeInTheDocument();
+    expect(within(card).getByText("reply waiting")).toBeInTheDocument();
+    expect(within(card).getByText("The value is validated upstream.")).toBeInTheDocument();
   });
 });

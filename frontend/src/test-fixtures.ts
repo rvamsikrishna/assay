@@ -192,6 +192,8 @@ export function makeThread(overrides: Partial<PostedThreadView> = {}): PostedThr
     severity: "high",
     finding_id: 3,
     settled: null,
+    replies: [],
+    reply_waiting: false,
     ...overrides,
   };
 }

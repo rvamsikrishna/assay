@@ -1189,3 +1189,6 @@ details.run-progress > summary .run-progress-meta, details.run-progress > summar
 .fu-thread.is-changed { border-left-color: var(--info); }
 .fu-thread-head { gap: var(--sp-3); }
 .fu-comment { padding: var(--sp-3) var(--sp-4); border-radius: var(--radius-sm); background: var(--surface-2); }
+.fu-replies { margin: 0; padding: 0; list-style: none; gap: var(--sp-3); }
+.fu-reply-item { padding-left: var(--sp-4); border-left: 2px solid var(--border); }
+.fu-reply-item.is-you { border-left-color: var(--info); }

@@ -25,11 +25,24 @@ function ThreadCard({ thread }: { thread: PostedThreadView }) {
         </a>
         <Pill tone={STATUS_TONES[thread.status]}>{STATUS_LABELS[thread.status]}</Pill>
         {thread.severity && <SeverityBadge severity={thread.severity} />}
+        {thread.reply_waiting && <Pill tone="warn">reply waiting</Pill>}
       </div>
       <p className="xs muted">{thread.reason}</p>
       <div className="fu-comment">
         <Markdown text={thread.body} />
       </div>
+      {thread.replies.length > 0 && (
+        <ol className="stack fu-replies" aria-label="Replies">
+          {thread.replies.map((r) => (
+            <li key={r.id} className={`fu-reply-item${r.from_you ? " is-you" : ""}`}>
+              <span className="small">
+                <b>{r.from_you ? "You" : r.author}</b>
+              </span>
+              <Markdown text={r.body} />
+            </li>
+          ))}
+        </ol>
+      )}
     </li>
   );
 }

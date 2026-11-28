@@ -37,7 +37,6 @@ from assay.db.models import (
     LlmCall,
     MyStatus,
     PrSnapshot,
-    PrThread,
     PullRequest,
     RawFinding,
     Repo,
@@ -53,6 +52,7 @@ from assay.github.reader import GitHubReader, PullInfo
 from assay.github.urls import PrRef
 from assay.groups import analysed_members
 from assay.llm.gateway import LlmError, LlmRequest, SharedSchema, SystemBlock
+from assay.outcomes import store_threads
 from assay.pipeline import draft_carry
 from assay.pipeline.budget import OVER_CAP, estimate, over_cap
 from assay.pipeline.common import (
@@ -376,25 +376,7 @@ def stage_ingest(services: Services, run_id: int) -> None:
         run.snapshot_id = snapshot.id
         record_changes(session, run, snapshot)
 
-        session.execute(delete(PrThread).where(PrThread.pr_id == pr.id))
-        for comment in comments:
-            session.add(
-                PrThread(
-                    pr_id=pr.id,
-                    github_id=comment.id,
-                    in_reply_to_id=comment.in_reply_to_id,
-                    author=comment.author,
-                    path=comment.path,
-                    side=Side(comment.side) if comment.side else None,
-                    line=comment.line,
-                    start_line=comment.start_line,
-                    original_line=comment.original_line,
-                    commit_id=comment.commit_id,
-                    body=comment.body,
-                    html_url=comment.html_url,
-                    created_at_github=comment.created_at,
-                )
-            )
+        store_threads(session, pr.id, comments)
 
 
 def fetch_head(

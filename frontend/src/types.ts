@@ -157,6 +157,8 @@ export interface FollowUpCounts {
   changed: number;
   waiting: number;
   settled: number;
+  /** Threads the author answered last, on comments not fixed or settled. */
+  replies_waiting: number;
 }
 
 export type FollowUpBrief = FollowUpCounts;
@@ -177,6 +179,15 @@ export interface PostedThreadView {
   severity: Severity | null;
   finding_id: number | null;
   settled: "reply_accepted" | "dropped" | null;
+  replies: {
+    id: number;
+    author: string;
+    body: string;
+    html_url: string;
+    created_at: string | null;
+    from_you: boolean;
+  }[];
+  reply_waiting: boolean;
 }
 
 export interface FollowUpView {

@@ -15,6 +15,7 @@ const counts = {
   changed: 1,
   waiting: 0,
   settled: 1,
+  replies_waiting: 0,
 };
 
 describe("remainingLabel", () => {
@@ -25,9 +26,11 @@ describe("remainingLabel", () => {
 });
 
 describe("followUpSummary", () => {
-  it("is the remaining count", () => {
+  it("adds replies waiting", () => {
     const brief: FollowUpBrief = { ...counts };
     expect(followUpSummary(brief)).toBe("2 of 7 remaining");
+    expect(followUpSummary({ ...brief, replies_waiting: 1 })).toBe("2 of 7 remaining · 1 reply waiting");
+    expect(followUpSummary({ ...brief, replies_waiting: 2 })).toBe("2 of 7 remaining · 2 replies waiting");
   });
 });
 

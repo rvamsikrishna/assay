@@ -154,7 +154,7 @@ function PrRow({ pr, inFeature, selected, today, onTag, onRetry, onChanged }: Pr
             )}
             {pr.follow_up && (
               <span
-                className={`fu-pill is-${pr.follow_up.remaining === 0 ? "ok" : "info"}`}
+                className={`fu-pill is-${pr.follow_up.remaining === 0 ? "ok" : pr.follow_up.replies_waiting > 0 ? "warn" : "info"}`}
                 title="Your posted comments: open the PR's Follow-up tab for each one"
                 data-testid="follow-up-summary"
               >

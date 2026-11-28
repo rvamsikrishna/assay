@@ -252,6 +252,7 @@ def follow_up_brief(pr: PullRequest) -> dict[str, Any] | None:
 
 def comment_state_view(state: CommentState) -> dict[str, Any]:
     comment, finding = state.comment, state.finding
+    reviewer = (state.reviewer or "").lower()
     return {
         "id": comment.id,
         "review_id": state.review.id,
@@ -267,6 +268,18 @@ def comment_state_view(state: CommentState) -> dict[str, Any]:
         "severity": finding.severity.value if finding is not None else None,
         "finding_id": finding.id if finding is not None else None,
         "settled": comment.settled,
+        "replies": [
+            {
+                "id": t.github_id,
+                "author": t.author,
+                "body": t.body,
+                "html_url": t.html_url,
+                "created_at": _time(t.created_at_github),
+                "from_you": bool(reviewer) and t.author.lower() == reviewer,
+            }
+            for t in state.replies
+        ],
+        "reply_waiting": state.reply_waiting,
     }
 
 
