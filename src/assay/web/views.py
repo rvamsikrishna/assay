@@ -248,7 +248,7 @@ def follow_up_brief(pr: PullRequest) -> dict[str, Any] | None:
     states = comment_states(session, pr.id) if session is not None else []
     if not states:
         return None
-    return counts(states)
+    return {**counts(states), "status": (pr.follow_up or {}).get("status")}
 
 
 def comment_state_view(state: CommentState) -> dict[str, Any]:
@@ -281,6 +281,8 @@ def comment_state_view(state: CommentState) -> dict[str, Any]:
             for t in state.replies
         ],
         "reply_waiting": state.reply_waiting,
+        "reply_unchecked": state.reply_unchecked,
+        "reply_check": comment.reply_check,
     }
 
 
@@ -288,6 +290,7 @@ def follow_up_view(session: Session, pr: PullRequest) -> dict[str, Any]:
     """The follow-up review on the PR page: your comments and your points."""
     states = comment_states(session, pr.id)
     return {
+        "status": pr.follow_up,
         "counts": counts(states) if states else None,
         "comments": [comment_state_view(s) for s in states],
         "points": [points_view(p) for p in recent_points(session, pr.id)],

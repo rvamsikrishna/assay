@@ -277,7 +277,11 @@ class PrSnapshot(Base):
 
 
 class PrThread(Base):
-    """A review comment already on the PR. Local only; never sent to Claude."""
+    """A review comment on the PR, yours or anyone's.
+
+    Never sent to Claude, except in the follow-up review you start: the replies to your own
+    posted comments go with that comment to the reply check (assay.follow_up.replies).
+    """
 
     __tablename__ = "pr_threads"
     __table_args__ = (UniqueConstraint("pr_id", "github_id"),)

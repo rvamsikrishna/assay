@@ -1,4 +1,4 @@
-"""Your own points over HTTP (assay.follow_up): check them against the latest analysis.
+"""The follow-up review over HTTP (assay.follow_up): start it, and check your own points.
 Nothing here posts."""
 
 from __future__ import annotations
@@ -10,6 +10,8 @@ from pydantic import BaseModel, Field
 
 from assay.db.models import PullRequest
 from assay.follow_up.points import MAX_TEXT, PointsError, queue_points
+from assay.follow_up.replies import request_follow_up
+from assay.pipeline.common import PipelineError
 from assay.web.api import NotifyDep, ServicesDep, SessionDep
 
 router = APIRouter(prefix="/api")
@@ -17,6 +19,17 @@ router = APIRouter(prefix="/api")
 
 class PointsBody(BaseModel):
     text: str = Field(min_length=1, max_length=MAX_TEXT)
+
+
+@router.post("/prs/{pr_id}/follow-up")
+def start_follow_up(pr_id: int, services: ServicesDep, notify: NotifyDep) -> dict[str, Any]:
+    try:
+        status = request_follow_up(services, pr_id)
+    except PipelineError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    notify()
+    services.events.bump()
+    return {"status": status}
 
 
 @router.post("/prs/{pr_id}/points")

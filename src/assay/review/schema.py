@@ -273,6 +273,14 @@ POINTS_SCHEMA = _strict_object(
     }
 )
 
+REPLY_CHECK_SCHEMA = _strict_object(
+    {
+        "verdict": {"type": "string", "enum": ["reply_holds", "comment_stands", "partly"]},
+        "reason": _STRING,
+        "suggested_reply": _STRING,
+    }
+)
+
 VERIFICATION_SCHEMA = _strict_object(
     {
         "notes": _STRING,
@@ -494,6 +502,12 @@ class PointResult(_Model):
 
 class PointsOutput(_Model):
     points: list[dict[str, Any]] = Field(default_factory=list)
+
+
+class ReplyCheckOutput(_Model):
+    verdict: Literal["reply_holds", "comment_stands", "partly"]
+    reason: str = ""
+    suggested_reply: str = ""
 
 
 class RelocateOutput(_Model):

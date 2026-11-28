@@ -3,11 +3,15 @@ import { type ReactNode, useState } from "react";
 import { followUpApi } from "../api";
 import {
   breakdown,
+  JOB_LABELS,
+  jobBusy,
   POINT_LABELS,
   POINT_TONES,
   remainingLabel,
   STATUS_LABELS,
   STATUS_TONES,
+  VERDICT_LABELS,
+  VERDICT_TONES,
   type Tone,
 } from "../lib/followUp";
 import { errorMessage, locationLabel } from "../lib/format";
@@ -42,6 +46,7 @@ function useAction(onChanged: () => void) {
 }
 
 function ThreadCard({ thread }: { thread: PostedThreadView }) {
+  const check = thread.reply_check;
   return (
     <li className={`card card-pad stack fu-thread is-${thread.status}`} data-testid={`fu-thread-${thread.id}`}>
       <div className="row wrap fu-thread-head">
@@ -67,6 +72,12 @@ function ThreadCard({ thread }: { thread: PostedThreadView }) {
             </li>
           ))}
         </ol>
+      )}
+      {check && (
+        <div className={`fu-check is-${VERDICT_TONES[check.verdict]}`} data-testid="reply-check">
+          <b className="small">{VERDICT_LABELS[check.verdict]}</b>
+          <Markdown text={check.reason} />
+        </div>
       )}
     </li>
   );
@@ -162,6 +173,9 @@ interface Props {
 
 export function FollowUpPanel({ detail, onChanged }: Props) {
   const view = detail.follow_up;
+  const job = view.status;
+  const busyJob = jobBusy(job?.status);
+  const { busy, error, act } = useAction(onChanged);
   const counts = view.counts;
   return (
     <div className="stack fu-panel">
@@ -173,15 +187,41 @@ export function FollowUpPanel({ detail, onChanged }: Props) {
               {remainingLabel(counts)}
             </span>
           )}
+          {counts && (
+            <button
+              type="button"
+              className="btn btn-primary push-end"
+              disabled={busy || busyJob}
+              onClick={() => void act(() => followUpApi.start(detail.pr.id))}
+            >
+              <Icon name="refresh" />
+              {busyJob ? "Following up…" : "Follow-up review"}
+            </button>
+          )}
         </div>
         {counts ? (
-          <p className="small">{breakdown(counts)}</p>
+          <>
+            <p className="small">{breakdown(counts)}</p>
+            <p className="xs muted">
+              The follow-up review looks for new commits and analyses them, reads the author&apos;s replies, and asks the
+              model whether each reply holds. Your comments and the replies are sent to the model. Nothing is posted.
+            </p>
+          </>
         ) : (
           <p className="small muted">
             Nothing posted yet. Once you post a review, this tab shows what happened to each comment: fixed, still open, or
             answered.
           </p>
         )}
+        {job && (
+          <p className={`small${job.status === "failed" ? " error" : ""}`} role="status">
+            {JOB_LABELS[job.status]}
+            {job.status === "done" && job.checked !== undefined && ` · ${job.checked} repl${job.checked === 1 ? "y" : "ies"} checked`}
+            {job.status === "done" && job.cost_usd ? ` · $${job.cost_usd.toFixed(3)}` : ""}
+            {job.status === "failed" && job.error ? `: ${job.error}` : ""}
+          </p>
+        )}
+        {error && <p className="error small">{error}</p>}
       </section>
 
       {view.comments.length > 0 && (

@@ -170,7 +170,7 @@ export function makeDetail(overrides: Partial<PrDetail> = {}): PrDetail {
     findings: [makeFinding()],
     threads: [],
     drafts: [],
-    follow_up: { counts: null, comments: [], points: [] },
+    follow_up: { status: null, counts: null, comments: [], points: [] },
     posted_reviews: [],
     ...overrides,
   };
@@ -194,6 +194,8 @@ export function makeThread(overrides: Partial<PostedThreadView> = {}): PostedThr
     settled: null,
     replies: [],
     reply_waiting: false,
+    reply_unchecked: false,
+    reply_check: null,
     ...overrides,
   };
 }

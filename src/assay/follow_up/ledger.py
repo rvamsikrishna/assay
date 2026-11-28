@@ -68,6 +68,14 @@ class CommentState:
             return False
         return self.reviewer is None or last.author.lower() != self.reviewer.lower()
 
+    @property
+    def reply_unchecked(self) -> bool:
+        """A reply waiting that the model has not read yet (assay.follow_up.replies)."""
+        last = self.last_reply
+        if not self.reply_waiting or last is None:
+            return False
+        return (self.comment.reply_check or {}).get("reply_id") != last.github_id
+
 
 @dataclass(frozen=True)
 class _Context:
@@ -179,4 +187,5 @@ def counts(states: list[CommentState]) -> dict[str, int]:
         "remaining": sum(1 for s in states if s.status not in DONE),
         **tally,
         "replies_waiting": sum(1 for s in states if s.reply_waiting),
+        "replies_unchecked": sum(1 for s in states if s.reply_unchecked),
     }

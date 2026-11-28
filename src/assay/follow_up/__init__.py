@@ -4,7 +4,9 @@
   replies to it, and the remaining count;
 - `points`: points you type for the model to check against a finished analysis; the ones
   that hold become findings with draft comments;
-- `asking`: one tool-using question with a JSON answer, used by `points`;
+- `replies`: the follow-up review itself: re-analyse if there are new commits, then ask the
+  model whether each reply to your comments holds;
+- `asking`: one tool-using question with a JSON answer, shared by the two above;
 - `sources`: which findings came from your points, for tracking to carry them forward.
 
 Nothing here posts.

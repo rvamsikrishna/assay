@@ -185,7 +185,7 @@ def tagged_body(draft: DraftComment) -> str:
     return f"{tag}\n\n{_text(draft)}" if tag else _text(draft)
 
 
-def _untagged(body: str) -> str:
+def untagged(body: str) -> str:
     """A posted comment without its tag line, to compare with a draft's text."""
     first, _, rest = body.partition("\n")
     return rest.strip() if first.startswith("![") and f"]({SHIELDS}" in first else body
@@ -237,7 +237,7 @@ def find_duplicates(
             lines = _thread_lines(thread)
             if lines is None or lines[1] < draft.start_line or draft.end_line < lines[0]:
                 continue
-            score = similar(_text(draft), _untagged(thread.body))
+            score = similar(_text(draft), untagged(thread.body))
             if score >= DUPLICATE_SIMILARITY:
                 found.append(Duplicate(draft.id, thread.author, thread.html_url, round(score, 2)))
                 break

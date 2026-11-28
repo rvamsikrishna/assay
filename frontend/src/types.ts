@@ -148,6 +148,9 @@ export interface PrSummary {
 /** Where a comment you posted stands (src/assay/follow_up/ledger.py). */
 export type CommentStatus = "fixed" | "open" | "changed" | "waiting" | "settled";
 
+/** The follow-up job's progress; analysing while it waits for the new commits' analysis. */
+export type FollowUpJobStatus = "queued" | "running" | "analysing" | "done" | "failed";
+
 export interface FollowUpCounts {
   posted: number;
   /** Not fixed and not settled. */
@@ -159,9 +162,15 @@ export interface FollowUpCounts {
   settled: number;
   /** Threads the author answered last, on comments not fixed or settled. */
   replies_waiting: number;
+  /** Of those, the ones the model has not read yet. */
+  replies_unchecked: number;
 }
 
-export type FollowUpBrief = FollowUpCounts;
+export interface FollowUpBrief extends FollowUpCounts {
+  status: FollowUpJobStatus | null;
+}
+
+export type ReplyVerdict = "reply_holds" | "comment_stands" | "partly" | "failed";
 
 export interface PostedThreadView {
   id: number;
@@ -188,6 +197,15 @@ export interface PostedThreadView {
     from_you: boolean;
   }[];
   reply_waiting: boolean;
+  reply_unchecked: boolean;
+  reply_check: {
+    verdict: ReplyVerdict;
+    reason: string;
+    suggested_reply: string;
+    reply_id: number | null;
+    head_sha: string;
+    checked_at: string;
+  } | null;
 }
 
 export type PointVerdict = "holds" | "does_not_hold" | "unclear";
@@ -205,6 +223,15 @@ export interface PointsView {
 }
 
 export interface FollowUpView {
+  status: {
+    status: FollowUpJobStatus;
+    requested_at?: string;
+    finished_at?: string;
+    checked?: number;
+    error?: string | null;
+    cost_usd?: number;
+    run_id?: number;
+  } | null;
   counts: FollowUpCounts | null;
   comments: PostedThreadView[];
   points: PointsView[];

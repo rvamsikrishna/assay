@@ -452,6 +452,9 @@ class Scenario:
     overview_reply: Reply | None = None
     # Your points checked (assay.follow_up.points); by default Harness.points_reply.
     points_reply: Reply | None = None
+    # A reply to your comment checked (assay.follow_up.replies): the verdict by default.
+    reply_verdict: str = "comment_stands"
+    reply_check_reply: Reply | None = None
 
 
 class Harness:
@@ -531,6 +534,15 @@ class Harness:
             return self.scenario.verify_reply or self.verifier_reply(body)
         if "tools" in body and body["system"][1]["text"].startswith("The reviewer has read"):
             return self.scenario.points_reply or self.points_reply(body)
+        if "tools" in body and body["system"][1]["text"].startswith("You check one conversation"):
+            return self.scenario.reply_check_reply or Reply.json(
+                {
+                    "verdict": self.scenario.reply_verdict,
+                    "reason": "The sort value still reaches the query at api.py:6.",
+                    "suggested_reply": "The value still goes into the query unchecked.",
+                },
+                model="claude-opus-5-5",
+            )
         if "tools" in body:
             return self.chat_reply(body)
         properties = body["output_config"]["format"]["schema"]["properties"]

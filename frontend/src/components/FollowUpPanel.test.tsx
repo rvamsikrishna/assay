@@ -16,11 +16,12 @@ const counts = {
   waiting: 1,
   settled: 0,
   replies_waiting: 1,
+  replies_unchecked: 0,
 };
 
 function withFollowUp(view: Partial<FollowUpView>) {
   return makeDetail({
-    follow_up: { counts: null, comments: [], points: [], ...view },
+    follow_up: { status: null, counts: null, comments: [], points: [], ...view },
   });
 }
 
@@ -39,6 +40,14 @@ const answered = makeThread({
       from_you: false,
     },
   ],
+  reply_check: {
+    verdict: "comment_stands",
+    reason: "Nothing validates it before `api.py:6`.",
+    suggested_reply: "I can't find that check; the value reaches the query as is.",
+    reply_id: 90,
+    head_sha: "b",
+    checked_at: "2026-11-27T10:00:00Z",
+  },
 });
 
 describe("FollowUpPanel", () => {
@@ -58,18 +67,40 @@ describe("FollowUpPanel", () => {
     expect(screen.getByLabelText("Points to check")).toHaveValue("");
   });
 
-  it("counts what remains", () => {
-    render(<FollowUpPanel detail={withFollowUp({ counts, comments: [answered] })} onChanged={vi.fn()} />);
+  it("counts what remains and starts the follow-up", async () => {
+    const user = userEvent.setup();
+    const start = vi.spyOn(followUpApi, "start").mockResolvedValue({ status: {} });
+    render(
+      <FollowUpPanel
+        detail={withFollowUp({ counts, comments: [answered], status: { status: "done", checked: 1, cost_usd: 0.04 } })}
+        onChanged={vi.fn()}
+      />,
+    );
     expect(screen.getByTestId("fu-remaining")).toHaveTextContent("2 of 3 remaining");
     expect(screen.getByText("1 fixed · 1 still open · 1 no change yet")).toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent("Done · 1 reply checked · $0.040");
+    await user.click(screen.getByRole("button", { name: "Follow-up review" }));
+    expect(start).toHaveBeenCalledWith(1);
   });
 
-  it("shows the thread and the author's replies", () => {
+  it("is busy while the follow-up runs", () => {
+    render(
+      <FollowUpPanel
+        detail={withFollowUp({ counts, status: { status: "analysing" } })}
+        onChanged={vi.fn()}
+      />,
+    );
+    expect(screen.getByRole("button", { name: "Following up…" })).toBeDisabled();
+    expect(screen.getByRole("status")).toHaveTextContent("Analysing the new commits first…");
+  });
+
+  it("shows the thread and the model's reading", () => {
     render(<FollowUpPanel detail={withFollowUp({ counts, comments: [answered] })} onChanged={vi.fn()} />);
     const card = screen.getByTestId("fu-thread-7");
     expect(within(card).getByText("still open")).toBeInTheDocument();
     expect(within(card).getByText("reply waiting")).toBeInTheDocument();
     expect(within(card).getByText("The value is validated upstream.")).toBeInTheDocument();
+    expect(within(card).getByTestId("reply-check")).toHaveTextContent("Your comment stands");
   });
 
   it("lists checked points with their results", () => {
@@ -116,10 +147,9 @@ describe("FollowUpPanel", () => {
 
   it("shows an error from the server", async () => {
     const user = userEvent.setup();
-    vi.spyOn(followUpApi, "checkPoints").mockRejectedValue(new Error("pull request not found"));
+    vi.spyOn(followUpApi, "start").mockRejectedValue(new Error("pull request not found"));
     render(<FollowUpPanel detail={withFollowUp({ counts })} onChanged={vi.fn()} />);
-    await user.type(screen.getByLabelText("Points to check"), "count");
-    await user.click(screen.getByRole("button", { name: "Check these points" }));
+    await user.click(screen.getByRole("button", { name: "Follow-up review" }));
     expect(await screen.findByText("pull request not found")).toBeInTheDocument();
   });
 });

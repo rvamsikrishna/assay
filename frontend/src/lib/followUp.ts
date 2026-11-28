@@ -2,7 +2,9 @@ import type {
   CommentStatus,
   FollowUpBrief,
   FollowUpCounts,
+  FollowUpJobStatus,
   PointVerdict,
+  ReplyVerdict,
 } from "../types";
 
 /** Where a posted comment stands, as the Follow-up tab says it. */
@@ -24,6 +26,20 @@ export const STATUS_TONES: Record<CommentStatus, Tone> = {
   waiting: "muted",
 };
 
+export const VERDICT_LABELS: Record<ReplyVerdict, string> = {
+  reply_holds: "The reply holds",
+  comment_stands: "Your comment stands",
+  partly: "Partly right: your call",
+  failed: "Could not check the reply",
+};
+
+export const VERDICT_TONES: Record<ReplyVerdict, Tone> = {
+  reply_holds: "ok",
+  comment_stands: "warn",
+  partly: "info",
+  failed: "muted",
+};
+
 export const POINT_LABELS: Record<PointVerdict, string> = {
   holds: "holds",
   does_not_hold: "does not hold",
@@ -31,6 +47,18 @@ export const POINT_LABELS: Record<PointVerdict, string> = {
 };
 
 export const POINT_TONES: Record<PointVerdict, Tone> = { holds: "warn", does_not_hold: "ok", unclear: "muted" };
+
+export const JOB_LABELS: Record<FollowUpJobStatus, string> = {
+  queued: "Waiting to start…",
+  analysing: "Analysing the new commits first…",
+  running: "Reading the replies and checking them…",
+  done: "Done",
+  failed: "Failed",
+};
+
+export function jobBusy(status: FollowUpJobStatus | null | undefined): boolean {
+  return status === "queued" || status === "running" || status === "analysing";
+}
 
 function plural(count: number, word: string, many = `${word}s`): string {
   return `${count} ${count === 1 ? word : many}`;

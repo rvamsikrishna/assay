@@ -20,6 +20,7 @@ from assay.db.models import Job, JobStatus
 from assay.db.types import utcnow
 from assay.features import OVERVIEW_JOB, coordinate_run, write_overview
 from assay.follow_up.points import POINTS_JOB, check_points
+from assay.follow_up.replies import FOLLOW_UP_JOB, after_analysis, run_follow_up
 from assay.intake import take_in
 from assay.pipeline.analysis import ANALYSE_JOB, run_analysis
 from assay.pipeline.drafts import GENERATE_JOB, generate_drafts
@@ -46,13 +47,14 @@ def _analyse(services: Services, payload: dict[str, Any]) -> None:
     """Analyse; once done, run the PR's probes again at the new head (assay.probe.service).
 
     Whether it finished or failed, the PR's feature may now need cross-checks or its overview
-    (assay.features).
+    (assay.features), and a follow-up review waiting for it carries on (assay.follow_up).
     """
     run_id = int(payload["run_id"])
     try:
         run_analysis(services, run_id)
     finally:
         coordinate_run(services, run_id)
+        after_analysis(services, run_id)
     queue_reruns(services, run_id)
 
 
@@ -65,6 +67,7 @@ DEFAULT_HANDLERS: dict[str, Handler] = {
     TRIAL_JOB: lambda services, payload: run_trial(services, int(payload["trial_id"])),
     CHECK_JOB: _check,
     POINTS_JOB: lambda services, payload: check_points(services, int(payload["points_id"])),
+    FOLLOW_UP_JOB: run_follow_up,
     OVERVIEW_JOB: lambda services, payload: write_overview(services, int(payload["group_id"])),
     PROBE_RUN_JOB: lambda services, payload: run_probe(services, int(payload["run_id"])),
     PROBE_SUGGEST_JOB: lambda services, payload: suggest(services, int(payload["target_id"])),

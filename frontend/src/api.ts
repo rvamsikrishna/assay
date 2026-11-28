@@ -209,6 +209,8 @@ export const api = {
 };
 
 export const followUpApi = {
+  /** Re-analyse new commits if any, read the replies, and ask whether each one holds. */
+  start: (prId: number) => request<{ status: unknown }>("POST", `/api/prs/${prId}/follow-up`),
   checkPoints: (prId: number, text: string) => request<{ id: number }>("POST", `/api/prs/${prId}/points`, { text }),
 };
 

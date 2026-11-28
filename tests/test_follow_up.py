@@ -9,6 +9,7 @@ from sqlalchemy import select
 
 from assay.db.engine import session_scope
 from assay.db.models import (
+    AnalysisRun,
     ConfidenceTier,
     DraftComment,
     DraftState,
@@ -20,13 +21,21 @@ from assay.db.models import (
     PullRequest,
     ReviewEvent,
     ReviewPoints,
+    RunStatus,
     Severity,
 )
 from assay.follow_up import ledger
 from assay.follow_up.ledger import CommentState, comment_states
 from assay.follow_up.points import PointsError, check_points, queue_points, split_points
+from assay.follow_up.replies import (
+    FOLLOW_UP_JOB,
+    after_analysis,
+    request_follow_up,
+    run_follow_up,
+)
 from assay.github.posting import plan_review, post_review
 from assay.github.urls import parse_pr_ref
+from assay.jobs import DEFAULT_HANDLERS
 from assay.pipeline.analysis import ANALYSE_JOB, get_or_create_pr, queue_analysis, run_analysis
 from assay.pipeline.drafts import generate_drafts
 from assay.updates import check_updates
@@ -203,6 +212,7 @@ class TestReplies:
         assert state.reviewer == "reviewer"
         assert [r.body for r in state.replies] == ["The sort value is validated upstream."]
         assert state.reply_waiting
+        assert state.reply_unchecked
         assert not _states(h, pr_id)[5].reply_waiting
 
     def test_your_own_answer_last_is_not_waiting(self, h: Harness) -> None:
@@ -242,7 +252,7 @@ class TestReplies:
         assert brief["replies_waiting"] == 1
         assert brief["remaining"] == brief["posted"]
         listed = _client(h).get("/api/prs").json()
-        assert listed[0]["follow_up"]["replies_waiting"] == 1
+        assert listed[0]["follow_up"]["replies_unchecked"] == 1
 
 
 # --- step 3: your own points ----------------------------------------------------------------
@@ -381,3 +391,119 @@ class TestPoints:
         assert points[0]["status"] == "done"
         assert points[0]["results"][0]["verdict"] == "holds"
         assert client.post("/api/prs/999/points", json={"text": "x"}).status_code == 404
+
+
+# --- step 4: the follow-up review -----------------------------------------------------------
+
+
+class TestFollowUp:
+    def test_without_new_commits_it_checks_the_replies(self, h: Harness) -> None:
+        pr_id, comments = _posted(h)
+        _author_reply(h, comments[6], "The sort value is validated upstream.")
+        status = request_follow_up(h.services, pr_id)
+        assert status["status"] == "queued"
+        run_follow_up(h.services, {"pr_id": pr_id})
+        with h.sessions() as session:
+            pr = session.get(PullRequest, pr_id)
+            assert pr is not None
+            assert pr.follow_up is not None
+            assert pr.follow_up["status"] == "done"
+            assert pr.follow_up["checked"] == 1
+            comment = session.get(PostedComment, comments[6].id)
+            assert comment is not None
+            check = comment.reply_check
+            assert check is not None
+            assert check["verdict"] == "comment_stands"
+            assert check["reply_id"] == 9001
+            assert check["suggested_reply"].startswith("The value still goes")
+        # The reply went to the model with your comment, as the follow-up says it will.
+        asked = [
+            r
+            for r in h.anthropic.requests
+            if "tools" in r and r["system"][1]["text"].startswith("You check one conversation")
+        ]
+        assert len(asked) == 1
+        assert "validated upstream" in str(asked[0]["messages"][0]["content"])
+        state = _states(h, pr_id)[6]
+        assert state.reply_waiting
+        assert not state.reply_unchecked
+        # Asked once: a second follow-up with no new reply asks nothing.
+        run_follow_up(h.services, {"pr_id": pr_id})
+        assert len([r for r in h.anthropic.requests if "tools" in r]) >= 1
+        with h.sessions() as session:
+            pr = session.get(PullRequest, pr_id)
+            assert pr is not None
+            assert pr.follow_up is not None
+            assert pr.follow_up["checked"] == 0
+
+    def test_new_commits_are_analysed_first(self, h: Harness) -> None:
+        pr_id, comments = _posted(h)
+        _author_reply(h, comments[6], "Fixed it with an allow-list.")
+        _quiet_agents(h)
+        _push(h, {"api.py": SAFE_API})
+        run_follow_up(h.services, {"pr_id": pr_id})
+        with h.sessions() as session:
+            pr = session.get(PullRequest, pr_id)
+            assert pr is not None
+            assert pr.follow_up is not None
+            assert pr.follow_up["status"] == "analysing"
+            run = session.get(AnalysisRun, pr.follow_up["run_id"])
+            assert run is not None
+            assert run.config["follow_up"] is True
+            run_id = run.id
+        DEFAULT_HANDLERS[ANALYSE_JOB](h.services, {"run_id": run_id})
+        with h.sessions() as session:
+            job = session.scalar(
+                select(Job).where(Job.type == FOLLOW_UP_JOB, Job.status == JobStatus.QUEUED)
+            )
+            assert job is not None
+            assert job.payload == {"pr_id": pr_id, "after_run": run_id}
+            payload = dict(job.payload)
+        run_follow_up(h.services, payload)
+        states = _states(h, pr_id)
+        # Fixed by the new commits, so its reply needs no check.
+        assert states[6].status == ledger.FIXED
+        assert not states[6].reply_waiting
+        with h.sessions() as session:
+            pr = session.get(PullRequest, pr_id)
+            assert pr is not None
+            assert pr.follow_up is not None
+            assert pr.follow_up["status"] == "done"
+            assert pr.follow_up["checked"] == 0
+
+    def test_a_failed_analysis_stops_the_follow_up(self, h: Harness) -> None:
+        pr_id, _comments_before = _posted(h)
+        with session_scope(h.sessions) as session:
+            pr = session.get(PullRequest, pr_id)
+            assert pr is not None
+            run = queue_analysis(session, h.services, pr)
+            run.config = {**run.config, "follow_up": True}
+            run.status = RunStatus.FAILED
+            run_id = run.id
+        after_analysis(h.services, run_id)
+        with h.sessions() as session:
+            pr = session.get(PullRequest, pr_id)
+            assert pr is not None
+            assert pr.follow_up is not None
+            assert pr.follow_up["status"] == "failed"
+
+    def test_a_failed_check_is_asked_again(self, h: Harness) -> None:
+        h.scenario.reply_check_reply = Reply.json({"verdict": "maybe"})
+        pr_id, comments = _posted(h)
+        _author_reply(h, comments[6], "Validated upstream.")
+        run_follow_up(h.services, {"pr_id": pr_id})
+        state = _states(h, pr_id)[6]
+        assert state.comment.reply_check is not None
+        assert state.comment.reply_check["verdict"] == "failed"
+        assert state.reply_unchecked
+
+    def test_the_api_starts_it_once(self, h: Harness) -> None:
+        pr_id, _comments_before = _posted(h)
+        client = _client(h)
+        first = client.post(f"/api/prs/{pr_id}/follow-up")
+        assert first.json()["status"]["status"] == "queued"
+        client.post(f"/api/prs/{pr_id}/follow-up")
+        with h.sessions() as session:
+            jobs = list(session.scalars(select(Job).where(Job.type == FOLLOW_UP_JOB)))
+        assert len(jobs) == 1
+        assert client.post("/api/prs/999/follow-up").status_code == 404
