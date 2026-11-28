@@ -523,6 +523,8 @@ export interface AgentSummary {
   /** A custom agent's path rules, as regular expressions. */
   path_rules: string[];
   extra_context: string[];
+  /** Review efforts at which the agent is asked in the combined call, on the combined model. */
+  together_at: string[];
   /** Running analyses where this agent is at work now. */
   running_on?: {
     pr_id: number;
@@ -553,6 +555,12 @@ export interface AgentList {
   template: string;
   models: string[];
   default_model: string;
+  /** The model of the call that asks several agents together. */
+  combined_model: string;
+  /** Input price per million tokens, by model. */
+  input_prices: Record<string, number>;
+  /** Whether reviewers are asked together at all. */
+  combines: boolean;
   categories: Record<string, string>;
 }
 

@@ -303,6 +303,7 @@ export const agentsApi = {
   reset: (slug: string) => request<AgentDetail>("POST", `/api/agents/${encodeURIComponent(slug)}/reset`),
   create: (agent: NewAgent) => request<AgentDetail>("POST", "/api/agents", agent),
   remove: (slug: string) => request<unknown>("DELETE", `/api/agents/${encodeURIComponent(slug)}`),
+  clearModels: () => request<{ cleared: number }>("POST", "/api/agents/clear-models"),
   costs: () => request<CostReport>("GET", "/api/costs"),
   trials: (slug: string) => request<TrialList>("GET", `/api/agents/${encodeURIComponent(slug)}/trials`),
   startTrial: (slug: string, prId: number, prompt: string) =>

@@ -36,10 +36,13 @@ from assay.db.models import (
     PullRequest,
     RunStatus,
 )
+from assay.llm.pricing import price_for
 from assay.pipeline.common import latest_run
+from assay.pipeline.specialists import asked_together
 from assay.pipeline.trial import TrialError, start_trial
 from assay.review.agents import AGENT_TEMPLATE, REQUIRED_SLUGS, describe_rule
 from assay.review.categories import CATEGORIES
+from assay.review.effort import LEVELS, preset
 from assay.web.api import NotifyDep, ServicesDep, SessionDep
 
 router = APIRouter(prefix="/api")
@@ -135,7 +138,18 @@ def agent_summary(
         "rules": [describe_rule(rule) for rule in agent.rules],
         "path_rules": [str(rule["path"]) for rule in agent.rules if "path" in rule],
         "extra_context": list(agent.extra_context),
+        # The review efforts at which the agent is asked in the combined call, on the
+        # combined model whatever its own.
+        "together_at": together_levels(agent),
     }
+
+
+def together_levels(agent: Agent) -> list[str]:
+    return [
+        level
+        for level in LEVELS
+        if asked_together(agent.slug, agent.extra_context, preset(level).combine)
+    ]
 
 
 def agent_detail(session: Session, agent: Agent) -> dict[str, Any]:
@@ -180,6 +194,11 @@ def agents(session: SessionDep, services: ServicesDep) -> dict[str, Any]:
         "template": AGENT_TEMPLATE,
         "models": list(KNOWN_MODELS),
         "default_model": services.model("specialist"),
+        "combined_model": services.model("combined"),
+        # Input price per million tokens, to say what a model of its own costs.
+        "input_prices": {m: price_for(m).input for m in KNOWN_MODELS},
+        # Whether reviewers are asked together at all (Settings.combine_reviewers).
+        "combines": services.settings.combine_reviewers,
         "pr_agent": {
             "installed": pragent.installed_version(services.settings.data_dir)
             if services.settings.pr_agent_command is None
@@ -188,6 +207,17 @@ def agents(session: SessionDep, services: ServicesDep) -> dict[str, Any]:
         },
         "categories": CATEGORIES,
     }
+
+
+@router.post("/agents/clear-models")
+def clear_models(session: SessionDep, services: ServicesDep) -> dict[str, Any]:
+    """Every agent back on the default model: one model family shares one cached pack."""
+    rows = list(session.scalars(select(Agent).where(Agent.model_override.is_not(None))))
+    for row in rows:
+        row.model_override = None
+    session.commit()
+    services.events.bump()
+    return {"cleared": len(rows)}
 
 
 @router.get("/agents/{slug}")

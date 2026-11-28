@@ -27,6 +27,7 @@ function summary(overrides: Partial<AgentSummary> = {}): AgentSummary {
     rules: ["code changes and no test file does"],
     path_rules: [],
     extra_context: [],
+    together_at: ["low", "medium"],
     ...overrides,
   };
 }
@@ -57,6 +58,9 @@ const LIST: AgentList = {
   template: "Look for:\n- (things)",
   models: ["claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5"],
   default_model: "claude-sonnet-5-5",
+  combined_model: "claude-sonnet-5-5",
+  input_prices: { "claude-haiku-5-5": 0.1, "claude-sonnet-5-5": 2, "claude-opus-5-5": 4 },
+  combines: true,
   categories: CATEGORIES,
 };
 
@@ -175,10 +179,32 @@ describe("AgentPage", () => {
     const update = vi.spyOn(agentsApi, "update").mockResolvedValue(detail());
     render(<AgentPage slug="testing" version={0} />);
     await user.selectOptions(await screen.findByLabelText("Model"), "claude-opus-5-5");
+    // What the choice means: asked together it runs on the combined model; alone it pays more.
+    expect(screen.getByTestId("model-note")).toHaveTextContent(
+      "At low and medium effort this agent is asked together with others on claude-sonnet-5-5",
+    );
+    expect(screen.getByTestId("model-note")).toHaveTextContent("its tokens cost 2× as much");
     await user.click(screen.getByLabelText(/Enabled/));
     await user.click(screen.getByRole("button", { name: "Save settings" }));
     expect(update).toHaveBeenCalledWith("testing", { model: "claude-opus-5-5", enabled: false });
     expect(await screen.findByText("Saved. The next analysis uses it.")).toBeInTheDocument();
+  });
+
+  it("says when agents have a model of their own and puts them all back on the default", async () => {
+    const user = userEvent.setup();
+    const own: AgentList = {
+      ...LIST,
+      agents: [summary({ slug: "security", name: "Security", model: "claude-opus-5-5" }), summary()],
+    };
+    vi.spyOn(agentsApi, "list").mockResolvedValueOnce(own).mockResolvedValue(LIST);
+    const clear = vi.spyOn(agentsApi, "clearModels").mockResolvedValue({ cleared: 1 });
+    render(<Agents version={0} />);
+    const notice = await screen.findByTestId("own-models");
+    expect(notice).toHaveTextContent("One agent has a model of their own.");
+    await user.click(within(notice).getByRole("button", { name: "Use claude-sonnet-5-5 for all agents" }));
+    expect(clear).toHaveBeenCalled();
+    expect(await screen.findByText("1 agent now uses claude-sonnet-5-5.")).toBeInTheDocument();
+    expect(screen.queryByTestId("own-models")).not.toBeInTheDocument();
   });
 
   it("does not let a required agent be disabled", async () => {

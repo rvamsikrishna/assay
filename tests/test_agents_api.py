@@ -53,6 +53,17 @@ class TestList:
         assert body["template"] == AGENT_TEMPLATE
         assert body["default_model"] == "claude-sonnet-5-5"
         assert "claude-opus-5-5" in body["models"]
+        assert body["combined_model"] == "claude-sonnet-5-5"
+        prices = body["input_prices"]
+        assert prices["claude-opus-5-5"] == 2 * prices["claude-sonnet-5-5"]
+        # The harness asks every agent on its own unless a test turns combining on.
+        assert body["combines"] is False
+        agents = {a["slug"]: a for a in body["agents"]}
+        # Where an agent is asked together with others, on the combined model.
+        assert agents["design"]["together_at"] == ["low", "medium"]
+        assert agents["security"]["together_at"] == ["low"]
+        # The database agent reads the schema too, so it is always asked on its own.
+        assert agents["database"]["together_at"] == []
         assert body["categories"]["security"] == "Security risks"
         agents = {a["slug"]: a for a in body["agents"]}
         assert len(agents) == len(DEFAULTS_BY_SLUG)
@@ -152,6 +163,13 @@ class TestSettings:
             == "claude-opus-5-5"
         )
         assert client.patch("/api/agents/design", json={"model": ""}).json()["model"] is None
+
+    def test_every_agent_back_on_the_default_model(self, client: TestClient) -> None:
+        for slug in ("design", "security"):
+            client.patch(f"/api/agents/{slug}", json={"model": "claude-opus-5-5"})
+        assert client.post("/api/agents/clear-models").json() == {"cleared": 2}
+        assert {a["model"] for a in _agents(client).values()} == {None}
+        assert client.post("/api/agents/clear-models").json() == {"cleared": 0}
 
 
 class TestCustomAgents:

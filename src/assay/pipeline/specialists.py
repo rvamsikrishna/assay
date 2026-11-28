@@ -17,7 +17,7 @@ import dataclasses
 import json
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import asdict, dataclass
 from functools import partial
@@ -557,12 +557,17 @@ def combined_system(agents: list[AgentConfig]) -> str:
 
 
 def joins_combined(agent: AgentConfig, combine: str) -> bool:
-    """Whether the agent is asked in the combined call at this review effort. Agents with
-    inputs of their own (the database schema, the other PRs) or that are not a reviewer of
-    this app (PR-Agent) are always asked on their own."""
-    if combine == "none" or agent.extra_context or agent.slug in (CONTRACT_SLUG, PR_AGENT_SLUG):
+    """Whether the agent is asked in the combined call at this review effort."""
+    return asked_together(agent.slug, agent.extra_context, combine)
+
+
+def asked_together(slug: str, extra_context: Sequence[str], combine: str) -> bool:
+    """Whether an agent is asked in the combined call, on the combined model whatever its own:
+    agents with inputs of their own (the database schema, the other PRs) or that are not a
+    reviewer of this app (PR-Agent) are always asked on their own."""
+    if combine == "none" or extra_context or slug in (CONTRACT_SLUG, PR_AGENT_SLUG):
         return False
-    return combine == "all" or not agent.required_by_code
+    return combine == "all" or slug not in REQUIRED_SLUGS
 
 
 def combine_mode(services: Services, level: str) -> str:

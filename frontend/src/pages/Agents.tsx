@@ -1,6 +1,7 @@
 import { useState } from "react";
 
 import { agentsApi } from "../api";
+import { modelNote, withOwnModel } from "../lib/agentModels";
 import { errorMessage, locationLabel, percent } from "../lib/format";
 import { navigate, useResource } from "../lib/hooks";
 import { lineDiff } from "../lib/lineDiff";
@@ -45,6 +46,7 @@ export function Agents({ version }: { version: number }) {
         others. Editing a prompt saves a new version, and findings record the version that produced them.
       </p>
       {list.error && <p className="error">{list.error}</p>}
+      {data && <OwnModels list={data} onCleared={list.reload} />}
       {data && (
         <table className="agents-table">
           <thead>
@@ -114,6 +116,41 @@ export function Agents({ version }: { version: number }) {
         </button>
       </div>
     </main>
+  );
+}
+
+/** Agents on a model of their own: each writes its own cached copy of the PR. */
+function OwnModels({ list, onCleared }: { list: AgentList; onCleared: () => void }) {
+  const [status, setStatus] = useState<string | null>(null);
+  const count = withOwnModel(list.agents, list.default_model);
+  if (count === 0) return status ? <p className="muted small">{status}</p> : null;
+  const clear = (): void => {
+    agentsApi
+      .clearModels()
+      .then((result) => {
+        setStatus(
+          result.cleared === 1
+            ? `1 agent now uses ${list.default_model}.`
+            : `${String(result.cleared)} agents now use ${list.default_model}.`,
+        );
+        onCleared();
+      })
+      .catch((e: unknown) => {
+        setStatus(errorMessage(e));
+      });
+  };
+  return (
+    <div className="notice notice-info" data-testid="own-models">
+      <p>
+        {count === 1 ? "One agent has" : `${String(count)} agents have`} a model of their own. An agent asked on its own
+        with another model than {list.default_model} cannot reuse the PR the other reviewers cached, so each review sends
+        it again, and a dearer model costs more for every token.
+      </p>
+      <button type="button" onClick={clear}>
+        Use {list.default_model} for all agents
+      </button>
+      {status && <p className="error">{status}</p>}
+    </div>
   );
 }
 
@@ -312,9 +349,11 @@ function SettingsForm({
               </option>
             ))}
           </select>
-          <span className="muted small">
-            Another model reads the shared PR context without the cache the other agents share, so it costs more.
-          </span>
+          {modelNote(agent, model || null, list) && (
+            <span className="muted small" data-testid="model-note">
+              {modelNote(agent, model || null, list)}
+            </span>
+          )}
         </label>
       </div>
       {agent.built_in ? (
