@@ -281,6 +281,8 @@ describe("ReviewPanel with the follow-up", () => {
   const followUp = {
     status: null,
     counts: null,
+    readiness: { event: "APPROVE" as const, reasons: ["Every comment is fixed or settled."] },
+    new_since_review: [],
     comments: [waiting],
     points: [],
   };
@@ -321,4 +323,12 @@ describe("ReviewPanel with the follow-up", () => {
     expect(await screen.findByText(/Not every reply went out: reply on api.py line 6: 404/)).toBeInTheDocument();
   });
 
+  it("offers the follow-up's suggested review type", async () => {
+    const user = userEvent.setup();
+    render(<ReviewPanel detail={makeDetail({ follow_up: followUp })} onChanged={vi.fn()} />);
+    expect(screen.getByTestId("suggested-event")).toHaveTextContent("The follow-up suggests Approve.");
+    await user.click(screen.getByRole("button", { name: "Use it" }));
+    expect(screen.getByLabelText("Approve")).toBeChecked();
+    expect(screen.queryByRole("button", { name: "Use it" })).toBeNull();
+  });
 });

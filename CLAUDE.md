@@ -84,6 +84,11 @@ Backend, `src/assay/`:
   imports, so `common.py` can use it),
   `grouping.py` (large PRs: related-file groups, by rules then one small-model call if needed;
   stored in `run.config["groups"]`, each agent's group results on `AgentRun.group_results`).
+- `follow_up/` (the follow-up review): `ledger.py` (each posted comment's status, replies,
+  remaining count, the suggested review type), `points.py` (your own points checked against an
+  analysis, added as findings), `replies.py` (the follow-up job: analyse new commits, then the
+  reply checks), `asking.py` (a tool-using question with a JSON answer), `sources.py`. Routes in
+  `web/follow_up_api.py`; replies are posted by `github/posting.py` with the review.
 - `review/`: prompts, JSON schemas, agents and categories (the nine headings), anchoring,
   strictness, verdict. `analysis/`: context pack, signals, risk, secret scan, call sites, CI.
 - `review/checklists/`: language checklists vendored from alibaba/open-code-review (see NOTICE), path matching, `.opencodereview/rule.json`.
@@ -100,6 +105,7 @@ Backend, `src/assay/`:
   suggestions and typed words), `testcode.py` (a run as pytest or Vitest, and as a comment).
 
 Frontend, `frontend/src/`: `pages/` (Dashboard, PrPage, FeaturePage, Agents, Rules, Costs, Settings;
+the Follow-up tab is `components/FollowUpPanel.tsx` with `lib/followUp.ts`;
 the feature workspace is `components/FeatureSwitcher.tsx`, `FeatureReviews.tsx` (post every PR's
 review at once, `github/posting.py` `post_reviews`), `FeatureDiagram.tsx`, with `lib/workspace.ts`
 and `lib/featureFlow.ts`),

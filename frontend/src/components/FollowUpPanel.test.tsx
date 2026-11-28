@@ -21,7 +21,7 @@ const counts = {
 
 function withFollowUp(view: Partial<FollowUpView>) {
   return makeDetail({
-    follow_up: { status: null, counts: null, comments: [], points: [], ...view },
+    follow_up: { status: null, counts: null, readiness: null, new_since_review: [], comments: [], points: [], ...view },
   });
 }
 
@@ -55,7 +55,7 @@ describe("FollowUpPanel", () => {
     const user = userEvent.setup();
     const check = vi.spyOn(followUpApi, "checkPoints").mockResolvedValue({ id: 1 });
     const changed = vi.fn();
-    render(<FollowUpPanel detail={withFollowUp({})} onChanged={changed} />);
+    render(<FollowUpPanel detail={withFollowUp({})} onChanged={changed} onOpenReview={vi.fn()} />);
     expect(screen.getByText(/Nothing posted yet/)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Follow-up review" })).toBeNull();
     const button = screen.getByRole("button", { name: "Check these points" });
@@ -74,6 +74,7 @@ describe("FollowUpPanel", () => {
       <FollowUpPanel
         detail={withFollowUp({ counts, comments: [answered], status: { status: "done", checked: 1, cost_usd: 0.04 } })}
         onChanged={vi.fn()}
+        onOpenReview={vi.fn()}
       />,
     );
     expect(screen.getByTestId("fu-remaining")).toHaveTextContent("2 of 3 remaining");
@@ -88,6 +89,7 @@ describe("FollowUpPanel", () => {
       <FollowUpPanel
         detail={withFollowUp({ counts, status: { status: "analysing" } })}
         onChanged={vi.fn()}
+        onOpenReview={vi.fn()}
       />,
     );
     expect(screen.getByRole("button", { name: "Following up…" })).toBeDisabled();
@@ -98,7 +100,7 @@ describe("FollowUpPanel", () => {
     const user = userEvent.setup();
     const settle = vi.spyOn(followUpApi, "settle").mockResolvedValue({ settled: "reply_accepted" });
     const save = vi.spyOn(followUpApi, "saveReply").mockResolvedValue({ reply: null });
-    render(<FollowUpPanel detail={withFollowUp({ counts, comments: [answered] })} onChanged={vi.fn()} />);
+    render(<FollowUpPanel detail={withFollowUp({ counts, comments: [answered] })} onChanged={vi.fn()} onOpenReview={vi.fn()} />);
     const card = screen.getByTestId("fu-thread-7");
     expect(within(card).getByText("still open")).toBeInTheDocument();
     expect(within(card).getByText("reply waiting")).toBeInTheDocument();
@@ -123,7 +125,7 @@ describe("FollowUpPanel", () => {
       my_replies: [{ id: 3, body: "Thanks.", state: "selected", html_url: "", posted_at: null }],
     });
     render(
-      <FollowUpPanel detail={withFollowUp({ counts, comments: [settled, saved] })} onChanged={vi.fn()} />,
+      <FollowUpPanel detail={withFollowUp({ counts, comments: [settled, saved] })} onChanged={vi.fn()} onOpenReview={vi.fn()} />,
     );
     const first = screen.getByTestId("fu-thread-8");
     expect(within(first).queryByLabelText(/Your reply on/)).toBeNull();
@@ -134,6 +136,40 @@ describe("FollowUpPanel", () => {
     expect(within(second).getByText(/goes out with your next post/)).toBeInTheDocument();
     await user.click(within(second).getByRole("button", { name: "Discard reply" }));
     expect(save).toHaveBeenCalledWith(9, "");
+  });
+
+  it("suggests a review type and opens the Review tab", async () => {
+    const user = userEvent.setup();
+    const open = vi.fn();
+    render(
+      <FollowUpPanel
+        detail={withFollowUp({
+          counts: { ...counts, remaining: 0 },
+          readiness: { event: "APPROVE", reasons: ["Every comment is fixed or settled, and nothing new came up."] },
+          new_since_review: [
+            { id: 4, title: "Counting reads the whole table", severity: "low", confidence: "likely", path: "api.py", start_line: 11 },
+          ],
+        })}
+        onChanged={vi.fn()}
+        onOpenReview={open}
+      />,
+    );
+    const ready = screen.getByTestId("readiness");
+    expect(within(ready).getByRole("heading")).toHaveTextContent("Suggested: Approve");
+    expect(screen.getByText("Counting reads the whole table")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Open the Review tab" }));
+    expect(open).toHaveBeenCalled();
+  });
+
+  it("says when new commits need analysing first", () => {
+    render(
+      <FollowUpPanel
+        detail={withFollowUp({ counts, readiness: { event: null, reasons: ["There are new commits."] } })}
+        onChanged={vi.fn()}
+        onOpenReview={vi.fn()}
+      />,
+    );
+    expect(within(screen.getByTestId("readiness")).getByRole("heading")).toHaveTextContent("Not ready to decide");
   });
 
   it("lists checked points with their results", () => {
@@ -169,6 +205,7 @@ describe("FollowUpPanel", () => {
           ],
         })}
         onChanged={vi.fn()}
+        onOpenReview={vi.fn()}
       />,
     );
     const done = screen.getByTestId("points-2");
@@ -180,7 +217,7 @@ describe("FollowUpPanel", () => {
 
   it("opens a reply box on request when nobody has answered", async () => {
     const user = userEvent.setup();
-    render(<FollowUpPanel detail={withFollowUp({ counts, comments: [makeThread({ id: 4 })] })} onChanged={vi.fn()} />);
+    render(<FollowUpPanel detail={withFollowUp({ counts, comments: [makeThread({ id: 4 })] })} onChanged={vi.fn()} onOpenReview={vi.fn()} />);
     const card = screen.getByTestId("fu-thread-4");
     expect(within(card).queryByLabelText(/Your reply on/)).toBeNull();
     await user.click(within(card).getByRole("button", { name: "Reply in the thread" }));
@@ -190,7 +227,7 @@ describe("FollowUpPanel", () => {
   it("shows an error from the server", async () => {
     const user = userEvent.setup();
     vi.spyOn(followUpApi, "start").mockRejectedValue(new Error("pull request not found"));
-    render(<FollowUpPanel detail={withFollowUp({ counts })} onChanged={vi.fn()} />);
+    render(<FollowUpPanel detail={withFollowUp({ counts })} onChanged={vi.fn()} onOpenReview={vi.fn()} />);
     await user.click(screen.getByRole("button", { name: "Follow-up review" }));
     expect(await screen.findByText("pull request not found")).toBeInTheDocument();
   });

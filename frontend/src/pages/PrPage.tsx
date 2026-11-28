@@ -521,7 +521,15 @@ export function PrPage({ prId, version }: { prId: number; version: number }) {
           />
         )}
         {tab === "review" && <ReviewPanel detail={data} onChanged={detail.reload} />}
-        {tab === "follow-up" && <FollowUpPanel detail={data} onChanged={detail.reload} />}
+        {tab === "follow-up" && (
+          <FollowUpPanel
+            detail={data}
+            onChanged={detail.reload}
+            onOpenReview={() => {
+              setTab("review");
+            }}
+          />
+        )}
       </main>
     </>
   );

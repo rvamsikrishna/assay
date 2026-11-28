@@ -477,6 +477,46 @@ test.describe.serial("review a pull request end to end", () => {
     await expect(page.locator('[data-path="api.py"]')).toBeVisible();
   });
 
+  test("follows up on the posted review: the author's reply, your points, and your answer", async ({ page }) => {
+    await page.request.get("/e2e/author-reply");
+    await page.goto("/");
+    await page.getByLabel("Show").selectOption("all");
+    const row = page.getByRole("row", { name: /acme\/shop#1/ });
+    await row.locator(".pr-link").click();
+    await page.getByRole("button", { name: "Check for new commits" }).click();
+    await page.getByRole("tab", { name: /Follow-up/ }).click();
+    await expect(page.getByTestId("fu-remaining")).toContainText(/\d+ of 3 remaining/);
+
+    // The reply is read and checked against the code; the model's suggestion fills the box.
+    await page.getByRole("button", { name: "Follow-up review" }).click();
+    const thread = page.locator(".fu-thread").filter({ hasText: "validated by the router" });
+    await expect(thread.getByTestId("reply-check")).toContainText("Your comment stands", { timeout: 20_000 });
+    const box = thread.getByLabel("Your reply on api.py line 6");
+    await expect(box).toHaveValue("The value still goes into the query unchecked.");
+    await thread.getByRole("button", { name: "Save reply" }).click();
+    await expect(thread.getByText(/goes out with your next post/)).toBeVisible();
+
+    // Your own point is checked against the code and joins the review as a selected comment.
+    await page.getByLabel("Points to check").fill("Does count_orders read every row?");
+    await page.getByRole("button", { name: "Check these points" }).click();
+    await expect(page.locator(".fu-points-run").first()).toContainText("holds", { timeout: 20_000 });
+
+    await page.getByRole("button", { name: "Open the Review tab" }).click();
+    await page.getByRole("button", { name: "Preview what will be sent" }).click();
+    const preview = page.getByTestId("preview");
+    await expect(preview.getByText("Reply 1 of 1")).toBeVisible();
+    await expect(preview).toContainText("This counts every order on each call");
+    const keep = preview.getByRole("button", { name: "Keep both" });
+    if ((await keep.count()) > 0) await keep.click();
+    await preview.getByRole("button", { name: "Post review" }).click();
+    await expect(page.getByRole("status")).toContainText("Posted.");
+
+    const replies = (await githubRequests(page)).filter((r) => r.method === "POST" && r.path.endsWith("/replies"));
+    expect(replies).toHaveLength(1);
+    expect(replies[0]?.token).toBe("github_pat_WRITABLE");
+    expect(replies[0]?.body?.body).toBe("The value still goes into the query unchecked.");
+  });
+
   test("makes a dismissal rule from a finding and manages it", async ({ page }) => {
     await page.goto("/");
     await page.getByLabel("Show").selectOption("all");

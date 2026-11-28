@@ -294,6 +294,8 @@ export function ReviewPanel({ detail, onChanged }: Props) {
   const blocked = plan !== null && plan.problems.length > 0;
   const inlineCount = drafts.filter((d) => d.state === "selected" && d.start_line !== null).length;
   const replyCount = pendingReplies(detail.follow_up);
+  const readiness = detail.follow_up.readiness;
+  const suggested = readiness?.event ? REVIEW_EVENTS.find((e) => e.value === readiness.event) : undefined;
 
   const removeMine = (draftId: number): Promise<void> =>
     run(async () => {
@@ -625,6 +627,24 @@ export function ReviewPanel({ detail, onChanged }: Props) {
         </div>
         <fieldset className="stack events">
           <legend className="field-label">Verdict on GitHub</legend>
+          {suggested && (
+            <p className="xs row wrap" data-testid="suggested-event">
+              <span>
+                The follow-up suggests <b>{suggested.label}</b>.
+              </span>
+              {event !== suggested.value && (
+                <button
+                  type="button"
+                  className="linkbtn xs"
+                  onClick={() => {
+                    setEvent(suggested.value);
+                  }}
+                >
+                  Use it
+                </button>
+              )}
+            </p>
+          )}
           {REVIEW_EVENTS.map((e) => (
             <label key={e.value} className="radio-card">
               <input

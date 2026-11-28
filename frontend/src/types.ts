@@ -235,6 +235,16 @@ export interface FollowUpView {
     run_id?: number;
   } | null;
   counts: FollowUpCounts | null;
+  /** A suggested review type and why; event null when new commits need analysing first. */
+  readiness: { event: ReviewEvent | null; reasons: string[] } | null;
+  new_since_review: {
+    id: number;
+    title: string;
+    severity: Severity;
+    confidence: Confidence;
+    path: string | null;
+    start_line: number | null;
+  }[];
   comments: PostedThreadView[];
   points: PointsView[];
 }

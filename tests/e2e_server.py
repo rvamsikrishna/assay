@@ -5,7 +5,8 @@
 Everything is real except GitHub and Anthropic: git, SQLite, the worker, the API, the security
 checks and the built frontend. A test-only route, /e2e/github-requests, exposes what the fake
 GitHub received so the browser tests can check exactly what was posted, and /e2e/push-commit
-adds a commit to PR #1 for the change-tracking test.
+adds a commit to PR #1 for the change-tracking test; /e2e/author-reply has the PR's author answer
+your posted comment, for the follow-up test.
 
 Probes run on this machine (tests.probe_local) rather than in Docker, so the browser tests need
 neither Docker nor network; the backend says it is not isolated.
@@ -70,6 +71,34 @@ def _credentials_github(request: httpx2.Request) -> httpx2.Response:
         orgs = ["acme", "labs"] if login == "Personal" else []
         return httpx2.Response(200, json=[{"login": org} for org in orgs], headers=headers)
     return httpx2.Response(404, json={"message": "Not Found"})
+
+
+def author_reply(harness: Harness) -> dict[str, int]:
+    """The PR's author answers your posted comment on api.py line 6, as on GitHub."""
+    root = next(
+        c
+        for c in harness.pull.comments
+        if c.get("user", {}).get("login") == harness.github.login
+        and c.get("line") == 6
+        and c.get("in_reply_to_id") is None
+    )
+    reply_id = harness.github.next_comment_id
+    harness.github.next_comment_id += 1
+    harness.pull.comments.append(
+        {
+            "id": reply_id,
+            "in_reply_to_id": root["id"],
+            "user": {"login": "alice"},
+            "path": "api.py",
+            "line": 6,
+            "side": "RIGHT",
+            "commit_id": harness.pull.head_sha,
+            "body": "The sort value is validated by the router before it gets here.",
+            "html_url": f"https://github.com/acme/shop/pull/1#discussion_r{reply_id}",
+            "created_at": "2026-11-27T10:00:00Z",
+        }
+    )
+    return {"reply_id": reply_id}
 
 
 def main() -> None:
@@ -195,6 +224,9 @@ def main() -> None:
         return {"head_sha": harness.push_new_commit()}
 
     # Ahead of the frontend's catch-all route.
+    app.router.routes.insert(
+        0, APIRoute("/e2e/author-reply", lambda: author_reply(harness), methods=["GET"])
+    )
     app.router.routes.insert(0, APIRoute("/e2e/github-requests", github_requests, methods=["GET"]))
     app.router.routes.insert(0, APIRoute("/e2e/push-commit", push_commit, methods=["GET"]))
     uvicorn.run(app, host="127.0.0.1", port=args.port, log_level="warning")

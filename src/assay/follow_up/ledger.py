@@ -1,4 +1,4 @@
-"""Where each comment you posted stands, and how many remain (Follow-up, steps 1 and 2).
+"""Where each comment you posted stands, and whether the PR looks ready (Follow-up, 1, 2, 6).
 
 A comment made from a finding follows that finding through the analyses since: tracking
 (pipeline.tracking) links each run's finding to the one it continues (`previous_finding_id`),
@@ -20,12 +20,14 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from typing import Final
+from typing import Any, Final
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from assay.db.models import (
+    AnalysisRun,
+    ConfidenceTier,
     DraftComment,
     Finding,
     FindingState,
@@ -33,6 +35,9 @@ from assay.db.models import (
     PostedReview,
     PrSnapshot,
     PrThread,
+    PullRequest,
+    ReviewEvent,
+    Severity,
 )
 from assay.pipeline.common import latest_run
 
@@ -43,6 +48,8 @@ WAITING: Final = "waiting"
 SETTLED: Final = "settled"
 DONE: Final = (FIXED, SETTLED)
 SETTLE_CHOICES: Final = ("reply_accepted", "dropped")
+_LIVE: Final = (FindingState.OPEN, FindingState.CONVERTED)
+_SERIOUS: Final = (Severity.CRITICAL, Severity.HIGH)
 
 
 @dataclass
@@ -176,7 +183,7 @@ def _finding_of(comment: PostedComment, ctx: _Context) -> Finding | None:
     return _latest(source, ctx.successors) if source is not None else None
 
 
-# --- counts ---------------------------------------------------------------------------------
+# --- counts and readiness -------------------------------------------------------------------
 
 
 def counts(states: list[CommentState]) -> dict[str, int]:
@@ -190,3 +197,98 @@ def counts(states: list[CommentState]) -> dict[str, int]:
         "replies_waiting": sum(1 for s in states if s.reply_waiting),
         "replies_unchecked": sum(1 for s in states if s.reply_unchecked),
     }
+
+
+def new_since_review(session: Session, pr_id: int, run: AnalysisRun | None) -> list[Finding]:
+    """Open findings of the latest analysis that were first raised after your last review."""
+    last = session.scalar(
+        select(PostedReview)
+        .where(PostedReview.pr_id == pr_id)
+        .order_by(PostedReview.id.desc())
+        .limit(1)
+    )
+    if run is None or last is None:
+        return []
+    findings = {f.id: f for f in session.scalars(select(Finding).where(Finding.pr_id == pr_id))}
+    result: list[Finding] = []
+    for finding in findings.values():
+        if finding.run_id != run.id or finding.state not in _LIVE:
+            continue
+        first = finding
+        seen = {first.id}
+        while first.previous_finding_id is not None and first.previous_finding_id not in seen:
+            earlier = findings.get(first.previous_finding_id)
+            if earlier is None:
+                break
+            seen.add(earlier.id)
+            first = earlier
+        if first.created_at > last.posted_at:
+            result.append(finding)
+    return sorted(result, key=lambda f: (-f.severity.rank, f.id))
+
+
+def _blocking(finding: Finding) -> bool:
+    return (
+        finding.severity in _SERIOUS and finding.confidence_tier is not ConfidenceTier.SPECULATIVE
+    )
+
+
+def readiness(
+    pr: PullRequest,
+    states: list[CommentState],
+    new_findings: list[Finding],
+    analysed_head: str | None,
+) -> dict[str, Any] | None:
+    """A suggested review type and why. The rules only suggest; you choose and post."""
+    if not states:
+        return None
+    unanalysed = bool(pr.update_info) or (
+        pr.remote_head_sha is not None
+        and analysed_head is not None
+        and pr.remote_head_sha != analysed_head
+    )
+    if unanalysed:
+        return {
+            "event": None,
+            "reasons": ["There are new commits since the last analysis. Run the follow-up first."],
+        }
+    remaining = [s for s in states if s.status not in DONE]
+    stands = [
+        s for s in remaining if (s.comment.reply_check or {}).get("verdict") == "comment_stands"
+    ]
+    standing = {s.comment.id for s in stands}
+    serious_open = [
+        s
+        for s in remaining
+        if s.status == OPEN
+        and s.finding is not None
+        and _blocking(s.finding)
+        and s.comment.id not in standing
+    ]
+    blocking_new = [f for f in new_findings if _blocking(f)]
+    reasons: list[str] = []
+    if stands:
+        reasons.append(f"{_n(len(stands), 'comment')} still standing after the author's reply")
+    if serious_open:
+        reasons.append(f"{_n(len(serious_open), 'serious comment')} not fixed yet")
+    if blocking_new:
+        reasons.append(f"{_n(len(blocking_new), 'serious new finding')} since your review")
+    if reasons:
+        return {"event": ReviewEvent.REQUEST_CHANGES.value, "reasons": reasons}
+    waiting = [s for s in remaining if s.reply_waiting]
+    if waiting:
+        reasons.append(f"{_n(len(waiting), 'reply', 'replies')} waiting for your decision")
+    if remaining:
+        reasons.append(f"{_n(len(remaining), 'comment')} not fixed or settled yet")
+    if new_findings:
+        reasons.append(f"{_n(len(new_findings), 'new finding')} since your review to look at")
+    if reasons:
+        return {"event": ReviewEvent.COMMENT.value, "reasons": reasons}
+    return {
+        "event": ReviewEvent.APPROVE.value,
+        "reasons": ["Every comment is fixed or settled, and nothing new came up."],
+    }
+
+
+def _n(count: int, word: str, plural: str | None = None) -> str:
+    return f"{count} {word if count == 1 else plural or word + 's'}"

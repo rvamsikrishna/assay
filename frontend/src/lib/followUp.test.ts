@@ -26,7 +26,7 @@ const counts = {
 };
 
 function view(comments: FollowUpView["comments"]): FollowUpView {
-  return { status: null, counts, comments, points: [] };
+  return { status: null, counts, readiness: null, new_since_review: [], comments, points: [] };
 }
 
 describe("remainingLabel", () => {

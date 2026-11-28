@@ -32,7 +32,13 @@ from assay.db.models import (
     RunStatus,
 )
 from assay.db.types import utcnow
-from assay.follow_up.ledger import CommentState, comment_states, counts
+from assay.follow_up.ledger import (
+    CommentState,
+    comment_states,
+    counts,
+    new_since_review,
+    readiness,
+)
 from assay.follow_up.points import points_view, recent_points
 from assay.groups import group_members
 from assay.outcomes import comment_view
@@ -297,12 +303,27 @@ def comment_state_view(state: CommentState) -> dict[str, Any]:
     }
 
 
-def follow_up_view(session: Session, pr: PullRequest) -> dict[str, Any]:
-    """The follow-up review on the PR page: your comments and your points."""
+def follow_up_view(session: Session, pr: PullRequest, done: AnalysisRun | None) -> dict[str, Any]:
+    """The follow-up review on the PR page: your comments, what is new, and your points."""
     states = comment_states(session, pr.id)
+    snapshot = session.get(PrSnapshot, done.snapshot_id) if done and done.snapshot_id else None
+    analysed_head = snapshot.head_sha if snapshot is not None else None
+    new = new_since_review(session, pr.id, done) if states else []
     return {
         "status": pr.follow_up,
         "counts": counts(states) if states else None,
+        "readiness": readiness(pr, states, new, analysed_head),
+        "new_since_review": [
+            {
+                "id": f.id,
+                "title": f.title,
+                "severity": f.severity.value,
+                "confidence": f.confidence_tier.value,
+                "path": f.path,
+                "start_line": f.start_line,
+            }
+            for f in new
+        ],
         "comments": [comment_state_view(s) for s in states],
         "points": [points_view(p) for p in recent_points(session, pr.id)],
     }
@@ -828,7 +849,7 @@ def pr_detail(session: Session, pr: PullRequest) -> dict[str, Any]:
         "strictness": level.to_json(),
         "threads": [thread_view(t) for t in pr.threads],
         "drafts": [draft_view(d) for d in drafts],
-        "follow_up": follow_up_view(session, pr),
+        "follow_up": follow_up_view(session, pr, done),
         "posted_reviews": [
             {
                 "id": p.id,

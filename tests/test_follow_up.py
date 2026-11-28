@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from itertools import count
 from pathlib import Path
 from typing import Any
 
@@ -19,14 +20,17 @@ from assay.db.models import (
     Job,
     JobStatus,
     PostedComment,
+    PostedReview,
+    PrThread,
     PullRequest,
     ReviewEvent,
     ReviewPoints,
     RunStatus,
     Severity,
+    Side,
 )
 from assay.follow_up import ledger
-from assay.follow_up.ledger import CommentState, comment_states
+from assay.follow_up.ledger import CommentState, comment_states, readiness
 from assay.follow_up.points import PointsError, check_points, queue_points, split_points
 from assay.follow_up.replies import (
     FOLLOW_UP_JOB,
@@ -221,6 +225,7 @@ class TestStatus:
         assert _states(h, pr_id) == {}
         detail = _client(h).get(f"/api/prs/{pr_id}").json()
         assert detail["follow_up"]["counts"] is None
+        assert detail["follow_up"]["readiness"] is None
         assert detail["pr"]["follow_up"] is None
 
 
@@ -627,3 +632,101 @@ class TestReplyPosting:
         assert result.replies_posted == 0
         assert len(result.reply_errors) == 1
         assert "reply on api.py line 6" in result.reply_errors[0]
+
+
+# --- step 6: ready to approve? --------------------------------------------------------------
+
+
+_ids = count(1)
+
+
+def _state(
+    status: str,
+    *,
+    severity: Severity | None = None,
+    verdict: str | None = None,
+    replies: int = 0,
+) -> CommentState:
+    comment = PostedComment(
+        id=next(_ids),
+        path="api.py",
+        side=Side.RIGHT,
+        line=1,
+        body="x",
+        reply_check={"verdict": verdict} if verdict else None,
+    )
+    review = PostedReview(head_sha="a", event=ReviewEvent.COMMENT, github_review_id=1)
+    finding = (
+        Finding(severity=severity, confidence_tier=ConfidenceTier.LIKELY)
+        if severity is not None
+        else None
+    )
+    state = CommentState(comment, review, status, "", finding, reviewer="me")
+    state.replies = [PrThread(github_id=n, author="alice", body="r") for n in range(replies)]
+    return state
+
+
+class TestReadiness:
+    pr = PullRequest(update_info=None, remote_head_sha="head")
+
+    def test_approve_when_everything_is_done(self) -> None:
+        result = readiness(self.pr, [_state(ledger.FIXED), _state(ledger.SETTLED)], [], "head")
+        assert result == {
+            "event": "APPROVE",
+            "reasons": ["Every comment is fixed or settled, and nothing new came up."],
+        }
+
+    def test_request_changes_when_a_comment_stands(self) -> None:
+        result = readiness(
+            self.pr,
+            [
+                _state(ledger.OPEN, verdict="comment_stands"),
+                _state(ledger.OPEN, severity=Severity.HIGH),
+            ],
+            [Finding(severity=Severity.CRITICAL, confidence_tier=ConfidenceTier.CONFIRMED)],
+            "head",
+        )
+        assert result is not None
+        assert result["event"] == "REQUEST_CHANGES"
+        assert result["reasons"] == [
+            "1 comment still standing after the author's reply",
+            "1 serious comment not fixed yet",
+            "1 serious new finding since your review",
+        ]
+
+    def test_comment_while_minor_things_remain(self) -> None:
+        result = readiness(
+            self.pr,
+            [_state(ledger.OPEN, severity=Severity.LOW, replies=1), _state(ledger.FIXED)],
+            [Finding(severity=Severity.LOW, confidence_tier=ConfidenceTier.LIKELY)],
+            "head",
+        )
+        assert result is not None
+        assert result["event"] == "COMMENT"
+        assert result["reasons"] == [
+            "1 reply waiting for your decision",
+            "1 comment not fixed or settled yet",
+            "1 new finding since your review to look at",
+        ]
+
+    def test_new_commits_come_first(self) -> None:
+        moved = PullRequest(update_info={"kind": "new_commits"}, remote_head_sha="new")
+        result = readiness(moved, [_state(ledger.FIXED)], [], "head")
+        assert result is not None
+        assert result["event"] is None
+
+    def test_nothing_posted(self) -> None:
+        assert readiness(self.pr, [], [], "head") is None
+
+    def test_new_since_review(self, h: Harness) -> None:
+        pr_id, _comments_before = _posted(h)
+        detail = _client(h).get(f"/api/prs/{pr_id}").json()
+        assert detail["follow_up"]["new_since_review"] == []
+        # A point checked after the review is new since it.
+        with session_scope(h.sessions) as session:
+            points_id = queue_points(session, pr_id, "count").id
+        check_points(h.services, points_id)
+        detail = _client(h).get(f"/api/prs/{pr_id}").json()
+        titles = [f["title"] for f in detail["follow_up"]["new_since_review"]]
+        assert titles == ["Counting reads the whole table"]
+        assert detail["follow_up"]["readiness"]["event"] == "REQUEST_CHANGES"

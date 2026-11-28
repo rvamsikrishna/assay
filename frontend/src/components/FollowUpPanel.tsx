@@ -16,7 +16,7 @@ import {
   waitingReply,
   type Tone,
 } from "../lib/followUp";
-import { errorMessage, locationLabel } from "../lib/format";
+import { errorMessage, locationLabel, REVIEW_EVENTS } from "../lib/format";
 import type { PointsView, PostedThreadView, PrDetail } from "../types";
 import { SeverityBadge } from "./Badges";
 import { Icon } from "./Icon";
@@ -283,14 +283,18 @@ function PointsBox({ detail, onChanged }: { detail: PrDetail; onChanged: () => v
 interface Props {
   detail: PrDetail;
   onChanged: () => void;
+  /** Open the Review tab, where the review and your replies are posted. */
+  onOpenReview: () => void;
 }
 
-export function FollowUpPanel({ detail, onChanged }: Props) {
+export function FollowUpPanel({ detail, onChanged, onOpenReview }: Props) {
   const view = detail.follow_up;
   const job = view.status;
   const busyJob = jobBusy(job?.status);
   const { busy, error, act } = useAction(onChanged);
   const counts = view.counts;
+  const suggestion = view.readiness;
+  const suggested = suggestion?.event ? REVIEW_EVENTS.find((e) => e.value === suggestion.event) : null;
   return (
     <div className="stack fu-panel">
       <section className="card card-pad stack fu-head" aria-labelledby="fu-title">
@@ -337,6 +341,38 @@ export function FollowUpPanel({ detail, onChanged }: Props) {
         )}
         {error && <p className="error small">{error}</p>}
       </section>
+
+      {suggestion && (
+        <section className="card card-pad stack fu-ready" aria-labelledby="fu-ready-title" data-testid="readiness">
+          <h3 id="fu-ready-title">{suggested ? `Suggested: ${suggested.label}` : "Not ready to decide"}</h3>
+          <ul className="small">
+            {suggestion.reasons.map((r) => (
+              <li key={r}>{r}</li>
+            ))}
+          </ul>
+          <div className="row wrap">
+            <button type="button" className="btn btn-sm" onClick={onOpenReview}>
+              Open the Review tab
+            </button>
+            <span className="xs muted">A suggestion from rules. You choose what to post.</span>
+          </div>
+        </section>
+      )}
+
+      {view.new_since_review.length > 0 && (
+        <section className="card card-pad stack" aria-labelledby="fu-new-title">
+          <h3 id="fu-new-title">New since your review ({view.new_since_review.length})</h3>
+          <ul className="stack small">
+            {view.new_since_review.map((f) => (
+              <li key={f.id} className="row wrap">
+                <SeverityBadge severity={f.severity} />
+                <span>{f.title}</span>
+                <span className="mono xs muted">{locationLabel(f.path, f.start_line, f.start_line)}</span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
 
       {view.comments.length > 0 && (
         <ul className="stack fu-threads" aria-label="Your posted comments">
