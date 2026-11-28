@@ -111,7 +111,7 @@ class Services:
     def model(self, role: str) -> str:
         """The model for a role: the user's choice in the app, else the default from settings.
 
-        small, specialist, combined, verifier or advisor (app_settings.MODEL_ROLES);
+        small, specialist, combined, verifier, advisor or deep (app_settings.MODEL_ROLES);
         "" for the advisor when none is chosen.
         """
         with self.sessions() as session:

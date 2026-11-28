@@ -29,6 +29,7 @@ from assay.pipeline.common import (
     PipelineError,
     SnapshotView,
     context_pack_for,
+    deep_review_for,
     effort_choice,
     load_run_view,
 )
@@ -105,6 +106,11 @@ def stage_plan(services: Services, run_id: int) -> None:
     record: dict[str, Any] = {"level": level, "written": False, "reason": reason}
     if auto is not None:
         record["auto"] = auto
+        with services.sessions() as session:
+            run_row = session.get(AnalysisRun, run_id)
+            deep = deep_review_for(session, services, run_row) if run_row else None
+        if deep is not None:
+            record["deep"] = deep.to_json()
     if needed and groups:
         record = _write_group_plans(services, run_id, view, scope, groups, record)
     elif needed:

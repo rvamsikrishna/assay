@@ -9,6 +9,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from assay.agent_registry import AgentConfig
 from assay.analysis.context_pack import (
     ContextPack,
     PackExtras,
@@ -25,9 +26,10 @@ from assay.git.diff_parse import DiffFile, DiffSide
 from assay.git.mirror import Mirror
 from assay.github.urls import PrRef
 from assay.pipeline.feature_context import focus_for, related_digest
+from assay.review.agents import REQUIRED_SLUGS
 from assay.review.anchor import split_lines
 from assay.review.checklists import read_project_rules
-from assay.review.effort import AUTO, DEFAULT_LEVEL, auto_level
+from assay.review.effort import AUTO, DEFAULT_LEVEL, auto_level, deep_review
 from assay.services import Services
 
 
@@ -223,11 +225,48 @@ def effort_choice(session: Session, services: Services, run: AnalysisRun) -> tup
         return level, None
     if run.snapshot_id is None:
         return DEFAULT_LEVEL, "the PR's changes are not known yet"
+    return auto_level(*_auto_inputs(session, run))
+
+
+def _auto_inputs(session: Session, run: AnalysisRun) -> tuple[list[DiffFile], list[str]]:
+    """What Auto decides from: the reviewable files and the sensitive areas they touch."""
     view = load_run_view(session, run)
-    snapshot = session.get(PrSnapshot, run.snapshot_id)
+    snapshot = session.get(PrSnapshot, run.snapshot_id) if run.snapshot_id else None
     sensitive = (snapshot.signals or {}).get("sensitive", {}) if snapshot is not None else {}
     files = [f for f in view.files if skip_reason(f) is None]
-    return auto_level(files, sensitive if isinstance(sensitive, dict) else {})
+    return files, sorted(sensitive) if isinstance(sensitive, dict) else []
+
+
+@dataclass(frozen=True)
+class DeepReview:
+    """Auto's choice to review a risky PR's security and correctness on a stronger model."""
+
+    model: str
+    slugs: tuple[str, ...]
+    reason: str
+
+    def to_json(self) -> dict[str, Any]:
+        return {"model": self.model, "agents": list(self.slugs), "reason": self.reason}
+
+
+def deep_review_for(session: Session, services: Services, run: AnalysisRun) -> DeepReview | None:
+    """The run's deep review, when its effort is Auto and the PR is risky; else None."""
+    level, auto = effort_choice(session, services, run)
+    if auto is None or run.snapshot_id is None:
+        return None
+    files, sensitive = _auto_inputs(session, run)
+    reason = deep_review(level, files, sensitive)
+    if reason is None:
+        return None
+    return DeepReview(services.model("deep"), REQUIRED_SLUGS, reason)
+
+
+def with_deep_model(agent: AgentConfig, deep: DeepReview | None) -> AgentConfig:
+    """The agent as the run asks it: on the deep model when Auto chose one for it, unless the
+    user gave the agent a model of its own."""
+    if deep is None or agent.model_override or agent.slug not in deep.slugs:
+        return agent
+    return replace(agent, model_override=deep.model)
 
 
 def mirror_seed(repo: Repo) -> Path | None:

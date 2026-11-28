@@ -1,5 +1,6 @@
 // The review plan of the finished analysis: where a planning pass told the reviewers to look.
 
+import { capitalise } from "../lib/format";
 import type { ReviewPlanView } from "../types";
 import { SeverityBadge } from "./Badges";
 import { Icon } from "./Icon";
@@ -16,6 +17,11 @@ export function ReviewPlan({ plan }: { plan: ReviewPlanView | null }) {
         {plan.auto && (
           <p className="small sub">
             Review effort {plan.level}, chosen by Auto: {plan.auto}.
+          </p>
+        )}
+        {plan.deep && (
+          <p className="small sub">
+            {capitalise(plan.deep.agents.join(" and "))} reviewed on {plan.deep.model}: {plan.deep.reason}.
           </p>
         )}
         {plan.written ? (

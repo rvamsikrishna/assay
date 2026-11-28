@@ -110,6 +110,8 @@ class Settings:
     # A stronger model the tool-using verifier consults before deciding (Claude Code's
     # advisor); empty for none. Through Claude Code only.
     advisor_model: str = ""
+    # The model Auto review effort gives security and correctness on a risky PR.
+    deep_model: str = DEFAULT_MODELS["verifier"]
     verify_effort: str = "medium"
     # Findings of medium severity or above are verified, most severe first, up to this many.
     max_verifications: int = 10

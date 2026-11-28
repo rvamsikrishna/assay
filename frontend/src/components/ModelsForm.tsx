@@ -13,6 +13,11 @@ const ROLES: readonly (readonly [ModelRole, string, string])[] = [
     "The specialist agents, explanations, diagrams, chat, drafts, and checking medium findings together",
   ],
   ["combined", "Combined reviewers", "Reviewers asked together in one call, at low and medium review effort"],
+  [
+    "deep",
+    "Deep reviews",
+    "With Auto review effort: security and correctness on a risky PR, such as one that touches auth or handles transactions, locks, retries, money or tokens",
+  ],
   ["verifier", "Verification", "Checking high and critical findings against the code"],
   [
     "advisor",

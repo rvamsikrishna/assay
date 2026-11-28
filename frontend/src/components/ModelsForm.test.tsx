@@ -13,6 +13,7 @@ const VIEW: ModelsView = {
     combined: { model: "claude-sonnet-5-5", default: "claude-sonnet-5-5", chosen: false },
     verifier: { model: "claude-sonnet-5-5", default: "claude-opus-5-5", chosen: true },
     advisor: { model: "", default: "", chosen: false },
+    deep: { model: "claude-opus-5-5", default: "claude-opus-5-5", chosen: false },
   },
   suggestions: ["claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5"],
 };
@@ -44,6 +45,7 @@ describe("ModelsForm", () => {
       combined: null,
       verifier: null,
       advisor: "claude-opus-5-5",
+      deep: null,
     });
     expect(await screen.findByRole("status")).toHaveTextContent("Saved.");
   });

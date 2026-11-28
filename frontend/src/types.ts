@@ -722,7 +722,7 @@ export interface NewRule {
   reason: string;
 }
 
-export type ModelRole = "small" | "specialist" | "combined" | "verifier" | "advisor";
+export type ModelRole = "small" | "specialist" | "combined" | "verifier" | "advisor" | "deep";
 
 /** The model for each role (GET /api/settings/models). */
 export interface ModelsView {
@@ -906,6 +906,8 @@ export interface ReviewPlanView {
   level: string;
   /** Why Auto chose the level; empty when it was chosen in settings. */
   auto: string;
+  /** Auto's choice of a stronger model for some reviewers on a risky PR; null when none. */
+  deep?: { model: string; agents: string[]; reason: string } | null;
   reason: string;
   /** Model text: shown as plain text. */
   summary: string;

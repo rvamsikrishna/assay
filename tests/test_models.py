@@ -38,7 +38,16 @@ class TestModels:
             "default": "claude-opus-5-5",
             "chosen": False,
         }
-        assert set(shown["roles"]) == {"small", "specialist", "combined", "verifier", "advisor"}
+        assert set(shown["roles"]) == {
+            "small",
+            "specialist",
+            "combined",
+            "verifier",
+            "advisor",
+            "deep",
+        }
+        # Auto review effort's model for a risky PR's security and correctness.
+        assert shown["roles"]["deep"]["default"] == "claude-opus-5-5"
         # No advisor unless one is chosen.
         assert shown["roles"]["advisor"] == {"model": "", "default": "", "chosen": False}
         assert "claude-sonnet-5-5" in shown["suggestions"]

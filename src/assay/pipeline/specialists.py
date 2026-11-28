@@ -54,13 +54,16 @@ from assay.llm.gateway import LlmError, LlmRequest, SharedSchema, SystemBlock
 from assay.llm.json_repair import repair_findings_field
 from assay.pipeline.budget import OVER_CAP, over_cap
 from assay.pipeline.common import (
+    DeepReview,
     PipelineError,
     SnapshotView,
     context_pack_for,
+    deep_review_for,
     load_run_view,
     load_snapshot_view,
     local_mirror,
     run_effort,
+    with_deep_model,
 )
 from assay.pipeline.feature_context import (
     BATCH,
@@ -739,10 +742,14 @@ def stage_review(services: Services, run_id: int) -> None:
             for a in session.scalars(select(AgentRun).where(AgentRun.run_id == run_id))
         }
         finished = {slug for slug, row in rows.items() if row.status.finished}
+        level, limits, deep = _review_settings(session, services, run)
         todo: list[tuple[Selection, AgentConfig | None]] = [
-            (s, agent_at_version(session, s.slug, s.version))
-            for s in plan
-            if s.run and s.slug not in finished
+            (s, agent and with_deep_model(agent, deep))
+            for s, agent in (
+                (s, agent_at_version(session, s.slug, s.version))
+                for s in plan
+                if s.run and s.slug not in finished
+            )
         ]
         row_ids = {
             selection.slug: _queued_row(session, run_id, selection, agent, rows).id
@@ -751,7 +758,6 @@ def stage_review(services: Services, run_id: int) -> None:
         incremental = IncrementalPlan.from_json(run.config.get("incremental"))
         earlier = earlier_results(session, incremental.baseline_run_id) if incremental else {}
         cross_check = run.config.get("mode") == LINKED_MODE
-        level, limits = _review_settings(session, services, run)
         review_plan = plan_text(run.config)
     if not todo:
         return
@@ -825,11 +831,15 @@ def stage_review(services: Services, run_id: int) -> None:
         tally.save(services, run_id)
 
 
-def _review_settings(session: Session, services: Services, run: AnalysisRun) -> tuple[str, str]:
-    """The run's review effort, and what its repository's reviews leave out."""
+def _review_settings(
+    session: Session, services: Services, run: AnalysisRun
+) -> tuple[str, str, DeepReview | None]:
+    """The run's review effort, what its repository's reviews leave out, and Auto's choice of
+    a stronger model for a risky PR's security and correctness."""
     pr = session.get(PullRequest, run.pr_id)
     level = strictness(pr.repo.strictness if pr is not None else None)
-    return run_effort(session, services, run), reviewer_note(level)
+    deep = deep_review_for(session, services, run)
+    return run_effort(session, services, run), reviewer_note(level), deep
 
 
 @dataclass(frozen=True)

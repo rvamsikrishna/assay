@@ -72,6 +72,32 @@ describe("ReviewPlan", () => {
     expect(
       screen.getByText("Review effort low, chosen by Auto: a small change (12 lines) to no sensitive area."),
     ).toBeVisible();
+    expect(screen.queryByText(/reviewed on/)).toBeNull();
+  });
+
+  it("says when Auto put reviewers on a stronger model, and why", async () => {
+    const user = userEvent.setup();
+    render(
+      <ReviewPlan
+        plan={{
+          written: false,
+          level: "medium",
+          auto: "it changes 2281 lines and touches no sensitive area",
+          deep: {
+            model: "claude-opus-5-5",
+            agents: ["security", "correctness"],
+            reason: "its changes involve transactions, locking, retries",
+          },
+          reason: "the change is below the size threshold for a plan",
+          summary: "",
+          risks: [],
+        }}
+      />,
+    );
+    await user.click(screen.getByText("Review plan: none"));
+    expect(
+      screen.getByText("Security and correctness reviewed on claude-opus-5-5: its changes involve transactions, locking, retries."),
+    ).toBeVisible();
   });
 
   it("shows nothing for runs from before plans", () => {

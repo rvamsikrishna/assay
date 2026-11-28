@@ -11,9 +11,18 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
+from assay.agent_registry import sync_builtin_agents
 from assay.app_settings import save_review_effort, save_spending
 from assay.db.engine import make_engine, make_session_factory, migrate, session_scope
-from assay.db.models import AgentRun, AgentRunStatus, AnalysisRun, LlmCall, RawFinding, Verdict
+from assay.db.models import (
+    Agent,
+    AgentRun,
+    AgentRunStatus,
+    AnalysisRun,
+    LlmCall,
+    RawFinding,
+    Verdict,
+)
 from assay.git.diff_parse import DiffFile, DiffLine, FileStatus, Hunk, LineKind
 from assay.github.urls import parse_pr_ref
 from assay.llm.claude_code import ClaudeCodeCall, ClaudeCodeResult
@@ -28,7 +37,14 @@ from assay.pipeline.analysis import get_or_create_pr, queue_analysis, run_analys
 from assay.pipeline.budget import estimate
 from assay.pipeline.planning import PLAN_KEY
 from assay.pipeline.specialists import new_findings
-from assay.review.effort import auto_level, is_large, plan_decision, rounds_for
+from assay.review.effort import (
+    auto_level,
+    deep_review,
+    is_large,
+    plan_decision,
+    risk_signals,
+    rounds_for,
+)
 from assay.review.verdict import AgentFacts, compute_verdict, heading_states
 from assay.web.app import create_app
 from assay.web.security import SecurityConfig
@@ -255,6 +271,26 @@ def _file(path: str, lines: int) -> DiffFile:
     )
 
 
+def _code(path: str, texts: list[str]) -> DiffFile:
+    added = [DiffLine(LineKind.ADD, text, None, n) for n, text in enumerate(texts, start=1)]
+    return DiffFile(
+        old_path=path,
+        new_path=path,
+        status=FileStatus.MODIFIED,
+        hunks=[Hunk(0, 0, 1, len(texts), "", added)],
+    )
+
+
+RISKY_LINES = [
+    "with db.transaction():",
+    "    row = repo.lock_for_update(order_id)",
+    "    refund = Refund(amount=row.amount)",
+    "    db.transaction_log(refund)",
+    "    lock.release()",
+    "    payments.refund(refund)",
+]
+
+
 class TestEffort:
     def test_thresholds(self) -> None:
         assert not is_large([])
@@ -285,6 +321,30 @@ class TestEffort:
             "medium",
             "it touches auth, ci but changes 401 lines, too many for high",
         )
+
+    def test_risk_signals_need_two_lines_each(self) -> None:
+        files = [_code("refunds.py", RISKY_LINES)]
+        # transactions: 2 lines, money: 2 ("amount", "payments"), locking: only lock.release()
+        # counts once, as lock_for_update is one word.
+        assert risk_signals(files) == ["transactions", "money"]
+        assert risk_signals([_code("a.py", ["retry()", "token = 1"])]) == []
+
+    def test_a_small_risky_change_gets_a_close_look(self) -> None:
+        files = [_code("refunds.py", RISKY_LINES)]
+        assert auto_level(files, []) == (
+            "high",
+            "it changes 6 lines and involves transactions, money",
+        )
+
+    def test_deep_review_for_risky_prs_only(self) -> None:
+        risky = [_code("refunds.py", RISKY_LINES)]
+        plain = [_file("a.py", 300)]
+        assert deep_review("medium", risky, []) == "its changes involve transactions, money"
+        assert deep_review("high", plain, ["auth", "ci"]) == "it touches auth"
+        # CI or dependency files alone are not a reason for a stronger model.
+        assert deep_review("medium", plain, ["ci", "dependencies"]) is None
+        # At low effort every reviewer is asked together, on one model.
+        assert deep_review("low", risky, ["auth"]) is None
 
     def test_plan_by_level(self) -> None:
         small, large = [_file("a.py", 10)], [_file("a.py", 80)]
@@ -679,6 +739,42 @@ class TestSetting:
         client = _client(h)
         assert client.get(f"/api/repos/{repo_id}").json()["effort"] == "auto"
 
+    def test_auto_reviews_a_risky_pr_s_security_and_correctness_on_the_deep_model(
+        self, tmp_path: Path
+    ) -> None:
+        h = Harness(tmp_path, Scenario(head_files={"refunds.py": "\n".join(RISKY_LINES) + "\n"}))
+        with session_scope(h.sessions) as session:
+            repo_id = get_or_create_pr(session, h.services, parse_pr_ref(h.url)).repo_id
+            save_review_effort(session, repo_id, "auto")
+            # Auto reviews this small risky PR at high effort: above the default ask-above.
+            save_spending(session, 10.0, 10.0)
+            sync_builtin_agents(session)
+            agents = {a.slug: a for a in session.scalars(select(Agent))}
+            # An agent with a model of its own keeps it.
+            agents["correctness"].model_override = "claude-sonnet-5"
+        run = _run(h, _analyse(h))
+        plan = run.config[PLAN_KEY]
+        assert plan["deep"] == {
+            "model": "claude-opus-5-5",
+            "agents": ["security", "correctness"],
+            "reason": "its changes involve transactions, money",
+        }
+        requests = h.agent_requests()
+        assert requests["security"]["model"] == "claude-opus-5-5"
+        assert requests["correctness"]["model"] == "claude-sonnet-5"
+        assert requests["maintainability"]["model"] == "claude-sonnet-5-5"
+        # The estimate priced security on the deep model too.
+        assert run.config["estimate"]["usd"] > 0
+
+    def test_a_plain_pr_under_auto_keeps_the_reviewers_model(self, tmp_path: Path) -> None:
+        h = Harness(tmp_path)
+        with session_scope(h.sessions) as session:
+            repo_id = get_or_create_pr(session, h.services, parse_pr_ref(h.url)).repo_id
+            save_review_effort(session, repo_id, "auto")
+        run = _run(h, _analyse(h))
+        assert "deep" not in run.config[PLAN_KEY]
+        assert h.agent_requests()["security"]["model"] == "claude-sonnet-5-5"
+
     def test_the_estimate_counts_the_effort(self, tmp_path: Path) -> None:
         h = Harness(tmp_path)
         with session_scope(h.sessions) as session:
@@ -775,6 +871,7 @@ class TestPlanView:
             "written": True,
             "level": "high",
             "auto": "",
+            "deep": None,
             "reason": "review effort is high, which plans every PR",
             "summary": "The risk is in the query.",
             "risks": [
@@ -795,6 +892,7 @@ class TestPlanView:
             "written": False,
             "level": "low",
             "auto": "",
+            "deep": None,
             "reason": "review effort is low, which writes no plan",
             "summary": "",
             "risks": [],

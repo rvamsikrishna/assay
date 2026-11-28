@@ -108,6 +108,8 @@ def review_plan_view(run: AnalysisRun | None) -> dict[str, Any] | None:
         "level": str(plan.get("level") or ""),
         # Why Auto chose that level; empty when the level was chosen in settings.
         "auto": str(plan.get("auto") or ""),
+        # Auto's choice of a stronger model for security and correctness on a risky PR.
+        "deep": _deep_view(plan.get("deep")),
         "reason": str(plan.get("reason") or ""),
         "summary": str(plan.get("summary") or "") if written else "",
         "risks": [
@@ -119,6 +121,16 @@ def review_plan_view(run: AnalysisRun | None) -> dict[str, Any] | None:
             for r in (risks if isinstance(risks, list) else [])
             if isinstance(r, dict)
         ],
+    }
+
+
+def _deep_view(deep: object) -> dict[str, Any] | None:
+    if not isinstance(deep, dict):
+        return None
+    return {
+        "model": str(deep.get("model") or ""),
+        "agents": [str(a) for a in deep.get("agents") or []],
+        "reason": str(deep.get("reason") or ""),
     }
 
 

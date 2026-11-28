@@ -21,8 +21,9 @@ MODELS_KEY: Final = "models"
 # The model for each role, when the user chose one: small (triage, merging, re-checks,
 # verdict sentences), specialist (agents, explanations, diagrams, chat, drafts), combined (the
 # call that asks several reviewers at once), verifier, and advisor (a stronger model the
-# tool-using verifier consults through Claude Code; none unless chosen).
-MODEL_ROLES: Final = ("small", "specialist", "combined", "verifier", "advisor")
+# tool-using verifier consults through Claude Code; none unless chosen), and deep (security and
+# correctness on a risky PR under Auto review effort).
+MODEL_ROLES: Final = ("small", "specialist", "combined", "verifier", "advisor", "deep")
 _MODEL_ID: Final = re.compile(r"^claude-[a-z0-9][a-z0-9.-]{1,60}$")
 INTAKE_KEY: Final = "intake"
 INTAKE_STATUS_KEY: Final = "intake_status"

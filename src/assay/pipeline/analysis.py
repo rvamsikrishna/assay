@@ -60,11 +60,13 @@ from assay.pipeline.common import (
     PipelineError,
     SnapshotView,
     context_pack_for,
+    deep_review_for,
     load_run_view,
     load_snapshot_view,
     local_mirror,
     mirror_seed,
     run_effort,
+    with_deep_model,
 )
 from assay.pipeline.diagram import stage_diagram
 from assay.pipeline.feature_context import LINKED_MODE, pending_siblings
@@ -248,7 +250,8 @@ def _waits_for_approval(services: Services, run_id: int) -> bool:
         overrides = dict(pr.agent_overrides) if pr is not None else {}
         snapshot = session.get(PrSnapshot, run.snapshot_id)
         signals = dict(snapshot.signals) if snapshot is not None else {}
-        agents = load_agents(session)
+        deep = deep_review_for(session, services, run)
+        agents = [with_deep_model(a, deep) for a in load_agents(session)]
         linked = len(analysed_members(session, run.pr_id))
         waiting = len(pending_siblings(session, run.pr_id))
         incremental = run.config.get("incremental")

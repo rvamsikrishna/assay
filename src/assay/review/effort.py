@@ -19,11 +19,12 @@ agent on its own.
 from __future__ import annotations
 
 import re
+from collections import Counter
 from collections.abc import Iterable
 from dataclasses import asdict, dataclass
 from typing import Any, Final, Literal
 
-from assay.git.diff_parse import DiffFile
+from assay.git.diff_parse import DiffFile, LineKind
 from assay.review.agents import REQUIRED_SLUGS
 
 LEVELS: Final = ("low", "medium", "high")
@@ -104,16 +105,71 @@ def auto_level(files: list[DiffFile], sensitive: Iterable[str]) -> tuple[str, st
         return "low", "only documentation changed"
     lines = sum(changed_lines(f) for f in files)
     areas = sorted(set(sensitive))
-    if areas and lines <= AUTO_HIGH_LINES:
-        return "high", f"it changes {lines} lines and touches {', '.join(areas)}"
-    if areas:
-        return (
-            "medium",
-            f"it touches {', '.join(areas)} but changes {lines} lines, too many for high",
-        )
+    risks = risk_signals(files)
+    # A sensitive path, or added lines that show several kinds of risk (a refund in a locked
+    # transaction, say), call for a closer look.
+    what = [f"touches {', '.join(areas)}"] if areas else []
+    if len(risks) >= DEEP_MIN_SIGNALS:
+        what.append(f"involves {', '.join(risks)}")
+    if what and lines <= AUTO_HIGH_LINES:
+        return "high", f"it changes {lines} lines and {' and '.join(what)}"
+    if what:
+        return "medium", f"it {' and '.join(what)} but changes {lines} lines, too many for high"
     if lines <= AUTO_LOW_LINES:
         return "low", f"a small change ({lines} lines) to no sensitive area"
     return "medium", f"it changes {lines} lines and touches no sensitive area"
+
+
+# Auto also picks the model of the reviewers that always run on their own (security and
+# correctness): the deep-review model (Settings > Models) when the PR is risky, the reviewers'
+# model otherwise. Risky: it touches an area where mistakes are costly, or its added lines
+# show at least two kinds of risk, each on at least two lines.
+DEEP_AREAS: Final = ("auth", "migrations")
+RISK_SIGNALS: Final = {
+    "transactions": re.compile(r"\b(transaction\w*|rollback|savepoint)\b", re.IGNORECASE),
+    "locking": re.compile(
+        r"\b(lock|locks|locked|locking|mutex|semaphore|for update|race|atomic\w*)\b",
+        re.IGNORECASE,
+    ),
+    "retries": re.compile(r"\b(retry|retries|retried|idempoten\w*|backoff)\b", re.IGNORECASE),
+    "money": re.compile(
+        r"\b(payments?|refunds?|amounts?|currency|currencies|balances?|invoices?)\b", re.IGNORECASE
+    ),
+    "credentials": re.compile(
+        r"\b(tokens?|secrets?|credentials?|encrypt\w*|decrypt\w*|hmac|signatures?)\b",
+        re.IGNORECASE,
+    ),
+}
+RISK_MIN_LINES: Final = 2
+DEEP_MIN_SIGNALS: Final = 2
+
+
+def risk_signals(files: list[DiffFile]) -> list[str]:
+    """The kinds of risk the added lines show, each on at least RISK_MIN_LINES lines."""
+    counts: Counter[str] = Counter()
+    for diff_file in files:
+        for hunk in diff_file.hunks:
+            for line in hunk.lines:
+                if line.kind is not LineKind.ADD:
+                    continue
+                counts.update(
+                    name for name, pattern in RISK_SIGNALS.items() if pattern.search(line.text)
+                )
+    return [name for name in RISK_SIGNALS if counts[name] >= RISK_MIN_LINES]
+
+
+def deep_review(level: str, files: list[DiffFile], sensitive: Iterable[str]) -> str | None:
+    """Why Auto puts security and correctness on the deep-review model, or None. Never for a
+    PR Auto reviews at low effort: there every reviewer is asked together, on one model."""
+    if level == "low":
+        return None
+    areas = sorted(set(sensitive) & set(DEEP_AREAS))
+    if areas:
+        return f"it touches {', '.join(areas)}"
+    signals = risk_signals(files)
+    if len(signals) >= DEEP_MIN_SIGNALS:
+        return f"its changes involve {', '.join(signals)}"
+    return None
 
 
 def preset(level: str | None) -> Preset:
