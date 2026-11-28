@@ -98,7 +98,35 @@ class TestEstimate:
             small_model="claude-haiku-5-5",
             max_verifications=10,
         )
-        assert (guess.pack_tokens, guess.agents, guess.verifications) == (2000, 12, 10)
+        # About 2.3 characters a token, as measured on real packs.
+        assert (guess.pack_tokens, guess.agents, guess.verifications) == (3043, 12, 10)
+
+    def _models_usd(self, models: list[str], advisor: str = "") -> float:
+        return estimate(
+            350_000,
+            len(models),
+            specialist_model="claude-sonnet-5-5",
+            verifier_model="claude-opus-5-5",
+            small_model="claude-haiku-5-5",
+            max_verifications=10,
+            review_models=models,
+            advisor_model=advisor,
+        ).usd
+
+    def test_each_model_caches_the_pack_once(self) -> None:
+        sonnet = "claude-sonnet-5-5"
+        opus = "claude-opus-5-5"
+        same = self._models_usd([sonnet, sonnet, sonnet])
+        one_opus = self._models_usd([opus, sonnet, sonnet])
+        two_opus = self._models_usd([opus, opus, sonnet])
+        # A model of its own writes the pack again and costs more per token; a second agent on
+        # it reads that copy, so it adds less than the first.
+        assert same < one_opus < two_opus
+        assert two_opus - one_opus < one_opus - same
+
+    def test_an_advisor_costs_more(self) -> None:
+        models = ["claude-sonnet-5-5"] * 3
+        assert self._models_usd(models, "claude-opus-5-5") > self._models_usd(models)
 
 
 class TestSettings:

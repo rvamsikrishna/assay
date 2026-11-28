@@ -584,6 +584,21 @@ def review_calls(services: Services, level: str, agents: list[AgentConfig]) -> i
     return len(agents) - together + (1 if together > 1 else together)
 
 
+def review_call_models(services: Services, level: str, agents: list[AgentConfig]) -> list[str]:
+    """The model of each reviewer call at this review effort: the agents asked on their own
+    first, each on its own model or the specialist one, then the combined call's."""
+    combine = combine_mode(services, level)
+    together = [agent for agent in agents if joins_combined(agent, combine)]
+    alone = [agent for agent in agents if agent not in together]
+    specialist = services.model("specialist")
+    models = [agent.model_override or specialist for agent in alone]
+    if len(together) > 1:
+        models.append(services.model("combined"))
+    elif together:
+        models.append(together[0].model_override or specialist)
+    return models
+
+
 def combine_jobs(services: Services, jobs: list[_AgentJob], level: str) -> list[_AgentJob]:
     """The jobs with the agents this review effort asks together replaced by one combined
     job. Fewer than two such agents are asked on their own, as before."""

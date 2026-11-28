@@ -84,6 +84,7 @@ from assay.pipeline.relocate import (
 from assay.pipeline.specialists import (
     clear_agent_runs,
     plan_selection,
+    review_call_models,
     review_calls,
     reviewable_files,
     stage_review,
@@ -266,9 +267,10 @@ def _waits_for_approval(services: Services, run_id: int) -> bool:
     under_review = [
         f for f in reviewable_files(view.files) if plan is None or f.path in plan.review_only
     ]
+    chosen = [a for a in agents if a.slug in slugs]
     guess = estimate(
         len(pack.text),
-        review_calls(services, level, [a for a in agents if a.slug in slugs]),
+        review_calls(services, level, chosen),
         specialist_model=services.model("specialist"),
         verifier_model=services.model("verifier"),
         small_model=services.model("small"),
@@ -278,6 +280,8 @@ def _waits_for_approval(services: Services, run_id: int) -> bool:
         second_rounds=sum(rounds_for(level, s) - 1 for s in slugs if s != PR_AGENT_SLUG),
         group_chars=group_chars or None,
         grouping_call=grouping_call,
+        review_models=review_call_models(services, level, chosen),
+        advisor_model=services.model("advisor") if services.llm.uses_claude_code() else "",
     )
     waits = ask_above is not None and guess.usd > float(ask_above)
     with session_scope(services.sessions) as session:
