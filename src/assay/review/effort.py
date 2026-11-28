@@ -121,9 +121,10 @@ def auto_level(files: list[DiffFile], sensitive: Iterable[str]) -> tuple[str, st
 
 
 # Auto also picks the model of the reviewers that always run on their own (security and
-# correctness): the deep-review model (Settings > Models) when the PR is risky, the reviewers'
-# model otherwise. Risky: it touches an area where mistakes are costly, or its added lines
-# show at least two kinds of risk, each on at least two lines.
+# correctness): the deep-review model (Settings > Models; the reviewers' own unless chosen)
+# when the PR is risky, the reviewers' model otherwise. Risky: it touches an area where
+# mistakes are costly, or its added lines show at least two kinds of risk, each on at least
+# two lines.
 DEEP_AREAS: Final = ("auth", "migrations")
 RISK_SIGNALS: Final = {
     "transactions": re.compile(r"\b(transaction\w*|rollback|savepoint)\b", re.IGNORECASE),

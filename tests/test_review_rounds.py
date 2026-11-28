@@ -12,7 +12,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
 from assay.agent_registry import sync_builtin_agents
-from assay.app_settings import save_review_effort, save_spending
+from assay.app_settings import save_model_choices, save_review_effort, save_spending
 from assay.db.engine import make_engine, make_session_factory, migrate, session_scope
 from assay.db.models import (
     Agent,
@@ -748,6 +748,8 @@ class TestSetting:
             save_review_effort(session, repo_id, "auto")
             # Auto reviews this small risky PR at high effort: above the default ask-above.
             save_spending(session, 10.0, 10.0)
+            # The deep model is the reviewers' own unless chosen.
+            save_model_choices(session, {"deep": "claude-opus-5-5"})
             sync_builtin_agents(session)
             agents = {a.slug: a for a in session.scalars(select(Agent))}
             # An agent with a model of its own keeps it.

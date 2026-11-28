@@ -16,7 +16,7 @@ const ROLES: readonly (readonly [ModelRole, string, string])[] = [
   [
     "deep",
     "Deep reviews",
-    "With Auto review effort: security and correctness on a risky PR, such as one that touches auth or handles transactions, locks, retries, money or tokens",
+    "With Auto review effort: security and correctness on a risky PR, such as one that touches auth or handles transactions, locks, retries, money or tokens. The reviewers' model unless you pick another",
   ],
   ["verifier", "Verification", "Checking high and critical findings against the code"],
   [

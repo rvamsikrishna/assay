@@ -47,7 +47,8 @@ class TestModels:
             "deep",
         }
         # Auto review effort's model for a risky PR's security and correctness.
-        assert shown["roles"]["deep"]["default"] == "claude-opus-5-5"
+        # The reviewers' model unless one is chosen: Opus measured no better on the bench.
+        assert shown["roles"]["deep"]["default"] == "claude-sonnet-5-5"
         # No advisor unless one is chosen.
         assert shown["roles"]["advisor"] == {"model": "", "default": "", "chosen": False}
         assert "claude-sonnet-5-5" in shown["suggestions"]
