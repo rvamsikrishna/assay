@@ -33,6 +33,7 @@ from assay.db.models import (
 )
 from assay.db.types import utcnow
 from assay.follow_up.ledger import CommentState, comment_states, counts
+from assay.follow_up.points import points_view, recent_points
 from assay.groups import group_members
 from assay.outcomes import comment_view
 from assay.pipeline.analysis import SECRET_AGENT, STAGES, agent_facts
@@ -284,11 +285,12 @@ def comment_state_view(state: CommentState) -> dict[str, Any]:
 
 
 def follow_up_view(session: Session, pr: PullRequest) -> dict[str, Any]:
-    """The follow-up review on the PR page: your posted comments."""
+    """The follow-up review on the PR page: your comments and your points."""
     states = comment_states(session, pr.id)
     return {
         "counts": counts(states) if states else None,
         "comments": [comment_state_view(s) for s in states],
+        "points": [points_view(p) for p in recent_points(session, pr.id)],
     }
 
 

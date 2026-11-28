@@ -450,6 +450,8 @@ class Scenario:
     grouping_reply: Reply | None = None
     # The feature overview (assay.features); by default feature_overview() below.
     overview_reply: Reply | None = None
+    # Your points checked (assay.follow_up.points); by default Harness.points_reply.
+    points_reply: Reply | None = None
 
 
 class Harness:
@@ -527,6 +529,8 @@ class Harness:
     def respond(self, body: dict[str, Any]) -> Reply:
         if "tools" in body and body["system"][1]["text"].startswith("You check one finding"):
             return self.scenario.verify_reply or self.verifier_reply(body)
+        if "tools" in body and body["system"][1]["text"].startswith("The reviewer has read"):
+            return self.scenario.points_reply or self.points_reply(body)
         if "tools" in body:
             return self.chat_reply(body)
         properties = body["output_config"]["format"]["schema"]["properties"]
@@ -602,6 +606,53 @@ class Harness:
                 cache_read=5000,
             )
         return self.small_reply(body, properties)
+
+    def points_reply(self, body: dict[str, Any]) -> Reply:
+        """A point about counting holds at api.py:11, one about util.py at util.py:2; any
+        other point does not hold."""
+        brief = body["messages"][0]["content"]
+        if isinstance(brief, list):
+            brief = brief[0]["text"]
+        results: list[dict[str, Any]] = []
+        for line in brief.splitlines()[1:]:
+            number, _, text = line.partition(". ")
+            if "count" in text:
+                finding: dict[str, Any] | None = {
+                    **_BASE_FINDING,
+                    "category": "performance",
+                    "severity": "high",
+                    "title": "Counting reads the whole table",
+                    "path": "api.py",
+                    "side": "RIGHT",
+                    "start_line": 11,
+                    "end_line": 11,
+                    "quote": 'return db.execute("SELECT count(*) FROM orders")',
+                    "comment": "This counts every order on each call; cache it or add a limit.",
+                }
+            elif "util" in text:
+                finding = {
+                    **_BASE_FINDING,
+                    "category": "correctness",
+                    "severity": "medium",
+                    "title": "Total ignores quantities",
+                    "path": "util.py",
+                    "side": "RIGHT",
+                    "start_line": 2,
+                    "end_line": 2,
+                    "quote": "return sum(i.price for i in items)",
+                    "comment": "Multiply by the quantity here.",
+                }
+            else:
+                finding = None
+            results.append(
+                {
+                    "point": int(number),
+                    "verdict": "holds" if finding else "does_not_hold",
+                    "reason": "Checked at the head." if finding else "Already handled in api.py.",
+                    "finding": finding,
+                }
+            )
+        return Reply.json({"points": results}, model="claude-opus-5-5")
 
     def risks_reply(self, body: dict[str, Any], properties: dict[str, Any]) -> Reply:
         """The answers with risks: a feature's overview (it has a flow), a batch's (it has

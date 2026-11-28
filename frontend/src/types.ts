@@ -190,9 +190,24 @@ export interface PostedThreadView {
   reply_waiting: boolean;
 }
 
+export type PointVerdict = "holds" | "does_not_hold" | "unclear";
+
+export interface PointsView {
+  id: number;
+  run_id: number | null;
+  text: string;
+  status: "queued" | "running" | "done" | "failed";
+  results: { point: number; text: string; verdict: PointVerdict; reason: string; finding_id: number | null }[];
+  error: string | null;
+  cost_usd: number;
+  created_at: string;
+  finished_at: string | null;
+}
+
 export interface FollowUpView {
   counts: FollowUpCounts | null;
   comments: PostedThreadView[];
+  points: PointsView[];
 }
 
 /** A feature is one change split across PRs; a batch is the same change in several repositories. */

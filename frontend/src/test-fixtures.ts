@@ -170,7 +170,7 @@ export function makeDetail(overrides: Partial<PrDetail> = {}): PrDetail {
     findings: [makeFinding()],
     threads: [],
     drafts: [],
-    follow_up: { counts: null, comments: [] },
+    follow_up: { counts: null, comments: [], points: [] },
     posted_reviews: [],
     ...overrides,
   };

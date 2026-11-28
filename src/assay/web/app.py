@@ -13,6 +13,7 @@ from fastapi.responses import FileResponse, HTMLResponse, Response
 from assay.services import Services
 from assay.web.agents_api import router as agents_router
 from assay.web.api import router
+from assay.web.follow_up_api import router as follow_up_router
 from assay.web.model_source_api import router as model_source_router
 from assay.web.probe_api import router as probe_router
 from assay.web.rules_api import router as rules_router
@@ -57,6 +58,7 @@ def create_app(
     app.middleware("http")(security_middleware(security))
     app.include_router(router)
     app.include_router(agents_router)
+    app.include_router(follow_up_router)
     app.include_router(spending_router)
     app.include_router(updates_router)
     app.include_router(model_source_router)

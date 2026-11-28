@@ -1192,3 +1192,6 @@ details.run-progress > summary .run-progress-meta, details.run-progress > summar
 .fu-replies { margin: 0; padding: 0; list-style: none; gap: var(--sp-3); }
 .fu-reply-item { padding-left: var(--sp-4); border-left: 2px solid var(--border); }
 .fu-reply-item.is-you { border-left-color: var(--info); }
+.fu-points-list { margin: 0; padding: 0; list-style: none; gap: var(--sp-5); }
+.fu-point { gap: var(--sp-2); }
+.fu-points-text { white-space: pre-wrap; margin: 0; }

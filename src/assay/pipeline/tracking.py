@@ -12,6 +12,8 @@ of their fingerprints match; merging keeps every fingerprint it folds in.
   in the fixed state, so the reviewer can see what was resolved; still-present and unclear
   ones are carried forward as open, anchored again at the new head.
 - An earlier finding in a file the PR no longer changes is fixed without a call.
+- A finding you raised with your points (assay.follow_up.points) that no agent raises again is
+  carried forward open when its file did not change, without a call: no agent would raise it.
 
 The first analysis of a PR has nothing to compare with and leaves `change` empty.
 """
@@ -38,6 +40,7 @@ from assay.db.models import (
     PrSnapshot,
     Side,
 )
+from assay.follow_up.sources import is_yours
 from assay.git.diff_parse import DiffSide
 from assay.llm.gateway import LlmError, LlmRequest, SystemBlock
 from assay.pipeline.budget import OVER_CAP, over_cap
@@ -66,7 +69,8 @@ _LIVE_STATES: Final = (FindingState.OPEN, FindingState.CONVERTED)
 
 @dataclass(frozen=True)
 class Recheck:
-    status: str  # fixed, still_present, unclear
+    # fixed, still_present or unclear; kept for your own finding, carried without a call.
+    status: str
     reason: str
 
 
@@ -149,13 +153,15 @@ def stage_track(services: Services, run_id: int) -> None:
         _undo_earlier_attempt(session, run)
         matched = _match_current(session, run_id, earlier, changes)
 
-    gone = [
-        e
-        for e in earlier
-        if e.id not in matched and e.state in _LIVE_STATES and e.path in changes.review_only
+    unmatched = [e for e in earlier if e.id not in matched and e.state in _LIVE_STATES]
+    gone = [e for e in unmatched if e.path in changes.review_only]
+    kept = [
+        e for e in unmatched if e.path not in changes.review_only and is_yours(e.data["sources"])
     ]
     outcomes, asked = recheck_all(services, run_id, view, old_head, gone)
-    _store(services, run_id, view, gone, outcomes, asked)
+    for item in kept:
+        outcomes[item.id] = Recheck("kept", "you raised it, and its file did not change")
+    _store(services, run_id, view, gone + kept, outcomes, asked)
 
 
 def _undo_earlier_attempt(session: Session, run: AnalysisRun) -> None:
@@ -337,11 +343,12 @@ def _carry(item: _Earlier, outcome: Recheck, view: SnapshotView, read_lines: Lin
         return finding
     finding.state = item.state
     finding.change = "still_open"
-    finding.change_reason = (
-        f"re-checked after new commits: {outcome.reason}"
-        if outcome.status == "still_present"
-        else f"may be fixed; could not tell: {outcome.reason}"
-    )
+    if outcome.status == "kept":
+        finding.change_reason = outcome.reason
+    elif outcome.status == "still_present":
+        finding.change_reason = f"re-checked after new commits: {outcome.reason}"
+    else:
+        finding.change_reason = f"may be fixed; could not tell: {outcome.reason}"
     quote = item.data["evidence"][0].get("quote", "") if item.data["evidence"] else ""
     side = DiffSide(item.data["side"].value) if item.data["side"] else DiffSide.RIGHT
     anchor = check_anchor(

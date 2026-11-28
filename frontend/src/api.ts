@@ -208,6 +208,10 @@ export const api = {
     }),
 };
 
+export const followUpApi = {
+  checkPoints: (prId: number, text: string) => request<{ id: number }>("POST", `/api/prs/${prId}/points`, { text }),
+};
+
 export const chatApi = {
   get: (id: number) => request<ChatView>("GET", `/api/prs/${id}/chat`),
   ask: (id: number, question: string, context: ChatContext | null, newConversation: boolean) =>

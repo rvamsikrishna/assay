@@ -9,16 +9,22 @@ from sqlalchemy import select
 
 from assay.db.engine import session_scope
 from assay.db.models import (
+    ConfidenceTier,
     DraftComment,
     DraftState,
+    Finding,
     FindingState,
     Job,
     JobStatus,
     PostedComment,
+    PullRequest,
     ReviewEvent,
+    ReviewPoints,
+    Severity,
 )
 from assay.follow_up import ledger
 from assay.follow_up.ledger import CommentState, comment_states
+from assay.follow_up.points import PointsError, check_points, queue_points, split_points
 from assay.github.posting import plan_review, post_review
 from assay.github.urls import parse_pr_ref
 from assay.pipeline.analysis import ANALYSE_JOB, get_or_create_pr, queue_analysis, run_analysis
@@ -26,7 +32,7 @@ from assay.pipeline.drafts import generate_drafts
 from assay.updates import check_updates
 from assay.web.app import create_app
 from assay.web.security import SecurityConfig
-from tests.harness import HEAD_API, NUMBER, Harness
+from tests.harness import HEAD_API, NUMBER, Harness, Scenario
 from tests.llm_fake import Reply
 
 TOKEN = "t" * 43
@@ -35,6 +41,7 @@ SAFE_API = HEAD_API.replace(
     'query = f"SELECT * FROM orders ORDER BY {sort}"',
     'query = "SELECT * FROM orders ORDER BY " + ALLOWED[sort]',
 )
+UTIL = "def total(items):\n    return sum(i.price for i in items)\n"
 
 
 @pytest.fixture
@@ -236,3 +243,141 @@ class TestReplies:
         assert brief["remaining"] == brief["posted"]
         listed = _client(h).get("/api/prs").json()
         assert listed[0]["follow_up"]["replies_waiting"] == 1
+
+
+# --- step 3: your own points ----------------------------------------------------------------
+
+
+class TestPoints:
+    def test_split_points(self) -> None:
+        text = "- first\n\n* second\n3. third\n4) fourth\n   \nplain"
+        assert split_points(text) == ["first", "second", "third", "fourth", "plain"]
+        assert len(split_points("\n".join(f"p{n}" for n in range(30)))) == 12
+
+    def test_a_point_that_holds_becomes_a_finding_and_a_draft(self, h: Harness) -> None:
+        pr_id, run_id = _analyse(h)
+        with session_scope(h.sessions) as session:
+            row = queue_points(session, pr_id, "- does count_orders read everything?\n- sort ok?")
+            points_id = row.id
+        check_points(h.services, points_id)
+        with h.sessions() as session:
+            stored = session.get(ReviewPoints, points_id)
+            assert stored is not None
+            assert stored.status == "done"
+            assert stored.run_id == run_id
+            held, other = stored.results
+            assert held["verdict"] == "holds"
+            assert held["text"] == "does count_orders read everything?"
+            assert other == {
+                "point": 2,
+                "text": "sort ok?",
+                "verdict": "does_not_hold",
+                "reason": "Already handled in api.py.",
+                "finding_id": None,
+            }
+            finding = session.get(Finding, held["finding_id"])
+            assert finding is not None
+            assert finding.run_id == run_id
+            assert finding.sources == [{"agent": "your-points", "points_id": points_id}]
+            assert finding.severity is Severity.HIGH
+            assert finding.confidence_tier is ConfidenceTier.CONFIRMED
+            assert finding.state is FindingState.OPEN
+            assert finding.shortlisted
+            assert (finding.path, finding.start_line) == ("api.py", 11)
+            draft = session.scalar(
+                select(DraftComment).where(DraftComment.source_finding_id == finding.id)
+            )
+            assert draft is not None
+            assert draft.state is DraftState.SELECTED
+            assert draft.current_body.startswith("This counts every order")
+            pr = session.get(PullRequest, pr_id)
+            assert pr is not None
+            assert pr.severity_counts.get("high", 0) >= 1
+
+    def test_drafted_findings_still_count_after_your_points(self, h: Harness) -> None:
+        pr_id, run_id = _analyse(h)
+        with h.sessions() as session:
+            pr = session.get(PullRequest, pr_id)
+            assert pr is not None
+            before = (pr.risk_score or 0, pr.verdict, sum(pr.severity_counts.values()))
+        # Drafting marks findings converted; they are still live problems.
+        generate_drafts(h.services, run_id)
+        with session_scope(h.sessions) as session:
+            points_id = queue_points(session, pr_id, "sort ok?").id
+        check_points(h.services, points_id)
+        with h.sessions() as session:
+            pr = session.get(PullRequest, pr_id)
+            assert pr is not None
+            assert (pr.risk_score or 0, pr.verdict, sum(pr.severity_counts.values())) == before
+
+    def test_points_need_an_analysis_and_one_at_a_time(self, h: Harness) -> None:
+        with session_scope(h.sessions) as session:
+            pr = get_or_create_pr(session, h.services, parse_pr_ref(h.url))
+            pr_id = pr.id
+        with session_scope(h.sessions) as session, pytest.raises(PointsError, match="Analyse"):
+            queue_points(session, pr_id, "a point")
+        _analyse(h)
+        with session_scope(h.sessions) as session, pytest.raises(PointsError, match="at least"):
+            queue_points(session, pr_id, " \n - \n")
+        with session_scope(h.sessions) as session:
+            queue_points(session, pr_id, "one")
+        with session_scope(h.sessions) as session, pytest.raises(PointsError, match="still"):
+            queue_points(session, pr_id, "two")
+
+    def test_an_unusable_answer_fails_the_check(self, h: Harness) -> None:
+        h.scenario.points_reply = Reply.json({"points": "not a list"})
+        pr_id, _run_id = _analyse(h)
+        with session_scope(h.sessions) as session:
+            points_id = queue_points(session, pr_id, "count").id
+        check_points(h.services, points_id)
+        with h.sessions() as session:
+            row = session.get(ReviewPoints, points_id)
+            assert row is not None
+            assert row.status == "failed"
+            assert row.error == "the answer did not match the schema"
+
+    def test_a_point_left_out_is_unclear(self, h: Harness) -> None:
+        h.scenario.points_reply = Reply.json(
+            {"points": [{"point": 1, "verdict": "unclear", "reason": "?", "finding": None}]}
+        )
+        pr_id, _run_id = _analyse(h)
+        with session_scope(h.sessions) as session:
+            points_id = queue_points(session, pr_id, "one\ntwo").id
+        check_points(h.services, points_id)
+        with h.sessions() as session:
+            row = session.get(ReviewPoints, points_id)
+            assert row is not None
+            assert [r["verdict"] for r in row.results] == ["unclear", "unclear"]
+            assert row.results[1]["reason"] == "the model did not answer this point"
+
+    def test_your_finding_stays_after_new_commits(self, tmp_path: Path) -> None:
+        h = Harness(tmp_path, Scenario(head_files={"util.py": UTIL}))
+        pr_id, _run_id = _analyse(h)
+        with session_scope(h.sessions) as session:
+            points_id = queue_points(session, pr_id, "util total ignores quantity").id
+        check_points(h.services, points_id)
+        _push(h, {"api.py": SAFE_API})
+        _pr, second = _analyse(h)
+        with h.sessions() as session:
+            mine = session.scalar(
+                select(Finding).where(
+                    Finding.run_id == second, Finding.title == "Total ignores quantities"
+                )
+            )
+            assert mine is not None
+            assert mine.change == "still_open"
+            assert mine.change_reason == "you raised it, and its file did not change"
+            assert mine.previous_finding_id is not None
+
+    def test_the_api_queues_and_shows_points(self, h: Harness) -> None:
+        client = _client(h)
+        pr_id, _run_id = _analyse(h)
+        queued = client.post(f"/api/prs/{pr_id}/points", json={"text": "count it"})
+        assert queued.status_code == 200
+        busy = client.post(f"/api/prs/{pr_id}/points", json={"text": "again"})
+        assert busy.status_code == 409
+        check_points(h.services, queued.json()["id"])
+        points = client.get(f"/api/prs/{pr_id}").json()["follow_up"]["points"]
+        assert points[0]["status"] == "done"
+        assert points[0]["results"][0]["verdict"] == "holds"
+        assert client.post("/api/prs/999/points", json={"text": "x"}).status_code == 404

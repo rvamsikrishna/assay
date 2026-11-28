@@ -253,6 +253,26 @@ PROTECTED_SUBJECTS: tuple[str, ...] = tuple(s for s in get_args(SubjectName) if 
 # writes the properties in this order and commits to what it has already written, so the
 # decision follows from the reading rather than the other way round. Nothing on the way to the
 # API or to `claude -p --json-schema` sorts the keys; tests/test_verify.py checks the order.
+POINT_FINDING_SCHEMA = _strict_object({**FINDING_SCHEMA["properties"], "comment": _STRING})
+POINTS_SCHEMA = _strict_object(
+    {
+        "points": {
+            "type": "array",
+            "items": _strict_object(
+                {
+                    "point": _INTEGER,
+                    "verdict": {
+                        "type": "string",
+                        "enum": ["holds", "does_not_hold", "unclear"],
+                    },
+                    "reason": _STRING,
+                    "finding": {"anyOf": [{"type": "null"}, POINT_FINDING_SCHEMA]},
+                }
+            ),
+        }
+    }
+)
+
 VERIFICATION_SCHEMA = _strict_object(
     {
         "notes": _STRING,
@@ -463,6 +483,17 @@ class TriageDecision(_Model):
 class RecheckOutput(_Model):
     status: Literal["fixed", "still_present", "unclear"]
     reason: str = ""
+
+
+class PointResult(_Model):
+    point: int
+    verdict: Literal["holds", "does_not_hold", "unclear"]
+    reason: str = ""
+    finding: dict[str, Any] | None = None
+
+
+class PointsOutput(_Model):
+    points: list[dict[str, Any]] = Field(default_factory=list)
 
 
 class RelocateOutput(_Model):

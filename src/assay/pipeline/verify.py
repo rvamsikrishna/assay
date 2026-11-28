@@ -167,7 +167,7 @@ def finding_brief(finding: Finding) -> str:
     return "Finding to check (JSON):\n" + json.dumps(claim, indent=1)
 
 
-def _final_text(content: list[dict[str, Any]]) -> str:
+def final_text(content: list[dict[str, Any]]) -> str:
     """Text after the last fallback block: earlier text belongs to a model that declined."""
     start = 0
     for index, block in enumerate(content):
@@ -232,7 +232,7 @@ def ask_verifier(
                 )
             messages.append({"role": "user", "content": results})
             continue
-        return parse_outcome(_final_text(result.content))
+        return parse_outcome(final_text(result.content))
     return Outcome("failed", error=f"no decision after {MAX_ROUNDS} rounds")  # pragma: no cover
 
 

@@ -2,6 +2,7 @@ import type {
   CommentStatus,
   FollowUpBrief,
   FollowUpCounts,
+  PointVerdict,
 } from "../types";
 
 /** Where a posted comment stands, as the Follow-up tab says it. */
@@ -22,6 +23,14 @@ export const STATUS_TONES: Record<CommentStatus, Tone> = {
   changed: "info",
   waiting: "muted",
 };
+
+export const POINT_LABELS: Record<PointVerdict, string> = {
+  holds: "holds",
+  does_not_hold: "does not hold",
+  unclear: "unclear",
+};
+
+export const POINT_TONES: Record<PointVerdict, Tone> = { holds: "warn", does_not_hold: "ok", unclear: "muted" };
 
 function plural(count: number, word: string, many = `${word}s`): string {
   return `${count} ${count === 1 ? word : many}`;

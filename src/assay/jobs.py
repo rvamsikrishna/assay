@@ -19,6 +19,7 @@ from assay.db.engine import session_scope
 from assay.db.models import Job, JobStatus
 from assay.db.types import utcnow
 from assay.features import OVERVIEW_JOB, coordinate_run, write_overview
+from assay.follow_up.points import POINTS_JOB, check_points
 from assay.intake import take_in
 from assay.pipeline.analysis import ANALYSE_JOB, run_analysis
 from assay.pipeline.drafts import GENERATE_JOB, generate_drafts
@@ -63,6 +64,7 @@ DEFAULT_HANDLERS: dict[str, Handler] = {
     CHAT_JOB: lambda services, payload: answer(services, int(payload["conversation_id"])),
     TRIAL_JOB: lambda services, payload: run_trial(services, int(payload["trial_id"])),
     CHECK_JOB: _check,
+    POINTS_JOB: lambda services, payload: check_points(services, int(payload["points_id"])),
     OVERVIEW_JOB: lambda services, payload: write_overview(services, int(payload["group_id"])),
     PROBE_RUN_JOB: lambda services, payload: run_probe(services, int(payload["run_id"])),
     PROBE_SUGGEST_JOB: lambda services, payload: suggest(services, int(payload["target_id"])),

@@ -1,19 +1,44 @@
-import type { ReactNode } from "react";
+import { type ReactNode, useState } from "react";
 
+import { followUpApi } from "../api";
 import {
   breakdown,
+  POINT_LABELS,
+  POINT_TONES,
   remainingLabel,
   STATUS_LABELS,
   STATUS_TONES,
   type Tone,
 } from "../lib/followUp";
-import { locationLabel } from "../lib/format";
-import type { PostedThreadView, PrDetail } from "../types";
+import { errorMessage, locationLabel } from "../lib/format";
+import type { PointsView, PostedThreadView, PrDetail } from "../types";
 import { SeverityBadge } from "./Badges";
+import { Icon } from "./Icon";
 import { Markdown } from "./Markdown";
 
 function Pill({ tone, children }: { tone: Tone; children: ReactNode }) {
   return <span className={`fu-pill is-${tone}`}>{children}</span>;
+}
+
+/** Runs an action, keeping its error for the card that started it. */
+function useAction(onChanged: () => void) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const act = async (action: () => Promise<unknown>): Promise<boolean> => {
+    setBusy(true);
+    setError(null);
+    try {
+      await action();
+      onChanged();
+      return true;
+    } catch (err: unknown) {
+      setError(errorMessage(err));
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  };
+  return { busy, error, act };
 }
 
 function ThreadCard({ thread }: { thread: PostedThreadView }) {
@@ -47,11 +72,95 @@ function ThreadCard({ thread }: { thread: PostedThreadView }) {
   );
 }
 
-interface Props {
-  detail: PrDetail;
+function PointsResult({ points }: { points: PointsView }) {
+  return (
+    <li className="stack fu-points-run" data-testid={`points-${points.id}`}>
+      <span className="xs muted">
+        {points.status === "done"
+          ? `Checked ${points.finished_at ? new Date(points.finished_at).toLocaleString() : ""}`
+          : points.status === "failed"
+            ? `Could not check: ${points.error ?? "unknown error"}`
+            : "Checking against the code…"}
+      </span>
+      {points.status === "done" ? (
+        <ul className="stack">
+          {points.results.map((r) => (
+            <li key={r.point} className="stack fu-point">
+              <span className="row wrap">
+                <Pill tone={POINT_TONES[r.verdict]}>{POINT_LABELS[r.verdict]}</Pill>
+                <b className="small">{r.text}</b>
+              </span>
+              <span className="small">{r.reason}</span>
+              {r.finding_id !== null && (
+                <span className="xs muted">Added as a finding, with a comment selected for your next post.</span>
+              )}
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <pre className="small fu-points-text">{points.text}</pre>
+      )}
+    </li>
+  );
 }
 
-export function FollowUpPanel({ detail }: Props) {
+function PointsBox({ detail, onChanged }: { detail: PrDetail; onChanged: () => void }) {
+  const [text, setText] = useState("");
+  const { busy, error, act } = useAction(onChanged);
+  const points = detail.follow_up.points;
+  const checking = points.some((p) => p.status === "queued" || p.status === "running");
+  const analysed = detail.done_run !== null;
+  return (
+    <section className="card card-pad stack fu-points" aria-labelledby="fu-points-title">
+      <h3 id="fu-points-title">Your own points</h3>
+      <p className="xs muted">
+        One point per line: a doubt, a rule, or a place to look. Each is checked against the latest analysis with the code
+        tools. A point that holds becomes a finding, with a comment selected for your next post.
+      </p>
+      <textarea
+        className="textarea"
+        aria-label="Points to check"
+        rows={4}
+        placeholder={"Is the empty list handled?\nEvery new endpoint checks the user's permission."}
+        value={text}
+        onChange={(e) => {
+          setText(e.target.value);
+        }}
+      />
+      <div className="row wrap">
+        <button
+          type="button"
+          className="btn btn-sm btn-primary"
+          disabled={busy || checking || !analysed || !text.trim()}
+          onClick={() =>
+            void act(() => followUpApi.checkPoints(detail.pr.id, text)).then((ok) => {
+              if (ok) setText("");
+            })
+          }
+        >
+          <Icon name="search" size="sm" />
+          {checking ? "Checking…" : "Check these points"}
+        </button>
+        {!analysed && <span className="xs muted">Analyse the PR first.</span>}
+      </div>
+      {error && <p className="error small">{error}</p>}
+      {points.length > 0 && (
+        <ul className="stack fu-points-list">
+          {points.map((p) => (
+            <PointsResult key={p.id} points={p} />
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
+
+interface Props {
+  detail: PrDetail;
+  onChanged: () => void;
+}
+
+export function FollowUpPanel({ detail, onChanged }: Props) {
   const view = detail.follow_up;
   const counts = view.counts;
   return (
@@ -82,6 +191,8 @@ export function FollowUpPanel({ detail }: Props) {
           ))}
         </ul>
       )}
+
+      <PointsBox detail={detail} onChanged={onChanged} />
     </div>
   );
 }
