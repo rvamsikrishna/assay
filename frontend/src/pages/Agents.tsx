@@ -142,7 +142,7 @@ function OwnModels({ list, onCleared }: { list: AgentList; onCleared: () => void
   return (
     <div className="notice notice-info" data-testid="own-models">
       <p>
-        {count === 1 ? "One agent has" : `${String(count)} agents have`} a model of their own. An agent asked on its own
+        {count === 1 ? "One agent has a model of its own." : `${String(count)} agents have a model of their own.`} An agent asked on its own
         with another model than {list.default_model} cannot reuse the PR the other reviewers cached, so each review sends
         it again, and a dearer model costs more for every token.
       </p>

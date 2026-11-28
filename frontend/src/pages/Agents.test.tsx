@@ -200,7 +200,7 @@ describe("AgentPage", () => {
     const clear = vi.spyOn(agentsApi, "clearModels").mockResolvedValue({ cleared: 1 });
     render(<Agents version={0} />);
     const notice = await screen.findByTestId("own-models");
-    expect(notice).toHaveTextContent("One agent has a model of their own.");
+    expect(notice).toHaveTextContent("One agent has a model of its own.");
     await user.click(within(notice).getByRole("button", { name: "Use claude-sonnet-5-5 for all agents" }));
     expect(clear).toHaveBeenCalled();
     expect(await screen.findByText("1 agent now uses claude-sonnet-5-5.")).toBeInTheDocument();
