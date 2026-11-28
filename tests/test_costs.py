@@ -7,10 +7,10 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import func, select
+from sqlalchemy import ColumnElement, func, select
 
 from assay.costs import DAYS_SHOWN, cost_report, purpose_label
-from assay.db.models import ChatMessage, LlmCall
+from assay.db.models import AgentRun, AnalysisRun, ChatMessage, LlmCall, RunStatus
 from assay.db.types import utcnow
 from assay.jobs import DEFAULT_HANDLERS, claim_next, run_job
 from assay.web.app import create_app
@@ -39,6 +39,24 @@ def client(h: Harness, tmp_path: Path) -> TestClient:
 def _drain(h: Harness) -> None:
     while (claimed := claim_next(h.services)) is not None:
         run_job(h.services, DEFAULT_HANDLERS, *claimed)
+
+
+_TOKENS = (
+    LlmCall.input_tokens,
+    LlmCall.output_tokens,
+    LlmCall.cache_read_tokens,
+    LlmCall.cache_write_tokens,
+)
+
+
+def _token_sums(h: Harness, *where: ColumnElement[bool]) -> dict[str, int]:
+    """The four token counts summed straight from llm_calls, with the total."""
+    with h.sessions() as session:
+        row = session.execute(
+            select(*(func.coalesce(func.sum(c), 0) for c in _TOKENS)).where(*where)
+        ).one()
+    counts = dict(zip(("input", "output", "cache_read", "cache_write"), map(int, row), strict=True))
+    return {**counts, "total": sum(counts.values())}
 
 
 @pytest.mark.parametrize(
@@ -95,6 +113,8 @@ def test_costs_by_pr_agent_purpose_and_model(client: TestClient, h: Harness) -> 
     assert row["total"] == pytest.approx(row["analyses"] + row["chat"] + row["trials"], abs=1e-4)
     # Everything spent belongs to this PR.
     assert row["total"] == pytest.approx(everything, abs=1e-3)
+    analysis_tokens = _token_sums(h, LlmCall.run_id.is_not(None))
+    assert row["analysis_tokens"] == analysis_tokens["total"] > 0
 
     purposes = {p["purpose"]: p for p in report["by_purpose"]}
     assert {"Specialist reviews", "Triage", "Verification", "Chat", "Prompt trials"} <= set(
@@ -103,6 +123,13 @@ def test_costs_by_pr_agent_purpose_and_model(client: TestClient, h: Harness) -> 
     # The high finding's two turns with the tools, and the medium one checked together.
     assert purposes["Verification"]["calls"] == 3
     assert {m["model"] for m in report["by_model"]} >= {"claude-sonnet-5-5", "claude-opus-5-5"}
+    # Every call's tokens are counted once by purpose and once by model.
+    everything_tokens = _token_sums(h)
+    for rows in (report["by_purpose"], report["by_model"]):
+        for field in everything_tokens:
+            assert sum(r["tokens"][field] for r in rows) == everything_tokens[field]
+    verify_tokens = _token_sums(h, LlmCall.purpose.like("verify%"))
+    assert purposes["Verification"]["tokens"] == verify_tokens
 
     agents = {a["agent"]: a for a in report["by_agent"]}
     assert agents["security"]["runs"] == 1
@@ -119,3 +146,41 @@ def test_windows_follow_the_clock(client: TestClient, h: Harness) -> None:
     assert later["totals"]["today"] == 0.0
     assert later["totals"]["last_7_days"] == 0.0
     assert later["totals"]["last_30_days"] == later["totals"]["all_time"] > 0
+
+
+def test_pr_detail_shows_the_analysis_tokens(client: TestClient, h: Harness) -> None:
+    pr_id = int(client.post("/api/prs", json={"urls": [h.url]}).json()["added"][0]["pr_id"])
+    _drain(h)
+    detail = client.get(f"/api/prs/{pr_id}").json()
+    with h.sessions() as session:
+        run_id = session.scalar(
+            select(AnalysisRun.id).where(
+                AnalysisRun.pr_id == pr_id, AnalysisRun.status == RunStatus.DONE
+            )
+        )
+    usage = detail["token_usage"]
+    expected = _token_sums(h, LlmCall.run_id == run_id)
+    assert {k: usage[k] for k in expected} == expected
+    assert expected["total"] > 0
+    # Split by model, the counts add back up to the run's.
+    assert sum(m["total"] for m in usage["by_model"]) == usage["total"]
+    assert [m["total"] for m in usage["by_model"]] == sorted(
+        (m["total"] for m in usage["by_model"]), reverse=True
+    )
+
+    agents = {a["slug"]: a for a in detail["agents"]}
+    with h.sessions() as session:
+        security_run = session.scalar(
+            select(AgentRun.id).where(AgentRun.run_id == run_id, AgentRun.agent_slug == "security")
+        )
+    assert agents["security"]["tokens"] == _token_sums(h, LlmCall.agent_run_id == security_run)
+    assert agents["security"]["tokens"]["total"] > 0
+    # Calls outside the agents (triage, merge, verdict) count in the run's total only.
+    assert sum(a["tokens"]["total"] for a in detail["agents"]) < usage["total"]
+
+
+def test_pr_detail_without_an_analysis_has_no_tokens(client: TestClient, h: Harness) -> None:
+    pr_id = int(client.post("/api/prs", json={"urls": [h.url]}).json()["added"][0]["pr_id"])
+    detail = client.get(f"/api/prs/{pr_id}").json()
+    assert detail["token_usage"] is None
+    assert detail["agents"] == []

@@ -752,6 +752,23 @@ export interface IntakeSettings {
   status: IntakeStatus | null;
 }
 
+/**
+ * Tokens as the API counts them: input is the part neither read from nor written to the cache,
+ * so the four add up to the total.
+ */
+export interface TokenCounts {
+  input: number;
+  output: number;
+  cache_read: number;
+  cache_write: number;
+  total: number;
+}
+
+/** The tokens of a finished analysis, in all and per model (largest first). */
+export interface TokenUsage extends TokenCounts {
+  by_model: (TokenCounts & { model: string })[];
+}
+
 export interface CostReport {
   totals: {
     today: number;
@@ -770,6 +787,8 @@ export interface CostReport {
     chat: number;
     trials: number;
     total: number;
+    /** Tokens of the PR's analyses; chat and trial calls are not tied to a run. */
+    analysis_tokens: number;
   }[];
   by_agent: {
     agent: string;
@@ -779,8 +798,8 @@ export interface CostReport {
     average: number | null;
     total: number;
   }[];
-  by_purpose: { purpose: string; cost: number; calls: number }[];
-  by_model: { model: string; cost: number; calls: number }[];
+  by_purpose: { purpose: string; cost: number; calls: number; tokens: TokenCounts }[];
+  by_model: { model: string; cost: number; calls: number; tokens: TokenCounts }[];
   /** The last 30 days, oldest first, in UTC. */
   daily: { day: string; cost: number }[];
 }
@@ -847,6 +866,8 @@ export interface AgentView {
   files_carried: string[];
   carried_from_run_id: number | null;
   cost_usd: number;
+  /** Tokens of this agent's calls in the finished analysis; not on live_agents. */
+  tokens?: TokenCounts;
   /** A large PR reviewed in groups: groups this agent has finished, of how many. */
   group_progress?: { done: number; total: number } | null;
 }
@@ -892,6 +913,8 @@ export interface PrDetail {
     update: PrUpdateDetail | null;
   };
   done_run: RunView | null;
+  /** The tokens of done_run's model calls; null before the first finished analysis. */
+  token_usage?: TokenUsage | null;
   risk: { reason: string; points: number }[];
   repo_id: number;
   /** The PRs of its feature, this one included; empty outside a feature. */

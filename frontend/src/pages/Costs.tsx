@@ -1,9 +1,25 @@
 import { agentsApi } from "../api";
 import { navigate, useResource } from "../lib/hooks";
-import type { CostReport } from "../types";
+import { cachedShare, compactTokens, tokenSplit } from "../lib/tokens";
+import type { CostReport, TokenCounts } from "../types";
 
 function usd(value: number | null): string {
   return value === null ? "—" : `$${value.toFixed(value >= 10 ? 2 : 3)}`;
+}
+
+/** A row's tokens: the total, with each kind and the cached share underneath. */
+function Tokens({ tokens }: { tokens: TokenCounts }) {
+  if (tokens.total === 0) return <td className="muted">—</td>;
+  const cached = cachedShare(tokens);
+  return (
+    <td>
+      {compactTokens(tokens.total)} tokens
+      <div className="xs muted">
+        {tokenSplit(tokens)}
+        {cached ? ` (${cached}% cached)` : ""}
+      </div>
+    </td>
+  );
 }
 
 export function Costs({ version }: { version: number }) {
@@ -14,7 +30,8 @@ export function Costs({ version }: { version: number }) {
     <main className="page costs-page">
       <h2>Costs</h2>
       <p className="muted small">
-        Every model call, priced from its token counts and cache use. Days are in UTC.
+        Every model call, priced from its token counts and cache use. Tokens count the cache: new input, cache reads,
+        cache writes and output together. Days are in UTC.
       </p>
       {report.error && <p className="error">{report.error}</p>}
       {data && (
@@ -55,6 +72,7 @@ export function Costs({ version }: { version: number }) {
                     <th>Pull request</th>
                     <th>Analyses</th>
                     <th>Analysis cost</th>
+                    <th>Analysis tokens</th>
                     <th>Chat</th>
                     <th>Prompt trials</th>
                     <th>Total</th>
@@ -77,6 +95,7 @@ export function Costs({ version }: { version: number }) {
                       </td>
                       <td>{row.runs}</td>
                       <td>{usd(row.analyses)}</td>
+                      <td>{row.analysis_tokens > 0 ? compactTokens(row.analysis_tokens) : "—"}</td>
                       <td>{usd(row.chat)}</td>
                       <td>{usd(row.trials)}</td>
                       <td>
@@ -127,6 +146,7 @@ export function Costs({ version }: { version: number }) {
                       <td>{row.purpose}</td>
                       <td className="muted small">{row.calls} calls</td>
                       <td>{usd(row.cost)}</td>
+                      <Tokens tokens={row.tokens} />
                     </tr>
                   ))}
                 </tbody>
@@ -141,6 +161,7 @@ export function Costs({ version }: { version: number }) {
                       <td className="mono">{row.model}</td>
                       <td className="muted small">{row.calls} calls</td>
                       <td>{usd(row.cost)}</td>
+                      <Tokens tokens={row.tokens} />
                     </tr>
                   ))}
                 </tbody>

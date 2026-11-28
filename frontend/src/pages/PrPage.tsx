@@ -16,6 +16,7 @@ import { Overview } from "../components/Overview";
 import { PriorityFields } from "../components/Priority";
 import { ProbeTab, type ProbeFocus } from "../components/ProbeTab";
 import { TagEditor } from "../components/Tags";
+import { TokenBreakdown } from "../components/TokenBreakdown";
 import { Related } from "../components/Related";
 import { ReviewPanel } from "../components/ReviewPanel";
 import { RunProgress } from "../components/RunProgress";
@@ -270,6 +271,7 @@ export function PrPage({ prId, version }: { prId: number; version: number }) {
                 )}
                 <RunState status={latest?.status} stage={latest?.stage} stages={latest?.stages} progress={latest?.progress} job={pr.job} />
                 {data.done_run && <span className="mono xs muted">${data.done_run.cost_usd.toFixed(3)}</span>}
+                {data.done_run && data.token_usage && <TokenBreakdown usage={data.token_usage} />}
               </div>
               {pr.body && (
                 <details className="pr-body">

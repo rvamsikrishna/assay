@@ -28,6 +28,14 @@ from assay.db.types import utcnow
 DAYS_SHOWN = 30
 PRS_SHOWN = 50
 
+# The four token counts every call logs, as they appear in the report.
+_TOKEN_COLUMNS = {
+    "input": LlmCall.input_tokens,
+    "output": LlmCall.output_tokens,
+    "cache_read": LlmCall.cache_read_tokens,
+    "cache_write": LlmCall.cache_write_tokens,
+}
+
 # Purposes as a person reads them; review:<agent> and trial:<agent> are grouped.
 _PURPOSES = {
     "triage": "Triage",
@@ -60,14 +68,24 @@ def _total(session: Session, since: datetime | None = None) -> float:
 
 
 def _per_pr(session: Session) -> list[dict[str, Any]]:
-    analysis = {
-        row[0]: float(row[1] or 0.0)
-        for row in session.execute(
-            select(AnalysisRun.pr_id, func.sum(LlmCall.cost_usd))
-            .join(LlmCall, LlmCall.run_id == AnalysisRun.id)
-            .group_by(AnalysisRun.pr_id)
+    analysis: dict[int, float] = {}
+    analysis_tokens: dict[int, int] = {}
+    for pr_id, cost, tokens in session.execute(
+        select(
+            AnalysisRun.pr_id,
+            func.sum(LlmCall.cost_usd),
+            func.sum(
+                LlmCall.input_tokens
+                + LlmCall.output_tokens
+                + LlmCall.cache_read_tokens
+                + LlmCall.cache_write_tokens
+            ),
         )
-    }
+        .join(LlmCall, LlmCall.run_id == AnalysisRun.id)
+        .group_by(AnalysisRun.pr_id)
+    ):
+        analysis[pr_id] = float(cost or 0.0)
+        analysis_tokens[pr_id] = int(tokens or 0)
     runs = {
         row[0]: int(row[1])
         for row in session.execute(
@@ -105,6 +123,8 @@ def _per_pr(session: Session) -> list[dict[str, Any]]:
                 "title": pr.title,
                 "runs": runs.get(pr.id, 0),
                 **{key: round(value, 4) for key, value in parts.items()},
+                # Chat and trial calls are not tied to a run, so only analyses have tokens here.
+                "analysis_tokens": analysis_tokens.get(pr.id, 0),
                 "total": round(total, 4),
             }
         )
@@ -140,22 +160,41 @@ def _per_agent(session: Session) -> list[dict[str, Any]]:
 
 def _grouped(session: Session, key: Any) -> dict[str, dict[str, float]]:  # noqa: ANN401 - a column
     out: dict[str, dict[str, float]] = {}
-    for name, cost, calls in session.execute(
-        select(key, func.sum(LlmCall.cost_usd), func.count(LlmCall.id)).group_by(key)
+    for name, cost, calls, *tokens in session.execute(
+        select(
+            key,
+            func.sum(LlmCall.cost_usd),
+            func.count(LlmCall.id),
+            *(func.sum(column) for column in _TOKEN_COLUMNS.values()),
+        ).group_by(key)
     ):
-        out[str(name)] = {"cost": float(cost or 0.0), "calls": int(calls)}
+        out[str(name)] = {
+            "cost": float(cost or 0.0),
+            "calls": int(calls),
+            **{field: int(n or 0) for field, n in zip(_TOKEN_COLUMNS, tokens, strict=True)},
+        }
     return out
+
+
+def _row(values: dict[str, float]) -> dict[str, Any]:
+    """A purpose's or model's cost, calls and tokens as the report shows them."""
+    tokens = {field: int(values.get(field, 0)) for field in _TOKEN_COLUMNS}
+    return {
+        "cost": round(values["cost"], 4),
+        "calls": int(values["calls"]),
+        "tokens": {**tokens, "total": sum(tokens.values())},
+    }
 
 
 def cost_report(session: Session, now: datetime | None = None) -> dict[str, Any]:
     now = now or utcnow()
     today = now.replace(hour=0, minute=0, second=0, microsecond=0)
 
-    purposes: dict[str, dict[str, float]] = defaultdict(lambda: {"cost": 0.0, "calls": 0})
+    purposes: dict[str, dict[str, float]] = defaultdict(lambda: defaultdict(float))
     for purpose, values in _grouped(session, LlmCall.purpose).items():
         entry = purposes[purpose_label(purpose)]
-        entry["cost"] += values["cost"]
-        entry["calls"] += values["calls"]
+        for field, value in values.items():
+            entry[field] += value
 
     first_day = today - timedelta(days=DAYS_SHOWN - 1)
     daily: dict[str, float] = {
@@ -176,10 +215,7 @@ def cost_report(session: Session, now: datetime | None = None) -> dict[str, Any]
             "all_time": _total(session),
         },
         "by_purpose": sorted(
-            (
-                {"purpose": name, "cost": round(v["cost"], 4), "calls": int(v["calls"])}
-                for name, v in purposes.items()
-            ),
+            ({"purpose": name, **_row(v)} for name, v in purposes.items()),
             key=lambda r: -r["cost"],
         ),
         # Calls through the user's Claude Code are Claude Code's estimate of plan usage.
@@ -188,10 +224,7 @@ def cost_report(session: Session, now: datetime | None = None) -> dict[str, Any]
             for name, v in _grouped(session, LlmCall.source).items()
         },
         "by_model": sorted(
-            (
-                {"model": name, "cost": round(v["cost"], 4), "calls": int(v["calls"])}
-                for name, v in _grouped(session, LlmCall.model).items()
-            ),
+            ({"model": name, **_row(v)} for name, v in _grouped(session, LlmCall.model).items()),
             key=lambda r: -r["cost"],
         ),
         "by_agent": _per_agent(session),

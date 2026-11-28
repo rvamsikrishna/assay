@@ -110,7 +110,7 @@ describe("RunProgress while running", () => {
     const api = screen.getByTestId("live-agent-api");
     expect(api).toHaveTextContent("Queued");
     expect(api).toHaveTextContent("Triage: touches routes");
-    expect(screen.getByTestId("live-agent-security")).toHaveTextContent("$0.05012.0k in, 800 out");
+    expect(screen.getByTestId("live-agent-security")).toHaveTextContent("$0.05012k in, 800 out");
   });
 
   it("opens an agent's steps", async () => {

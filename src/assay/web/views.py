@@ -180,6 +180,52 @@ def live_cost(session: Session, run_id: int) -> float:
     return float(total or 0.0)
 
 
+def token_counts(input_: int, output: int, cache_read: int, cache_write: int) -> dict[str, int]:
+    """Token counts as the API shows them: input is the part not read from or written to the
+    cache, so the four add up to everything the calls sent and received."""
+    counts = {
+        "input": int(input_),
+        "output": int(output),
+        "cache_read": int(cache_read),
+        "cache_write": int(cache_write),
+    }
+    return {**counts, "total": sum(counts.values())}
+
+
+def run_tokens(session: Session, run_id: int) -> tuple[dict[str, Any], dict[int, dict[str, int]]]:
+    """The tokens a run's model calls used: in all and per model, and per agent run. Calls
+    outside an agent (triage, merge, verdict and the like) count only in the totals."""
+    rows = session.execute(
+        select(
+            LlmCall.agent_run_id,
+            LlmCall.model,
+            func.sum(LlmCall.input_tokens),
+            func.sum(LlmCall.output_tokens),
+            func.sum(LlmCall.cache_read_tokens),
+            func.sum(LlmCall.cache_write_tokens),
+        )
+        .where(LlmCall.run_id == run_id)
+        .group_by(LlmCall.agent_run_id, LlmCall.model)
+    ).all()
+    total = [0, 0, 0, 0]
+    per_model: dict[str, list[int]] = {}
+    per_agent: dict[int, list[int]] = {}
+    for agent_run_id, model, *sums in rows:
+        values = [int(v or 0) for v in sums]
+        buckets = [total, per_model.setdefault(str(model), [0, 0, 0, 0])]
+        if agent_run_id is not None:
+            buckets.append(per_agent.setdefault(agent_run_id, [0, 0, 0, 0]))
+        for bucket in buckets:
+            for i, value in enumerate(values):
+                bucket[i] += value
+    by_model = [
+        {"model": model, **token_counts(*v)}
+        for model, v in sorted(per_model.items(), key=lambda item: -sum(item[1]))
+    ]
+    usage = {**token_counts(*total), "by_model": by_model}
+    return usage, {agent_id: token_counts(*v) for agent_id, v in per_agent.items()}
+
+
 def run_view(run: AnalysisRun | None) -> dict[str, Any] | None:
     if run is None:
         return None
@@ -777,6 +823,8 @@ def pr_detail(session: Session, pr: PullRequest) -> dict[str, Any]:
     posted = session.scalars(
         select(PostedReview).where(PostedReview.pr_id == pr.id).order_by(PostedReview.id.desc())
     )
+    usage, agent_tokens = run_tokens(session, done.id) if done else (None, {})
+    no_tokens = token_counts(0, 0, 0, 0)
     return {
         "pr": {
             **pr_summary(pr, run, jobs.get(run.id) if run else None),
@@ -793,6 +841,8 @@ def pr_detail(session: Session, pr: PullRequest) -> dict[str, Any]:
             },
         },
         "done_run": run_view(done),
+        # The tokens of the finished analysis whose cost the header shows.
+        "token_usage": usage,
         "repo_id": pr.repo_id,
         "feature_members": feature_tabs(session, pr),
         "context_used": {
@@ -840,7 +890,9 @@ def pr_detail(session: Session, pr: PullRequest) -> dict[str, Any]:
             }
             for slug, label in CATEGORIES.items()
         ],
-        "agents": [agent_view(a, names) for a in agents],
+        "agents": [
+            {**agent_view(a, names), "tokens": agent_tokens.get(a.id, no_tokens)} for a in agents
+        ],
         # The latest run's agents, live while it runs; the same as `agents` once it is done.
         "live_agents": live_agents(session, run),
         "merge": (done.config or {}).get("merge") if done else None,

@@ -3,8 +3,9 @@ import { useState } from "react";
 import { agentsApi, api } from "../api";
 import { navigate } from "../lib/hooks";
 import { useKeys } from "../lib/keys";
-import type { AgentView, Finding, PrDetail, Severity } from "../types";
+import type { AgentView, Finding, PrDetail, Severity, TokenCounts } from "../types";
 import { errorMessage, firstOfSeverity, isSetAside, SEVERITY_ORDER } from "../lib/format";
+import { compactTokens, inOut, NO_TOKENS, remainder, tokenSplit } from "../lib/tokens";
 import { SeverityBadge } from "./Badges";
 import { FindingCard } from "./FindingCard";
 import { Icon } from "./Icon";
@@ -183,6 +184,11 @@ export function Assessment({ detail, onChanged, onShowInDiff, jumpTo = null, jum
   const notChecked = rest.filter((h) => h.state === "not_checked" || h.state === "partial");
   const confirmed = visible.filter((f) => f.verification.status === "confirmed").length;
   const cost = ran.reduce((sum, a) => sum + a.cost_usd, 0);
+  const checkTokens = ran.reduce((sum, a) => sum + (a.tokens?.total ?? 0), 0);
+  // Triage, the plan, merging, the verdict and the like run outside the checks.
+  const usage = detail.token_usage;
+  const otherTokens = usage ? remainder(usage, detail.agents.map((a) => a.tokens ?? NO_TOKENS)) : null;
+  const otherCost = Math.max(0, detail.done_run.cost_usd - detail.agents.reduce((sum, a) => sum + a.cost_usd, 0));
 
   return (
     <div className="with-rail assessment">
@@ -382,7 +388,10 @@ export function Assessment({ detail, onChanged, onShowInDiff, jumpTo = null, jum
             <b>
               Checks: {ran.length} ran, {skipped.length} skipped
             </b>
-            <span className="small sub">${cost.toFixed(3)}</span>
+            <span className="small sub">
+              ${cost.toFixed(3)}
+              {checkTokens > 0 && ` · ${compactTokens(checkTokens)} tokens`}
+            </span>
           </summary>
           <div className="stack checks-body">
             {detail.merge?.error && <p className="notice notice-warn">{detail.merge.error}</p>}
@@ -418,6 +427,7 @@ export function Assessment({ detail, onChanged, onShowInDiff, jumpTo = null, jum
                     <th className="num">Files</th>
                     <th>Not reviewed</th>
                     <th className="num">Cost</th>
+                    <th className="num">Tokens</th>
                     <th>This PR</th>
                   </tr>
                 </thead>
@@ -454,9 +464,24 @@ export function Assessment({ detail, onChanged, onShowInDiff, jumpTo = null, jum
                         ))}
                       </td>
                       <td className="num">${a.cost_usd.toFixed(3)}</td>
+                      <TokensCell tokens={a.tokens} />
                       <td>{a.adjustable && <AdjustButton agent={a} overrides={overrides} onChange={setOverrides} />}</td>
                     </tr>
                   ))}
+                  {otherTokens && otherTokens.total > 0 && (
+                    <tr data-testid="agent-other-steps">
+                      <td>
+                        <span className="agent-name">Other steps</span>
+                      </td>
+                      <td />
+                      <td className="xs sub" colSpan={3}>
+                        Calls outside the checks: triage, the review plan, explanations, merging and the verdict.
+                      </td>
+                      <td className="num">${otherCost.toFixed(3)}</td>
+                      <TokensCell tokens={otherTokens} />
+                      <td />
+                    </tr>
+                  )}
                 </tbody>
               </table>
             </div>
@@ -464,5 +489,16 @@ export function Assessment({ detail, onChanged, onShowInDiff, jumpTo = null, jum
         </details>
       </div>
     </div>
+  );
+}
+
+/** An agent's tokens with the cache counted as input; each kind on its own underneath. */
+function TokensCell({ tokens }: { tokens: TokenCounts | undefined }) {
+  if (!tokens || tokens.total === 0) return <td className="num muted">—</td>;
+  return (
+    <td className="num token-cell">
+      {inOut(tokens)}
+      <div className="xs muted">{tokenSplit(tokens)}</div>
+    </td>
   );
 }

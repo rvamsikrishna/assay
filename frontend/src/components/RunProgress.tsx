@@ -13,6 +13,7 @@ import {
   stageSteps,
   statusLabel,
 } from "../lib/runProgress";
+import { compactTokens } from "../lib/tokens";
 import type { LiveAgentView, RunView } from "../types";
 import { Icon, type IconName } from "./Icon";
 import { RunGroupList } from "./RunGroups";
@@ -60,8 +61,7 @@ function money(value: number): string {
 
 function tokens(agent: LiveAgentView): string {
   if (agent.input_tokens === 0 && agent.output_tokens === 0) return "";
-  const k = (n: number): string => (n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n));
-  return `${k(agent.input_tokens)} in, ${k(agent.output_tokens)} out`;
+  return `${compactTokens(agent.input_tokens)} in, ${compactTokens(agent.output_tokens)} out`;
 }
 
 interface Props {

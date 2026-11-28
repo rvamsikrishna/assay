@@ -8,6 +8,34 @@ import { makeAgent, makeDetail, makeFinding } from "../test-fixtures";
 import { Assessment } from "./Assessment";
 
 describe("Assessment", () => {
+  it("shows each check's tokens and what the steps outside the checks used", () => {
+    const tokens = (input: number, output: number, cache_read: number, cache_write: number) => ({
+      input,
+      output,
+      cache_read,
+      cache_write,
+      total: input + output + cache_read + cache_write,
+    });
+    const detail = makeDetail({
+      agents: [
+        makeAgent({ cost_usd: 0.05, tokens: tokens(4000, 2000, 300_000, 20_000) }),
+        makeAgent({ slug: "design", name: "Design", status: "skipped", required: false, cost_usd: 0, tokens: tokens(0, 0, 0, 0) }),
+      ],
+      token_usage: { ...tokens(10_000, 5000, 400_000, 30_000), by_model: [] },
+    });
+    render(<Assessment detail={detail} onChanged={vi.fn()} onShowInDiff={vi.fn()} />);
+    expect(screen.getByText(/326k tokens/)).toBeInTheDocument();
+    const security = within(screen.getByTestId("agent-security"));
+    expect(security.getByText("324k in · 2k out")).toBeInTheDocument();
+    expect(security.getByText("4k new · 300k cache read · 20k cache write · 2k out")).toBeInTheDocument();
+    expect(within(screen.getByTestId("agent-design")).getByText("—")).toBeInTheDocument();
+    const other = within(screen.getByTestId("agent-other-steps"));
+    expect(other.getByText("Other steps")).toBeInTheDocument();
+    // The run cost $0.12 less the checks' $0.05, and its tokens less theirs.
+    expect(other.getByText("$0.070")).toBeInTheDocument();
+    expect(other.getByText("116k in · 3k out")).toBeInTheDocument();
+  });
+
   it("lists the checks that ran before the skipped ones, with who chose them and why", () => {
     const detail = makeDetail({
       agents: [

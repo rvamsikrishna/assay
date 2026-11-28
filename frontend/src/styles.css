@@ -641,6 +641,15 @@ pre.code { margin: 0; padding: var(--sp-4) var(--sp-5); border: 1px solid var(--
 .pr-title-main { flex: 999 1 520px; min-width: 0; gap: var(--sp-5); }
 .pr-title { font-size: 26px; letter-spacing: -.3px; overflow-wrap: anywhere; }
 .pr-meta { gap: var(--sp-3) var(--sp-6); }
+.token-usage { position: relative; }
+.token-usage > summary { text-decoration: underline dotted; text-underline-offset: 3px; }
+.token-usage-panel { position: absolute; top: calc(100% + 6px); right: 0; z-index: 20; display: grid; gap: var(--sp-4); min-width: 240px; padding: var(--sp-5) var(--sp-6); background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow-pop); color: var(--text); }
+.token-usage-panel .stats { column-gap: 0; }
+.token-usage-panel .stats dd { padding-left: var(--sp-8); text-align: right; }
+.token-usage-panel .token-total { padding-top: var(--sp-2); border-top: 1px solid var(--border); font-weight: 600; }
+.token-models { padding-top: var(--sp-4); border-top: 1px solid var(--border); }
+.table .token-cell { white-space: nowrap; }
+.table .token-cell > div { font-family: var(--font-ui); }
 .branch { padding: 2px 6px; border-radius: var(--radius-sm); background: var(--surface-2); }
 .ci-status { gap: var(--sp-2); font-weight: 500; }
 .pr-body > summary { color: var(--accent); gap: var(--sp-2); }
