@@ -68,6 +68,7 @@ from assay.pipeline.common import (
     local_mirror,
 )
 from assay.pipeline.progress import add_activity, notify, with_line
+from assay.pipeline.screening import SCREEN_KEY, TOGETHER, route, screen_findings
 from assay.pipeline.specialists import clear_agent_runs, run_in_parallel
 from assay.review.anchor import ReadLines, check_anchor
 from assay.review.prompts import BATCH_VERIFIER, SHARED_PREAMBLE, VERIFIER
@@ -105,6 +106,13 @@ BATCH_MAX = 30
 BATCH_SIZE = 15
 BATCH_PURPOSE = "verify:batch"
 VERIFY_PURPOSES = ("verify", BATCH_PURPOSE)
+# With an advisor (Settings > Models), when to consult it: once, after reading the code and
+# before deciding, briefly. Each consultation reads the whole conversation again, uncached.
+ADVISOR_NOTE = (
+    "\n\nYou have an advisor, a stronger model. Once you have read the code you need and before "
+    "you decide, consult it once with your reading and your intended decision; keep its "
+    "guidance under 80 words."
+)
 
 RunTool = Callable[[str, dict[str, Any]], ToolOutcome]
 
@@ -146,8 +154,9 @@ def choose(findings: list[Finding], cap: int) -> Choice:
     waiting = sorted(
         (f for f in findings if needs_verification(f)), key=lambda f: (-f.severity.rank, f.id)
     )
-    severe = [f for f in waiting if f.severity.rank >= Severity.HIGH.rank]
-    medium = [f for f in waiting if f.severity.rank < Severity.HIGH.rank]
+    # Screening sends a high finding that names no concrete defect to the cheaper check.
+    severe = [f for f in waiting if f.severity.rank >= Severity.HIGH.rank and route(f) != TOGETHER]
+    medium = [f for f in waiting if f not in severe]
     room = max(0, cap - done)
     return Choice(severe[:room], medium[:BATCH_MAX], severe[room:] + medium[BATCH_MAX:])
 
@@ -257,11 +266,12 @@ def _ask_through_claude_code(
 
     `on_start` is called when the answer starts, not before the call: the other checks wait
     for it, so they read the shared pack from the cache rather than each writing it."""
+    advisor = services.model("advisor") or None
     task = ToolTask(
         purpose="verify",
         model=services.model("verifier"),
         system=system,
-        prompt=brief,
+        prompt=brief + (ADVISOR_NOTE if advisor else ""),
         tools=TOOL_DEFINITIONS,
         max_turns=MAX_ROUNDS,
         schema=VERIFICATION_SCHEMA,
@@ -269,6 +279,7 @@ def _ask_through_claude_code(
         run_id=run_id,
         agent_run_id=agent_run_id,
         on_stream_start=on_start,
+        advisor=advisor,
     )
     try:
         result = services.llm.run_tool_task(task, run_tool)
@@ -466,6 +477,8 @@ def apply_outcome(
         "evidence": evidence,
         "original_severity": finding.severity.value,
         "model": model,
+        # The screening answers, when the finding was screened, survive the decision.
+        **{k: v for k, v in finding.verification.items() if k == SCREEN_KEY},
     }
     # Records stored before these keys existed simply lack them.
     if subject != "none":
@@ -491,11 +504,18 @@ class _Context:
     services: Services
     run_id: int
     view: SnapshotView
+    # The whole pack, for the medium findings checked together against it.
     system: list[SystemBlock]
     tools_for: Callable[[], ChatTools]
     # The verifier's row, which logs what it does; and how many findings it checks.
     agent_run_id: int
     total: int
+    # A tool-using check's system prompt, by the finding's file: a pack of that file's diff and
+    # code only, with the other files listed. The checker reads anything else with its tools.
+    narrow: dict[str, list[SystemBlock]] = field(default_factory=dict)
+
+    def system_for(self, path: str | None) -> list[SystemBlock]:
+        return self.narrow.get(path or "", self.system)
 
     def tool_logger(self) -> RunTool:
         """Fresh tools for one verification, logging each call to the verifier's row."""
@@ -514,6 +534,7 @@ class _Brief:
     finding_id: int
     title: str
     text: str
+    path: str | None = None
 
 
 def _verify_and_store(
@@ -526,7 +547,13 @@ def _verify_and_store(
         return
     add_activity(services, ctx.agent_run_id, f"checking {index} of {ctx.total}: {brief.title}")
     outcome = ask_verifier(
-        services, ctx.run_id, ctx.system, ctx.tool_logger(), brief.text, on_start, ctx.agent_run_id
+        services,
+        ctx.run_id,
+        ctx.system_for(brief.path),
+        ctx.tool_logger(),
+        brief.text,
+        on_start,
+        ctx.agent_run_id,
     )
     read_lines = LineReader(local_mirror(services, view), view)
     with session_scope(services.sessions) as session:
@@ -539,11 +566,11 @@ def _verify_and_store(
 
 def stage_verify(services: Services, run_id: int) -> None:
     cap = services.settings.max_verifications
+    with services.sessions() as session:
+        view = load_run_view(session, _run(session, run_id))
+    screened = screen_findings(services, run_id, view)
     with session_scope(services.sessions) as session:
-        run = session.get(AnalysisRun, run_id)
-        if run is None or run.snapshot_id is None:
-            raise PipelineError(f"analysis run {run_id} has no snapshot")
-        view = load_run_view(session, run)
+        run = _run(session, run_id)
         findings = list(session.scalars(select(Finding).where(Finding.run_id == run_id)))
         choice = choose(findings, cap)
         over_cap = choice.over_cap
@@ -551,29 +578,30 @@ def stage_verify(services: Services, run_id: int) -> None:
             finding.verification = {"status": "not_run", "reason": "over the verification cap"}
             if "not verified" not in finding.confidence_basis:
                 finding.confidence_basis += "; not verified: over the verification cap"
-        briefs = [_Brief(f.id, f.title, finding_brief(f)) for f in choice.with_tools]
+        briefs = [_Brief(f.id, f.title, finding_brief(f), f.path) for f in choice.with_tools]
         together = [_Brief(f.id, f.title, finding_brief(f)) for f in choice.together]
         scope = chat_scope(session, services, view.pr_id)
         # Findings an interrupted attempt already decided count as checked.
         decided = sum(1 for f in findings if f.verification.get("status") in DECIDED)
         total = len(briefs) + len(together)
-        run.config = {**run.config, "verify_total": decided + total}
+        run.config = {**run.config, "verify_total": decided + total, "screened": screened}
         agent_run_id = _start_row(session, run_id, total) if total else None
     if agent_run_id is not None:
         notify(services, run_id, final=True)
 
     if total and agent_run_id is not None:
-        pack = context_pack_for(services, view)
-        system = [
-            SystemBlock(SHARED_PREAMBLE + "\n" + pack.text, cache=True),
-            SystemBlock(VERIFIER + ("\n" + scope.text if scope.text else "")),
-        ]
+        verifier = SystemBlock(VERIFIER + ("\n" + scope.text if scope.text else ""))
+        system = [_pack_block(services, view), verifier] if together else []
+        narrow = {
+            path: [_pack_block(services, view, frozenset({path})), verifier]
+            for path in sorted({b.path for b in briefs if b.path})
+        }
         mirror = local_mirror(services, view)
 
         def tools_for() -> ChatTools:
             return ChatTools(mirror, view.head_sha, view.merge_base_sha, others=scope.others)
 
-        ctx = _Context(services, run_id, view, system, tools_for, agent_run_id, len(briefs))
+        ctx = _Context(services, run_id, view, system, tools_for, agent_run_id, len(briefs), narrow)
         batches = [together[i : i + BATCH_SIZE] for i in range(0, len(together), BATCH_SIZE)]
         run_in_parallel(
             [
@@ -585,6 +613,20 @@ def stage_verify(services: Services, run_id: int) -> None:
             ]
         )
     _record(services, run_id, len(over_cap))
+
+
+def _run(session: Session, run_id: int) -> AnalysisRun:
+    run = session.get(AnalysisRun, run_id)
+    if run is None or run.snapshot_id is None:
+        raise PipelineError(f"analysis run {run_id} has no snapshot")
+    return run
+
+
+def _pack_block(
+    services: Services, view: SnapshotView, only: frozenset[str] | None = None
+) -> SystemBlock:
+    pack = context_pack_for(services, view, only=only)
+    return SystemBlock(SHARED_PREAMBLE + "\n" + pack.text, cache=True)
 
 
 def _start_row(session: Session, run_id: int, total: int) -> int:

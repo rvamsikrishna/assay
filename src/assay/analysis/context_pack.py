@@ -83,6 +83,8 @@ CARRIED = "unchanged since the last review; not shown"
 # Group-based review of a large PR (pipeline.grouping): files another group's pack shows, and
 # the start of the reason a file was not reviewed because its group failed or was not run.
 OTHER_GROUP = "reviewed in another group"
+# A pack for checking one finding (pipeline.verify): the other files are only listed.
+NOT_SHOWN = "not shown here; read it with the tools if needed"
 GROUP_REASON = "its review group "
 
 
@@ -424,7 +426,25 @@ def _render_diffs(
     return diffs, included, used
 
 
-def build_context_pack(
+def _narrow(
+    reviewable: list[DiffFile], group: PackGroup | None, only: frozenset[str] | None
+) -> tuple[list[DiffFile], set[str], str]:
+    """The files whose diff the pack shows, the reviewable ones it only lists, and the note
+    that says why."""
+    if group is not None:
+        elsewhere = {f.path for f in reviewable if f.path not in group.files}
+        return (
+            [group.part_of(f) for f in reviewable if f.path in group.files],
+            elsewhere,
+            OTHER_GROUP,
+        )
+    if only is not None:
+        elsewhere = {f.path for f in reviewable if f.path not in only}
+        return [f for f in reviewable if f.path in only], elsewhere, NOT_SHOWN
+    return reviewable, set(), OTHER_GROUP
+
+
+def build_context_pack(  # noqa: PLR0913 - one pack, narrowed in several ways
     pr: PrDescription,
     files: list[DiffFile],
     read_head_file: ReadFile,
@@ -433,6 +453,7 @@ def build_context_pack(
     max_chars: int = 160_000,
     review_only: frozenset[str] | None = None,
     group: PackGroup | None = None,
+    only: frozenset[str] | None = None,
 ) -> ContextPack:
     """The pack, in two parts: what the reviewer wrote (trusted), then what the repository and
     the PR author wrote (data). The order never changes, so the bytes stay cacheable.
@@ -443,6 +464,10 @@ def build_context_pack(
     With `group`, only that group's diffs and code are included, every one of them (the
     grouping kept each group within the budget, so nothing is left out as over budget); the
     other reviewable files are listed, marked as reviewed in another group.
+
+    With `only`, only those files' diffs and code are included, for checking a finding in them:
+    the other files are listed as not shown, and call sites are left out (the checker has
+    tools to find them).
     """
     extras = extras or PackExtras()
     repo_instructions = extras.repo_instructions
@@ -450,10 +475,7 @@ def build_context_pack(
     rules = extras.conventions
     call_sites = extras.call_sites
     reviewable, skipped, carried = _sort_files(files, review_only)
-    elsewhere: set[str] = set()
-    if group is not None:
-        elsewhere = {f.path for f in reviewable if f.path not in group.files}
-        reviewable = [group.part_of(f) for f in reviewable if f.path in group.files]
+    reviewable, elsewhere, elsewhere_note = _narrow(reviewable, group, only)
 
     diffs, included, used = _render_diffs(reviewable, skipped, max_chars if group is None else None)
 
@@ -472,7 +494,7 @@ def build_context_pack(
         f"- {f.path} ({f.status.value}, +{f.additions} -{f.deletions})"
         + (f" [not reviewed: {skipped[f.path]}]" if f.path in skipped else "")
         + (f" [{CARRIED}]" if f.path in carried else "")
-        + (f" [{OTHER_GROUP}]" if f.path in elsewhere else "")
+        + (f" [{elsewhere_note}]" if f.path in elsewhere else "")
         + (_part_note(group, f.path) if group is not None else "")
         for f in files
     ]
@@ -528,7 +550,7 @@ def build_context_pack(
         *(surrounding or ["(none)"]),
         "</surrounding_code>",
     ]
-    if call_sites:
+    if call_sites and only is None:
         sections += ["<call_sites>", render_call_sites(call_sites), "</call_sites>"]
     return ContextPack(
         text="\n".join(sections) + "\n",

@@ -11,7 +11,7 @@ from typing import Any
 import pytest
 from sqlalchemy import select
 
-from assay.app_settings import save_spending
+from assay.app_settings import save_model_choices, save_spending
 from assay.db.engine import session_scope
 from assay.db.models import (
     AgentRun,
@@ -30,6 +30,7 @@ from assay.github.urls import parse_pr_ref
 from assay.llm.claude_code import ClaudeCode, ClaudeCodeCall, ClaudeCodeResult
 from assay.pipeline.analysis import get_or_create_pr, queue_analysis, run_analysis
 from assay.pipeline.verify import (
+    ADVISOR_NOTE,
     BATCH_MAX,
     VERIFIER_VERSION,
     choose,
@@ -120,6 +121,15 @@ class TestVerification:
             ],
             "original_severity": "high",
             "model": "claude-opus-5-5",
+            # Screened first: a concrete defect of high severity gets the tool-using check.
+            "screen": {
+                "route": "tools",
+                "reason": "scripted",
+                "pre_existing": False,
+                "opinion_only": False,
+                "needs_unshown_input": False,
+                "concrete_defect": True,
+            },
         }
         key_error = findings[KEY_ERROR]
         assert key_error.confidence_tier is ConfidenceTier.LIKELY
@@ -159,8 +169,15 @@ class TestVerification:
         ]
         first = verify[0]
         assert first["model"] == "claude-opus-5-5"
-        # The same pack as the specialists, cached again for this model.
-        assert first["system"][0] == h.agent_requests()["security"]["system"][0]
+        # A pack of the finding's file only: its diff and code, the other files listed, no
+        # call sites. The checker reads anything else with its tools.
+        narrow = first["system"][0]["text"]
+        reviewers = h.agent_requests()["security"]["system"][0]["text"]
+        assert narrow != reviewers
+        assert "### api.py (modified" in narrow
+        assert "\n<call_sites>\n" not in narrow
+        assert "\n<call_sites>\n" in reviewers
+        assert first["system"][0]["cache_control"] == {"type": "ephemeral"}
         assert first["system"][1]["text"].strip() == VERIFIER.strip()
         assert first["output_config"]["format"]["schema"]["properties"]["status"]["enum"] == [
             "confirmed",
@@ -275,7 +292,7 @@ class TestVerification:
         )
 
     def test_the_claude_code_path_sends_the_same_schema_in_order(self, tmp_path: Path) -> None:
-        h = Harness(tmp_path)
+        h = _without_spending_limit(Harness(tmp_path))
         runner = HarnessRunner(h)
         h.services.llm = _gateway(h, runner)
         _analyse(h)
@@ -310,6 +327,28 @@ class TestVerification:
         _analyse(h)
         # The tool-using check writes the pack's cache entry; the batch check starts after it.
         assert events[:2] == ["check", "together"]
+
+    def test_an_advisor_is_offered_to_the_tool_using_check(self, tmp_path: Path) -> None:
+        h = _without_spending_limit(Harness(tmp_path))
+        runner = HarnessRunner(h)
+        h.services.llm = _gateway(h, runner)
+        with session_scope(h.sessions) as session:
+            save_model_choices(session, {"advisor": "claude-opus-5-5"})
+        _analyse(h)
+        checks = [c for c in runner.calls if c.mcp is not None and c.schema is not None]
+        assert checks
+        assert {c.advisor for c in checks} == {"claude-opus-5-5"}
+        assert all(c.prompt.endswith(ADVISOR_NOTE) for c in checks)
+        # Only the tool-using check: every other call goes without.
+        assert {c.advisor for c in runner.calls if c not in checks} == {None}
+
+    def test_without_an_advisor_none_is_offered(self, tmp_path: Path) -> None:
+        h = _without_spending_limit(Harness(tmp_path))
+        runner = HarnessRunner(h)
+        h.services.llm = _gateway(h, runner)
+        _analyse(h)
+        assert {c.advisor for c in runner.calls} == {None}
+        assert not any(ADVISOR_NOTE in c.prompt for c in runner.calls)
 
     def test_checks_together_send_the_shared_pack_schema(self, tmp_path: Path) -> None:
         h = _without_spending_limit(Harness(tmp_path))

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 
 import { api } from "../api";
-import { capitalise, errorMessage, locationLabel, verifierNote } from "../lib/format";
+import { capitalise, errorMessage, locationLabel, verifierHeading, verifierNote } from "../lib/format";
 import { navigate } from "../lib/hooks";
 import type { Finding, RelatedSide } from "../types";
 import { ConfidenceBadge, SeverityBadge } from "./Badges";
@@ -189,7 +189,7 @@ export function FindingCard({ finding, onChanged, onShowInDiff, compact = false,
                         size="sm"
                         className={verification.status === "confirmed" ? "state-ok" : verification.status === "refuted" ? "state-error" : ""}
                       />
-                      <b>Verifier {verification.status}</b>
+                      <b>{verifierHeading(verification)}</b>
                       <span className="sub">{verifierText}</span>
                     </div>
                     {evidence.map((e) => (

@@ -179,6 +179,9 @@ class ToolTask:
     on_stream_start: Callable[[], None] | None = None
     # As LlmRequest.long_cache.
     long_cache: bool = False
+    # Through Claude Code: a stronger model the task may consult before it decides; None for
+    # none. The API path ignores it.
+    advisor: str | None = None
 
 
 @dataclass(frozen=True)
@@ -623,6 +626,7 @@ class LlmGateway:
                 allowed_tools=server.allowed,
                 on_start=task.on_stream_start,
                 cache_ttl=_cache_ttl(task.long_cache),
+                advisor=task.advisor,
             )
             result, call_id = self._run_claude_code(call, meta)
             calls = list(server.calls)

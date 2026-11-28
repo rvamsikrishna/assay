@@ -85,7 +85,7 @@ def test_model_source(services: ServicesDep) -> dict[str, Any]:
     A missing login or key shows up now rather than mid-analysis, and so does a model the
     installed Claude Code is too old for.
     """
-    models = list(dict.fromkeys(services.model(role) for role in MODEL_ROLES))
+    models = list(dict.fromkeys(filter(None, (services.model(r) for r in MODEL_ROLES))))
     results: list[dict[str, Any]] = []
     for model in models:
         request = LlmRequest(

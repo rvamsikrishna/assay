@@ -160,6 +160,7 @@ def context_pack_for(
     view: SnapshotView,
     review_only: frozenset[str] | None = None,
     group: PackGroup | None = None,
+    only: frozenset[str] | None = None,
 ) -> ContextPack:
     mirror = local_mirror(services, view)
     with services.sessions() as session:
@@ -198,6 +199,7 @@ def context_pack_for(
         max_chars=services.settings.max_context_chars,
         review_only=review_only,
         group=group,
+        only=only,
     )
 
 

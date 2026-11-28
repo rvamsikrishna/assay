@@ -132,6 +132,17 @@ describe("FindingCard", () => {
     expect(spy).toHaveBeenLastCalledWith(1, "open");
   });
 
+  it("says when screening set a finding aside, not the verifier", () => {
+    const finding = makeFinding({
+      state: "rejected",
+      verification: { status: "refuted", method: "screen", notes: "The loop was unbounded before this PR." },
+    });
+    render(<FindingCard finding={finding} onChanged={vi.fn()} />);
+    expect(screen.getByText("Set aside: there before this PR")).toBeInTheDocument();
+    expect(screen.queryByText("Verifier refuted")).not.toBeInTheDocument();
+    expect(screen.getByText("The loop was unbounded before this PR.")).toBeInTheDocument();
+  });
+
   it("shows a contract finding's other side and links to that PR", async () => {
     const user = userEvent.setup();
     const go = vi.spyOn(hooks, "navigate").mockImplementation(() => undefined);

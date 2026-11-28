@@ -60,6 +60,13 @@ export function verifierNote(verification: Finding["verification"]): string {
   return `${verification.kept} ${notes ? `${said}: ${notes}` : `${said}.`}`;
 }
 
+/** The verification box's heading: the verifier's decision, or that screening set the finding
+ * aside before any check (a problem already there before the PR, on lines it does not change). */
+export function verifierHeading(verification: Finding["verification"]): string {
+  if (verification.method === "screen") return "Set aside: there before this PR";
+  return `Verifier ${verification.status}`;
+}
+
 export function capitalise(word: string): string {
   return word.charAt(0).toUpperCase() + word.slice(1);
 }

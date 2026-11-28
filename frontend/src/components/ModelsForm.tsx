@@ -14,6 +14,11 @@ const ROLES: readonly (readonly [ModelRole, string, string])[] = [
   ],
   ["combined", "Combined reviewers", "Reviewers asked together in one call, at low and medium review effort"],
   ["verifier", "Verification", "Checking high and critical findings against the code"],
+  [
+    "advisor",
+    "Verification advisor",
+    "Through Claude Code only: a stronger model the verification consults once before it decides. Pick a cheaper verification model to use one.",
+  ],
 ];
 
 const OTHER = "__other";
@@ -81,7 +86,7 @@ export function ModelsForm({ version }: { version: number }) {
                     set(role, { pick: e.target.value });
                   }}
                 >
-                  <option value="">Default · {fallback}</option>
+                  <option value="">{fallback ? `Default · ${fallback}` : "None"}</option>
                   {data.suggestions
                     .filter((m) => m !== fallback)
                     .map((m) => (

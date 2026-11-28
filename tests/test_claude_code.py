@@ -14,7 +14,7 @@ from sqlalchemy import select
 
 from assay.agent_registry import load_agents
 from assay.analysis.context_pack import ContextPack
-from assay.app_settings import model_source, save_model_source
+from assay.app_settings import model_source, save_model_source, save_spending
 from assay.chat.conversation import answer, ask, transcript_prompt
 from assay.chat.tools import TOOL_DEFINITIONS, ToolOutcome
 from assay.db.engine import session_scope
@@ -95,6 +95,20 @@ class TestParseOutput:
         assert result.model == "claude-sonnet-5-5"
         assert len(result.events) == 2
 
+    def test_the_advisor_s_tokens_count_with_the_call(self) -> None:
+        usage = {
+            "input_tokens": 4,
+            "output_tokens": 138,
+            "iterations": [
+                {"type": "message", "input_tokens": 2, "output_tokens": 26},
+                {"type": "advisor_message", "input_tokens": 4290, "output_tokens": 548},
+                {"type": "message", "input_tokens": 2, "output_tokens": 112},
+            ],
+        }
+        result = parse_output(_stream(_result(usage=usage)), 0, "", "claude-sonnet-5-5")
+        assert (result.input_tokens, result.output_tokens) == (4294, 686)
+        assert result.model == "claude-sonnet-5-5"
+
     def test_the_model_that_did_the_work(self) -> None:
         usage = {
             "claude-haiku-4-5": {"outputTokens": 5},
@@ -155,6 +169,12 @@ class TestArguments:
         assert args[args.index("--effort") + 1] == "high"
         assert args[args.index("--mcp-config") + 1] == str(tmp_path / "m.json")
         assert args[args.index("--allowedTools") + 1] == "mcp__repo__a,mcp__repo__b"
+        assert "--advisor" not in args
+
+    def test_an_advisor(self, tmp_path: Path) -> None:
+        call = ClaudeCodeCall(model="m", system="s", prompt="p", advisor="claude-opus-5-5")
+        args = ClaudeCode(tmp_path).arguments(call, tmp_path / "s.txt", None)
+        assert args[args.index("--advisor") + 1] == "claude-opus-5-5"
 
     def test_an_api_key_in_the_environment_is_removed(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -617,7 +637,8 @@ class HarnessRunner:
     def __call__(self, call: ClaudeCodeCall) -> ClaudeCodeResult:
         self.calls.append(call)
         if call.mcp is not None:
-            text = call.prompt
+            # The claim, without the advisor note a verifier with an advisor is given.
+            text = call.prompt.split("\n\nYou have an advisor", 1)[0]
             claim = json.loads(text[text.index("{") :]) if call.schema is not None else None
             path = claim["location"]["path"] if claim else "api.py"
             read = self._post(
@@ -690,6 +711,8 @@ class TestPipeline:
         runner = HarnessRunner(h)
         h.services.llm = _gateway(h, runner)
         with session_scope(h.sessions) as session:
+            # Each fake run costs $0.25: room for every call of the analysis.
+            save_spending(session, 100.0, 100.0)
             pr = get_or_create_pr(session, h.services, parse_pr_ref(h.url))
             run_id = queue_analysis(session, h.services, pr).id
             pr_id = pr.id
@@ -798,6 +821,12 @@ class TestSettings:
             assert model_source(session) == "claude_code"
         assert http.put("/api/settings/model-source", json={"source": "other"}).status_code == 422
 
+        # No advisor is chosen, so there is no advisor model to test.
+        assert http.get("/api/settings/models").json()["roles"]["advisor"] == {
+            "model": "",
+            "default": "",
+            "chosen": False,
+        }
         h.services.llm = _gateway(h, FakeRunner(_cc_result()))
         passed = http.post("/api/settings/model-source/test").json()
         assert passed["ok"] is True

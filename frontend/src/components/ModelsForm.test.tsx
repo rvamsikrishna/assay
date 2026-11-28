@@ -12,6 +12,7 @@ const VIEW: ModelsView = {
     specialist: { model: "claude-sonnet-5-5", default: "claude-sonnet-5-5", chosen: false },
     combined: { model: "claude-sonnet-5-5", default: "claude-sonnet-5-5", chosen: false },
     verifier: { model: "claude-sonnet-5-5", default: "claude-opus-5-5", chosen: true },
+    advisor: { model: "", default: "", chosen: false },
   },
   suggestions: ["claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5"],
 };
@@ -29,6 +30,11 @@ describe("ModelsForm", () => {
     expect(screen.getByRole("option", { name: "Default · claude-haiku-5-5" })).toBeInTheDocument();
     // Back to the default, and a model that is not in the list, typed.
     await user.selectOptions(verifier, "");
+    // No advisor unless one is picked.
+    const advisor = screen.getByLabelText("Verification advisor model");
+    expect(advisor).toHaveValue("");
+    expect(screen.getByRole("option", { name: "None" })).toBeInTheDocument();
+    await user.selectOptions(advisor, "claude-opus-5-5");
     await user.selectOptions(screen.getByLabelText("Reviewers model"), "__other");
     await user.type(screen.getByLabelText("Reviewers model ID"), "claude-opus-5");
     await user.click(screen.getByRole("button", { name: "Save models" }));
@@ -37,6 +43,7 @@ describe("ModelsForm", () => {
       specialist: "claude-opus-5",
       combined: null,
       verifier: null,
+      advisor: "claude-opus-5-5",
     });
     expect(await screen.findByRole("status")).toHaveTextContent("Saved.");
   });

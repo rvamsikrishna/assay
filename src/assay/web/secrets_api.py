@@ -177,7 +177,7 @@ def check_secret(kind: Kind, body: SecretTarget, services: ServicesDep) -> dict[
         with http_client() as http:
             results = [secrets_check.check_github_token(ref, http)]
     else:
-        models = list(dict.fromkeys(services.model(role) for role in MODEL_ROLES))
+        models = list(dict.fromkeys(filter(None, (services.model(r) for r in MODEL_ROLES))))
         results = secrets_check.check_anthropic_key(anthropic_client, models)
     return {
         "ok": all(r.ok for r in results),

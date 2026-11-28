@@ -312,6 +312,26 @@ BATCH_VERIFICATION_SCHEMA = _strict_object(
     }
 )
 
+# Findings screened before verification (pipeline.screening): plain yes-or-no facts about
+# each, by number; code, not the model, decides what follows from them.
+SCREENING_SCHEMA = _strict_object(
+    {
+        "screens": {
+            "type": "array",
+            "items": _strict_object(
+                {
+                    "finding": _INTEGER,
+                    "reason": _STRING,
+                    "pre_existing": {"type": "boolean"},
+                    "opinion_only": {"type": "boolean"},
+                    "needs_unshown_input": {"type": "boolean"},
+                    "concrete_defect": {"type": "boolean"},
+                }
+            ),
+        }
+    }
+)
+
 EXPLANATION_SCHEMA = _strict_object(
     {
         "summary": _STRING,

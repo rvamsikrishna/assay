@@ -448,6 +448,10 @@ class Scenario:
     batch_verify_reply: Reply | None = None
     # The small model's grouping of files (pipeline.grouping); by default, one group per folder.
     grouping_reply: Reply | None = None
+    # Screening before verification (pipeline.screening): answers by a word in the finding's
+    # title; otherwise a concrete defect, not pre-existing, not an opinion, nothing assumed.
+    screens: dict[str, dict[str, Any]] = field(default_factory=dict)
+    screen_reply: Reply | None = None
     # The feature overview (assay.features); by default feature_overview() below.
     overview_reply: Reply | None = None
     # Your points checked (assay.follow_up.points); by default Harness.points_reply.
@@ -551,6 +555,7 @@ class Harness:
             "findings": (None, self.agent_reply),
             "decisions": (self.scenario.triage_reply, self.triage),
             "checks": (self.scenario.batch_verify_reply, self.batch_verifier_reply),
+            "screens": (self.scenario.screen_reply, self.screen),
             "file_groups": (self.scenario.grouping_reply, self.grouping),
             "groups": (self.scenario.merge_reply, self.merge),
         }
@@ -789,6 +794,31 @@ class Harness:
                 "categories_checked": list(ALL_CATEGORIES),
             }
         )
+
+    def screen(self, body: dict[str, Any]) -> Reply:
+        """Each finding screened: a concrete defect unless the scenario says otherwise."""
+        text = body["messages"][0]["content"]
+        screens = []
+        for part in text.split("\n\nFinding ")[0:]:
+            head = part.removeprefix("Finding ").split("\n", 1)[0]
+            number, _, title = head.partition(": ")
+            title = title.split("] ", 1)[-1]
+            answers = next(
+                (a for word, a in self.scenario.screens.items() if word in title),
+                {"concrete_defect": True},
+            )
+            screens.append(
+                {
+                    "finding": int(number),
+                    "reason": "scripted",
+                    "pre_existing": False,
+                    "opinion_only": False,
+                    "needs_unshown_input": False,
+                    "concrete_defect": False,
+                    **answers,
+                }
+            )
+        return Reply.json({"screens": screens}, model="claude-haiku-5-5")
 
     def triage(self, body: dict[str, Any]) -> Reply:
         payload = json.loads(body["messages"][0]["content"])

@@ -98,14 +98,15 @@ class TestRuns:
         assert "### api.py (" in pack
         skipped = _skipped(h, run_id)
         assert {p: skipped[p] for p in TESTS} == dict.fromkeys(TESTS, TEST_FILE_SKIPPED)
-        # The verifier is sent the reviewers' pack, so it can read their cache entry.
-        verify = [
+        # Findings checked together are sent the reviewers' pack, so they read its cache entry;
+        # it leaves the test files out like the reviewers' does.
+        together = [
             r
             for r in h.anthropic.requests
-            if "tools" in r and r["system"][1]["text"].startswith("You check one finding")
+            if "checks" in r["output_config"]["format"]["schema"]["properties"]
         ]
-        assert verify
-        assert {r["system"][0]["text"] for r in verify} == {pack}
+        assert together
+        assert {r["system"][0]["text"] for r in together} == {pack}
 
     def test_turned_on_they_are_reviewed(self, h: Harness) -> None:
         with session_scope(h.sessions) as session:

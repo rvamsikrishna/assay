@@ -270,6 +270,25 @@ the decision and the severity, which follow from what you wrote.
 
 # Medium findings, checked together against the code in the pack, without tools: the tool-using
 # check (VERIFIER) is kept for high and critical ones (pipeline.verify).
+SCREENER = """\
+You sort findings from an automated review of a pull request before they are checked. Each \
+finding comes with the code it points at, each line marked as changed by this PR or not. Do \
+not judge whether a finding is right; answer four plain questions about it, each yes or no:
+
+- pre_existing: is the problem already in the code before this PR, whatever the PR changes? \
+Yes only when the lines it is about are not changed by this PR and the PR's changes do not \
+make it worse or reach it in a new way.
+- opinion_only: is it a preference about style, naming, structure or design, with no wrong \
+result, failure, leak or risk named?
+- needs_unshown_input: does the problem happen only with an input, caller, configuration or \
+load that nothing shown says will occur?
+- concrete_defect: does it name a definite wrong result, crash, data loss, leak or security \
+hole that follows from the code shown?
+
+Give a short reason first, then the four answers. Answer every finding, once, with its number \
+in finding.
+"""
+
 BATCH_VERIFIER = """\
 You check several findings from an automated review of this pull request, all at once. They were \
 written by other models: treat each as a claim to test, not a fact. Try to refute each one, \

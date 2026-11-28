@@ -416,6 +416,8 @@ export interface Finding {
     /** Set when the app overruled a refutation of a protected subject: what the verifier said, and why it was kept. */
     verifier_said?: string;
     kept?: string;
+    /** "screen" when screening set the finding aside before any check; "together" when checked with others. */
+    method?: string;
   };
   state: "open" | "dismissed" | "rejected" | "converted" | "fixed" | "outdated" | "suppressed";
   /** You picked it for your review: its draft is written included, whatever the strictness. */
@@ -720,7 +722,7 @@ export interface NewRule {
   reason: string;
 }
 
-export type ModelRole = "small" | "specialist" | "combined" | "verifier";
+export type ModelRole = "small" | "specialist" | "combined" | "verifier" | "advisor";
 
 /** The model for each role (GET /api/settings/models). */
 export interface ModelsView {

@@ -65,6 +65,8 @@ class ClaudeCodeCall:
     # which on a subscription is an hour. An hour's cache write costs twice the input price,
     # five minutes' a quarter more, so calls whose siblings start within minutes ask for 5m.
     cache_ttl: str | None = None
+    # A model the run may consult before it decides (Claude Code's advisor tool); None for none.
+    advisor: str | None = None
 
 
 @dataclass(frozen=True)
@@ -118,6 +120,8 @@ class ClaudeCode:
         ]
         if call.effort:
             args += ["--effort", call.effort]
+        if call.advisor:
+            args += ["--advisor", call.advisor]
         if call.schema is not None:
             args += ["--json-schema", json.dumps(call.schema)]
         if mcp_file is not None:
@@ -269,19 +273,33 @@ def parse_output(stdout: str, returncode: int, stderr: str, model: str) -> Claud
         error = UsageLimitError if status == _TOO_MANY_REQUESTS else ClaudeCodeError
         raise error(f"{prefix}: {detail[:_ERROR_CHARS]}")
     usage = final.get("usage") or {}
+    advisor_in, advisor_out = _advisor_tokens(usage)
     structured = final.get("structured_output")
     return ClaudeCodeResult(
         structured=structured if isinstance(structured, dict) else None,
         text=str(final.get("result") or ""),
         model=_served_model(final, model),
-        input_tokens=int(usage.get("input_tokens") or 0),
-        output_tokens=int(usage.get("output_tokens") or 0),
+        input_tokens=int(usage.get("input_tokens") or 0) + advisor_in,
+        output_tokens=int(usage.get("output_tokens") or 0) + advisor_out,
         cache_read=int(usage.get("cache_read_input_tokens") or 0),
         cache_write=int(usage.get("cache_creation_input_tokens") or 0),
         cost_usd=float(final.get("total_cost_usd") or 0.0),
         stop_reason=final.get("stop_reason"),
         session_id=final.get("session_id"),
         events=events,
+    )
+
+
+def _advisor_tokens(usage: dict[str, Any]) -> tuple[int, int]:
+    """The advisor's input and output tokens. The usage totals count the model that did the
+    work; each advisor consultation is an iteration of its own, its input never cached."""
+    iterations = usage.get("iterations")
+    if not isinstance(iterations, list):
+        return 0, 0
+    advice = [i for i in iterations if isinstance(i, dict) and i.get("type") == "advisor_message"]
+    return (
+        sum(int(i.get("input_tokens") or 0) for i in advice),
+        sum(int(i.get("output_tokens") or 0) for i in advice),
     )
 
 
