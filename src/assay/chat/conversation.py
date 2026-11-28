@@ -278,6 +278,8 @@ def _answer_through_claude_code(
         tools=TOOL_DEFINITIONS,
         max_turns=MAX_TOOL_ROUNDS,
         effort="medium",
+        # The next question may come minutes later and starts with the same system prompt.
+        long_cache=True,
     )
     try:
         result = services.llm.run_tool_task(task, tools.run)

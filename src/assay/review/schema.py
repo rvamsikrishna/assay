@@ -336,6 +336,8 @@ SHARED_PACK_SCHEMA: dict[str, Any] = {
         "plan": PLAN_SCHEMA,
         "explanation": EXPLANATION_SCHEMA,
         "diagram": DIAGRAM_SCHEMA,
+        # Medium findings checked together against the pack (pipeline.verify.check_together).
+        "checks": BATCH_VERIFICATION_SCHEMA,
     },
     "required": [],
     "additionalProperties": False,

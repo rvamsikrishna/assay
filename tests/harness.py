@@ -861,7 +861,9 @@ class Harness:
         text = body["messages"][0]["content"]
         checks = []
         for number, part in enumerate(text.split("Finding to check (JSON):\n")[1:], start=1):
-            claim = json.loads(part.split("\n\nFinding ", 1)[0])
+            # Through Claude Code the prompt ends by naming the shared schema's field.
+            brief = part.split("\n\nGive your answer as the", 1)[0]
+            claim = json.loads(brief.split("\n\nFinding ", 1)[0])
             decision = {"protected_subject": "none", **self.verify_decision(claim)}
             checks.append({"finding": number, **decision})
         return Reply.json({"checks": checks})

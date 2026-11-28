@@ -48,6 +48,7 @@ _SERVER_FALLBACK_MODELS = {
 DEFAULT_MAX_RETRIES = 4
 API_SOURCE = "api"
 CLAUDE_CODE_SOURCE = "claude_code"
+SHORT_CACHE_TTL = "5m"
 # Claude Code runs are whole processes on the user's plan: fewer at once than API calls.
 DEFAULT_CLAUDE_CODE_PARALLEL = 3
 # After Claude Code reports the usage limit, calls fail at once for this long instead of each
@@ -84,6 +85,10 @@ class LlmRequest:
     # Through Claude Code, send this schema instead, shared with the other calls on the same
     # cached system prompt, and take the answer from one of its fields (SharedSchema).
     shared_schema: SharedSchema | None = None
+    # Through Claude Code: keep the prompt cached for Claude Code's default hour rather than
+    # five minutes. Only for calls a person may follow up minutes later (chat); an analysis's
+    # calls follow each other within seconds, and an hour's cache write costs more.
+    long_cache: bool = False
 
 
 @dataclass(frozen=True)
@@ -169,6 +174,11 @@ class ToolTask:
     effort: str | None = None
     run_id: int | None = None
     agent_run_id: int | None = None
+    # Called once, when the answer starts streaming: from then on the system prompt is cached,
+    # so sibling tasks started after it read the cache instead of each writing it.
+    on_stream_start: Callable[[], None] | None = None
+    # As LlmRequest.long_cache.
+    long_cache: bool = False
 
 
 @dataclass(frozen=True)
@@ -199,6 +209,12 @@ class _Response:
     stop_reason: str | None
     request_id: str | None
     call_id: int
+
+
+def _cache_ttl(long_cache: bool) -> str | None:
+    """Claude Code's cache lifetime for a call: its default (an hour on a subscription) when
+    asked for, else five minutes."""
+    return None if long_cache else SHORT_CACHE_TTL
 
 
 def supports_server_fallback(model: str) -> bool:
@@ -547,6 +563,7 @@ class LlmGateway:
             effort=request.effort,
             # Siblings wait for this answer to start: by then the shared system prompt is cached.
             on_start=request.on_stream_start,
+            cache_ttl=_cache_ttl(request.long_cache),
         )
         result, call_id = self._run_claude_code(call, meta)
         usage = Usage(
@@ -604,6 +621,8 @@ class LlmGateway:
                 max_turns=task.max_turns + 2,
                 mcp={"name": SERVER_NAME, "url": server.url},
                 allowed_tools=server.allowed,
+                on_start=task.on_stream_start,
+                cache_ttl=_cache_ttl(task.long_cache),
             )
             result, call_id = self._run_claude_code(call, meta)
             calls = list(server.calls)

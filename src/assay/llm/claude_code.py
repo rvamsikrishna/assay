@@ -61,6 +61,10 @@ class ClaudeCodeCall:
     allowed_tools: tuple[str, ...] = ()
     # Called once when the model's answer starts streaming, when the prompt is cached.
     on_start: Callable[[], None] | None = field(default=None, compare=False)
+    # How long Claude Code keeps the prompt cached ("5m" or "1h"); None keeps its default,
+    # which on a subscription is an hour. An hour's cache write costs twice the input price,
+    # five minutes' a quarter more, so calls whose siblings start within minutes ask for 5m.
+    cache_ttl: str | None = None
 
 
 @dataclass(frozen=True)
@@ -125,9 +129,11 @@ class ClaudeCode:
             args.append("--include-partial-messages")
         return args
 
-    def environment(self) -> dict[str, str]:
+    def environment(self, cache_ttl: str | None = None) -> dict[str, str]:
         env = {k: v for k, v in os.environ.items() if k not in _KEY_VARIABLES}
         env["CLAUDE_CODE_DISABLE_AUTO_MEMORY"] = "1"
+        if cache_ttl is not None:
+            env["CLAUDE_CODE_PROMPT_CACHE_TTL"] = cache_ttl
         return env
 
     def __call__(self, call: ClaudeCodeCall) -> ClaudeCodeResult:
@@ -141,7 +147,10 @@ class ClaudeCode:
             mcp_file.write_text(json.dumps(config), encoding="utf-8")
         try:
             stdout, returncode, stderr = self._run(
-                self.arguments(call, system_file, mcp_file), call.prompt, call.on_start
+                self.arguments(call, system_file, mcp_file),
+                call.prompt,
+                call.on_start,
+                self.environment(call.cache_ttl),
             )
         finally:
             system_file.unlink(missing_ok=True)
@@ -150,7 +159,11 @@ class ClaudeCode:
         return parse_output(stdout, returncode, stderr, call.model)
 
     def _run(
-        self, args: list[str], prompt: str, on_start: Callable[[], None] | None
+        self,
+        args: list[str],
+        prompt: str,
+        on_start: Callable[[], None] | None,
+        env: dict[str, str],
     ) -> tuple[str, int, str]:
         """Run Claude Code, reading its events as they come. Returns stdout, the exit code
         and stderr. stderr goes to a file so a chatty run cannot fill a pipe and stall."""
@@ -164,7 +177,7 @@ class ClaudeCode:
                     text=True,
                     encoding="utf-8",
                     errors="replace",
-                    env=self.environment(),
+                    env=env,
                     cwd=self.work_dir,
                 )
             except FileNotFoundError as exc:

@@ -49,7 +49,14 @@ from assay.db.models import (
 from assay.db.types import utcnow
 from assay.git.diff_parse import DiffFile, DiffSide
 from assay.groups import chat_scope
-from assay.llm.gateway import LlmError, LlmRequest, SystemBlock, ToolTask, ToolTurnRequest
+from assay.llm.gateway import (
+    LlmError,
+    LlmRequest,
+    SharedSchema,
+    SystemBlock,
+    ToolTask,
+    ToolTurnRequest,
+)
 from assay.pipeline.budget import OVER_CAP
 from assay.pipeline.budget import over_cap as spending_cap_reached
 from assay.pipeline.common import (
@@ -57,7 +64,7 @@ from assay.pipeline.common import (
     PipelineError,
     SnapshotView,
     context_pack_for,
-    load_snapshot_view,
+    load_run_view,
     local_mirror,
 )
 from assay.pipeline.progress import add_activity, notify, with_line
@@ -67,6 +74,7 @@ from assay.review.prompts import BATCH_VERIFIER, SHARED_PREAMBLE, VERIFIER
 from assay.review.schema import (
     BATCH_VERIFICATION_SCHEMA,
     PROTECTED_SUBJECTS,
+    SHARED_PACK_SCHEMA,
     VERIFICATION_SCHEMA,
     EvidenceItem,
     VerificationOutput,
@@ -245,8 +253,10 @@ def _ask_through_claude_code(
     on_start: Callable[[], None],
     agent_run_id: int | None,
 ) -> Outcome:
-    """The same check as one Claude Code run, which reads code through the app's tools."""
-    on_start()
+    """The same check as one Claude Code run, which reads code through the app's tools.
+
+    `on_start` is called when the answer starts, not before the call: the other checks wait
+    for it, so they read the shared pack from the cache rather than each writing it."""
     task = ToolTask(
         purpose="verify",
         model=services.model("verifier"),
@@ -258,6 +268,7 @@ def _ask_through_claude_code(
         effort=services.settings.verify_effort,
         run_id=run_id,
         agent_run_id=agent_run_id,
+        on_stream_start=on_start,
     )
     try:
         result = services.llm.run_tool_task(task, run_tool)
@@ -280,7 +291,9 @@ def check_together(
     tried again once as two halves, so one bad answer does not leave every finding in it
     unverified; `split` is off for the halves, which keeps it to three calls at most.
     """
-    on_start()  # a different model from the tool-using checks: nothing to share
+    # A different model from the tool-using checks, so nothing to wait for: it reads the pack
+    # the reviewers on the same model cached, through the shared schema.
+    on_start()
     if spending_cap_reached(services, ctx.run_id):
         _not_run(services, [b.finding_id for b in briefs])
         return
@@ -297,6 +310,7 @@ def check_together(
         effort=services.settings.verify_effort,
         run_id=ctx.run_id,
         agent_run_id=ctx.agent_run_id,
+        shared_schema=SharedSchema("checks", SHARED_PACK_SCHEMA),
     )
     outcomes: dict[int, Outcome] = {}
     error = "the finding was left out of the answer"
@@ -529,7 +543,7 @@ def stage_verify(services: Services, run_id: int) -> None:
         run = session.get(AnalysisRun, run_id)
         if run is None or run.snapshot_id is None:
             raise PipelineError(f"analysis run {run_id} has no snapshot")
-        view = load_snapshot_view(session, run.snapshot_id)
+        view = load_run_view(session, run)
         findings = list(session.scalars(select(Finding).where(Finding.run_id == run_id)))
         choice = choose(findings, cap)
         over_cap = choice.over_cap

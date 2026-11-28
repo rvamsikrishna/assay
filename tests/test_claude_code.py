@@ -4,6 +4,7 @@ import json
 import sys
 import urllib.error
 import urllib.request
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -164,6 +165,17 @@ class TestArguments:
         assert "ANTHROPIC_API_KEY" not in env
         assert "ANTHROPIC_AUTH_TOKEN" not in env
         assert env["CLAUDE_CODE_DISABLE_AUTO_MEMORY"] == "1"
+        assert "CLAUDE_CODE_PROMPT_CACHE_TTL" not in env
+
+    def test_the_cache_lifetime_is_set_per_call(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("FAKE_CLAUDE_STRUCTURED", json.dumps({"ok": True}))
+        call = ClaudeCodeCall(model="m", system="s", prompt="p", schema=SCHEMA, cache_ttl="5m")
+        _fake(tmp_path)(call)
+        assert _recorded(tmp_path)["env"]["CLAUDE_CODE_PROMPT_CACHE_TTL"] == "5m"
+        _fake(tmp_path)(ClaudeCodeCall(model="m", system="s", prompt="p", schema=SCHEMA))
+        assert _recorded(tmp_path)["env"]["CLAUDE_CODE_PROMPT_CACHE_TTL"] is None
 
 
 def _fake(tmp_path: Path, timeout: float = 60.0) -> ClaudeCode:
@@ -542,6 +554,44 @@ class TestGateway:
         assert runner.calls[0].max_turns == 6
         assert runner.calls[0].mcp is not None
 
+    def test_calls_keep_the_cache_five_minutes_unless_asked_for_longer(
+        self, tmp_path: Path
+    ) -> None:
+        h = Harness(tmp_path)
+        runner = FakeRunner(_cc_result())
+        gateway = _gateway(h, runner)
+        gateway.complete_json(_request())
+        gateway.complete_json(_request(long_cache=True))
+        task = ToolTask(
+            purpose="chat",
+            model="m",
+            system=[SystemBlock("s")],
+            prompt="p",
+            tools=TOOL_DEFINITIONS,
+            max_turns=4,
+        )
+        gateway.run_tool_task(task, _tool)
+        gateway.run_tool_task(replace(task, long_cache=True), _tool)
+        assert [c.cache_ttl for c in runner.calls] == ["5m", None, "5m", None]
+
+    def test_a_tool_task_reports_the_start_of_its_answer(self, tmp_path: Path) -> None:
+        h = Harness(tmp_path)
+        started: list[int] = []
+        task = ToolTask(
+            purpose="verify",
+            model="m",
+            system=[SystemBlock("s")],
+            prompt="p",
+            tools=TOOL_DEFINITIONS,
+            max_turns=4,
+            schema=SCHEMA,
+            on_stream_start=lambda: started.append(1),
+        )
+        runner = FakeRunner(_cc_result())
+        _gateway(h, runner).run_tool_task(task, _tool)
+        assert runner.calls[0].on_start is not None
+        assert started == [1]
+
 
 # --- the whole pipeline through Claude Code -------------------------------------------------
 
@@ -661,6 +711,9 @@ class TestPipeline:
         tool_runs = [c for c in runner.calls if c.mcp is not None]
         assert tool_runs
         assert all(c.allowed_tools for c in tool_runs)
+        # An analysis's calls follow each other within seconds: five minutes of cache is enough.
+        assert {c.cache_ttl for c in runner.calls} == {"5m"}
+        analysis_calls = len(runner.calls)
 
         with session_scope(h.sessions) as session:
             conversation = ask(session, h.services, pr_id, "Where does sort go?")
@@ -678,6 +731,8 @@ class TestPipeline:
         assert messages[1].content[0]["name"] == "read_file"
         assert messages[2].context == {"activity": ["read api.py:1-11"]}
         assert messages[3].content[0]["text"].endswith("see `api.py:6`.")
+        # A chat's next question may come minutes later: it keeps Claude Code's longer cache.
+        assert [c.cache_ttl for c in runner.calls[analysis_calls:]] == [None]
 
     def test_a_failed_chat_says_why(self, tmp_path: Path) -> None:
         h = Harness(tmp_path)

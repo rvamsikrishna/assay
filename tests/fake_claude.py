@@ -53,6 +53,7 @@ def main() -> int:
                 "ANTHROPIC_API_KEY",
                 "ANTHROPIC_AUTH_TOKEN",
                 "CLAUDE_CODE_DISABLE_AUTO_MEMORY",
+                "CLAUDE_CODE_PROMPT_CACHE_TTL",
             )
         },
         "cwd": str(Path.cwd()),

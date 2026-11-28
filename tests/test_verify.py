@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import time
 from pathlib import Path
 from typing import Any
 
 import pytest
 from sqlalchemy import select
 
+from assay.app_settings import save_spending
 from assay.db.engine import session_scope
 from assay.db.models import (
     AgentRun,
@@ -25,7 +27,7 @@ from assay.db.models import (
     Verdict,
 )
 from assay.github.urls import parse_pr_ref
-from assay.llm.claude_code import ClaudeCode
+from assay.llm.claude_code import ClaudeCode, ClaudeCodeCall, ClaudeCodeResult
 from assay.pipeline.analysis import get_or_create_pr, queue_analysis, run_analysis
 from assay.pipeline.verify import (
     BATCH_MAX,
@@ -36,7 +38,7 @@ from assay.pipeline.verify import (
     stage_verify,
 )
 from assay.review.prompts import VERIFIER
-from assay.review.schema import VERIFICATION_SCHEMA
+from assay.review.schema import SHARED_PACK_SCHEMA, VERIFICATION_SCHEMA
 from tests.harness import (
     MERGED_SQL_TITLE,
     SORT_QUOTE,
@@ -74,6 +76,13 @@ def _verifier_run(h: Harness, run_id: int) -> AgentRun:
         )
         assert agent is not None
         return agent
+
+
+def _without_spending_limit(h: Harness) -> Harness:
+    """Each fake Claude Code run costs $0.25, which reaches the default cap before the end."""
+    with session_scope(h.sessions) as session:
+        save_spending(session, 100.0, 100.0)
+    return h
 
 
 def _evidence(quote: str, line: int) -> list[dict[str, Any]]:
@@ -276,6 +285,45 @@ class TestVerification:
         args = ClaudeCode(tmp_path).arguments(verify[0], tmp_path / "s.txt", None)
         sent = json.loads(args[args.index("--json-schema") + 1])
         assert list(sent["properties"]) == SCHEMA_ORDER
+
+    def test_through_claude_code_the_other_checks_wait_for_the_first_to_start(
+        self, tmp_path: Path
+    ) -> None:
+        h = _without_spending_limit(Harness(tmp_path))
+        events: list[str] = []
+
+        class Recording(HarnessRunner):
+            def __call__(self, call: ClaudeCodeCall) -> ClaudeCodeResult:
+                tool_check = call.mcp is not None and call.schema is not None
+                if tool_check:
+                    # Time for a sibling released too early to show up first.
+                    time.sleep(0.3)
+                    events.append("check")
+                    if call.on_start is not None:
+                        call.on_start()
+                elif "`checks` field" in call.prompt:
+                    events.append("together")
+                return super().__call__(call)
+
+        runner = Recording(h)
+        h.services.llm = _gateway(h, runner)
+        _analyse(h)
+        # The tool-using check writes the pack's cache entry; the batch check starts after it.
+        assert events[:2] == ["check", "together"]
+
+    def test_checks_together_send_the_shared_pack_schema(self, tmp_path: Path) -> None:
+        h = _without_spending_limit(Harness(tmp_path))
+        runner = HarnessRunner(h)
+        h.services.llm = _gateway(h, runner)
+        key_error = _findings(h, _analyse(h))[KEY_ERROR]
+        assert key_error.verification["method"] == "together"
+        together = [c for c in runner.calls if "`checks` field" in c.prompt]
+        reviews = [c for c in runner.calls if "`review` field" in c.prompt]
+        assert together
+        assert reviews
+        # The same schema and system prompt as the reviewers: their cache entry is reused.
+        assert all(c.schema == SHARED_PACK_SCHEMA for c in together)
+        assert {c.system for c in together} == {reviews[0].system}
 
     def test_evidence_is_relocated_like_an_anchor(self, tmp_path: Path) -> None:
         moved = {"status": "confirmed", "evidence": _evidence(SORT_QUOTE, 1)}
