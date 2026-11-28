@@ -106,6 +106,8 @@ def review_plan_view(run: AnalysisRun | None) -> dict[str, Any] | None:
     return {
         "written": written,
         "level": str(plan.get("level") or ""),
+        # Why Auto chose that level; empty when the level was chosen in settings.
+        "auto": str(plan.get("auto") or ""),
         "reason": str(plan.get("reason") or ""),
         "summary": str(plan.get("summary") or "") if written else "",
         "risks": [

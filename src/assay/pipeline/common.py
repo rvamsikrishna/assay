@@ -15,6 +15,7 @@ from assay.analysis.context_pack import (
     PackGroup,
     PrDescription,
     build_context_pack,
+    skip_reason,
 )
 from assay.analysis.conventions import read_conventions
 from assay.analysis.paths import is_test_path
@@ -26,6 +27,7 @@ from assay.github.urls import PrRef
 from assay.pipeline.feature_context import focus_for, related_digest
 from assay.review.anchor import split_lines
 from assay.review.checklists import read_project_rules
+from assay.review.effort import AUTO, DEFAULT_LEVEL, auto_level
 from assay.services import Services
 
 
@@ -206,12 +208,26 @@ def context_pack_for(
 def run_effort(session: Session, services: Services, run: AnalysisRun) -> str:
     """The review effort a run uses (review.effort): chosen when it was queued, so a resumed
     run and its cost estimate agree; else the repository's setting now."""
+    return effort_choice(session, services, run)[0]
+
+
+def effort_choice(session: Session, services: Services, run: AnalysisRun) -> tuple[str, str | None]:
+    """The run's review effort, and why when Auto chose it from the PR's changes (the same
+    snapshot always gives the same answer)."""
     level = run.config.get("review_effort")
-    if isinstance(level, str):
-        return level
-    pr = session.get(PullRequest, run.pr_id)
-    default = services.settings.default_repo_effort
-    return review_effort(session, pr.repo_id, default) if pr is not None else default
+    if not isinstance(level, str):
+        pr = session.get(PullRequest, run.pr_id)
+        default = services.settings.default_repo_effort
+        level = review_effort(session, pr.repo_id, default) if pr is not None else default
+    if level != AUTO:
+        return level, None
+    if run.snapshot_id is None:
+        return DEFAULT_LEVEL, "the PR's changes are not known yet"
+    view = load_run_view(session, run)
+    snapshot = session.get(PrSnapshot, run.snapshot_id)
+    sensitive = (snapshot.signals or {}).get("sensitive", {}) if snapshot is not None else {}
+    files = [f for f in view.files if skip_reason(f) is None]
+    return auto_level(files, sensitive if isinstance(sensitive, dict) else {})
 
 
 def mirror_seed(repo: Repo) -> Path | None:

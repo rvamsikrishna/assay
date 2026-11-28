@@ -91,6 +91,7 @@ from assay.pipeline.drafts import GENERATE_JOB
 from assay.pipeline.feature_context import NOTE_MAX_CHARS, kind_of, members_of
 from assay.review.anchor import split_lines
 from assay.review.categories import CATEGORY_SLUGS
+from assay.review.effort import AUTO_OPTION
 from assay.review.effort import PRESETS as EFFORT_PRESETS
 from assay.review.strictness import LEVELS, strictness
 from assay.secrets import SecretMissingError
@@ -802,7 +803,10 @@ def repo_detail(repo_id: int, session: SessionDep, services: ServicesDep) -> dic
         "checklists": checklists_enabled(session, repo.id),
         "test_files": reviews_test_files(session, repo.id),
         "effort": review_effort(session, repo.id, services.settings.default_repo_effort),
-        "effort_levels": [level.to_json() for level in EFFORT_PRESETS.values()],
+        "effort_levels": [
+            *(level.to_json() for level in EFFORT_PRESETS.values()),
+            dict(AUTO_OPTION),
+        ],
         "notes": [_note_view(n) for n in notes],
     }
 

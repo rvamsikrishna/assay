@@ -29,8 +29,8 @@ from assay.pipeline.common import (
     PipelineError,
     SnapshotView,
     context_pack_for,
+    effort_choice,
     load_run_view,
-    run_effort,
 )
 from assay.pipeline.grouping import ReviewGroup, ensure_groups
 from assay.pipeline.incremental import IncrementalPlan
@@ -86,7 +86,7 @@ def stage_plan(services: Services, run_id: int) -> None:
         if run.snapshot_id is None:
             raise PipelineError("run has no snapshot; ingest did not finish")
         view = load_run_view(session, run)
-        level = run_effort(session, services, run)
+        level, auto = effort_choice(session, services, run)
         running = [str(s.get("slug")) for s in run.config.get("selection", []) if s.get("run")]
         incremental = IncrementalPlan.from_json(run.config.get("incremental"))
 
@@ -103,6 +103,8 @@ def stage_plan(services: Services, run_id: int) -> None:
     if needed and over_cap(services, run_id):
         needed, reason = False, f"not written: {OVER_CAP}"
     record: dict[str, Any] = {"level": level, "written": False, "reason": reason}
+    if auto is not None:
+        record["auto"] = auto
     if needed and groups:
         record = _write_group_plans(services, run_id, view, scope, groups, record)
     elif needed:

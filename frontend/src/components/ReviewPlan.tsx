@@ -13,6 +13,11 @@ export function ReviewPlan({ plan }: { plan: ReviewPlanView | null }) {
         {plan.written ? `Review plan (${String(plan.risks.length)} risk${plan.risks.length === 1 ? "" : "s"})` : "Review plan: none"}
       </summary>
       <div className="stack set-aside-body">
+        {plan.auto && (
+          <p className="small sub">
+            Review effort {plan.level}, chosen by Auto: {plan.auto}.
+          </p>
+        )}
         {plan.written ? (
           <>
             <p className="small sub">

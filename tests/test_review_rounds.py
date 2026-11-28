@@ -28,7 +28,7 @@ from assay.pipeline.analysis import get_or_create_pr, queue_analysis, run_analys
 from assay.pipeline.budget import estimate
 from assay.pipeline.planning import PLAN_KEY
 from assay.pipeline.specialists import new_findings
-from assay.review.effort import is_large, plan_decision, rounds_for
+from assay.review.effort import auto_level, is_large, plan_decision, rounds_for
 from assay.review.verdict import AgentFacts, compute_verdict, heading_states
 from assay.web.app import create_app
 from assay.web.security import SecurityConfig
@@ -263,6 +263,28 @@ class TestEffort:
         # 100 lines over two or more files, none of them 50.
         assert is_large([_file("a.py", 49), _file("b.py", 49), _file("c.py", 2)])
         assert not is_large([_file("a.py", 49), _file("b.py", 49)])
+
+    def test_auto_picks_a_level_for_each_pr(self) -> None:
+        assert auto_level([], []) == ("low", "nothing reviewable changed")
+        docs = [_file("README.md", 300), _file("docs/guide.rst", 40)]
+        assert auto_level(docs, []) == ("low", "only documentation changed")
+        assert auto_level([_file("a.py", 30), _file("b.py", 20)], []) == (
+            "low",
+            "a small change (50 lines) to no sensitive area",
+        )
+        assert auto_level([_file("a.py", 51)], []) == (
+            "medium",
+            "it changes 51 lines and touches no sensitive area",
+        )
+        # Small enough to check closely, in a sensitive area: everything the review can give.
+        assert auto_level([_file("auth/login.py", 400)], ["auth"]) == (
+            "high",
+            "it changes 400 lines and touches auth",
+        )
+        assert auto_level([_file("auth/login.py", 401)], ["auth", "auth", "ci"]) == (
+            "medium",
+            "it touches auth, ci but changes 401 lines, too many for high",
+        )
 
     def test_plan_by_level(self) -> None:
         small, large = [_file("a.py", 10)], [_file("a.py", 80)]
@@ -623,7 +645,12 @@ class TestSetting:
             repo_id = get_or_create_pr(session, h.services, parse_pr_ref(h.url)).repo_id
         detail = client.get(f"/api/repos/{repo_id}").json()
         assert detail["effort"] == "medium"
-        assert [level["name"] for level in detail["effort_levels"]] == ["low", "medium", "high"]
+        assert [level["name"] for level in detail["effort_levels"]] == [
+            "low",
+            "medium",
+            "high",
+            "auto",
+        ]
         assert "Costs the most" in detail["effort_levels"][2]["description"]
         saved = client.put(f"/api/repos/{repo_id}", json={"effort": "high"})
         assert saved.status_code == 200
@@ -636,6 +663,21 @@ class TestSetting:
             pr = get_or_create_pr(session, h.services, parse_pr_ref(h.url))
             run = queue_analysis(session, h.services, pr)
             assert run.config["review_effort"] == "high"
+
+    def test_auto_chooses_from_the_pr_and_says_why(self, tmp_path: Path) -> None:
+        h = Harness(tmp_path)
+        with session_scope(h.sessions) as session:
+            repo_id = get_or_create_pr(session, h.services, parse_pr_ref(h.url)).repo_id
+            save_review_effort(session, repo_id, "auto")
+        run = _run(h, _analyse(h))
+        # The run keeps "auto"; the level comes from its changes, the same every time.
+        assert run.config["review_effort"] == "auto"
+        plan = run.config[PLAN_KEY]
+        assert plan["level"] == "low"
+        assert plan["auto"].startswith("a small change (")
+        assert plan["auto"].endswith(" lines) to no sensitive area")
+        client = _client(h)
+        assert client.get(f"/api/repos/{repo_id}").json()["effort"] == "auto"
 
     def test_the_estimate_counts_the_effort(self, tmp_path: Path) -> None:
         h = Harness(tmp_path)
@@ -732,6 +774,7 @@ class TestPlanView:
         assert detail["review_plan"] == {
             "written": True,
             "level": "high",
+            "auto": "",
             "reason": "review effort is high, which plans every PR",
             "summary": "The risk is in the query.",
             "risks": [
@@ -751,6 +794,7 @@ class TestPlanView:
         assert detail["review_plan"] == {
             "written": False,
             "level": "low",
+            "auto": "",
             "reason": "review effort is low, which writes no plan",
             "summary": "",
             "risks": [],

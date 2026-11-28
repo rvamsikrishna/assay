@@ -27,6 +27,7 @@ const REPO: RepoDetail = {
     { name: "low", label: "Low", description: "One pass per reviewer, no plan." },
     { name: "medium", label: "Medium", description: "Security and correctness look twice." },
     { name: "high", label: "High", description: "Every reviewer looks twice. Costs the most." },
+    { name: "auto", label: "Auto", description: "Chosen for each PR." },
   ],
   notes: [note],
 };
@@ -157,6 +158,8 @@ describe("Settings", () => {
     expect(screen.getByText(/Higher effort finds more on large PRs and costs more/)).toBeVisible();
     await user.click(within(group).getByRole("radio", { name: /High/ }));
     expect(set).toHaveBeenCalledWith(7, "high");
+    await user.click(within(group).getByRole("radio", { name: /Auto/ }));
+    expect(set).toHaveBeenCalledWith(7, "auto");
   });
 });
 

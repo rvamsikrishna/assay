@@ -12,6 +12,7 @@ describe("ReviewPlan", () => {
         plan={{
           written: true,
           level: "high",
+          auto: "",
           reason: "review effort is high, which plans every PR",
           summary: "The risk is in the <b>query</b>.",
           risks: [
@@ -40,6 +41,7 @@ describe("ReviewPlan", () => {
         plan={{
           written: false,
           level: "medium",
+          auto: "",
           reason: "the change is below the size threshold for a plan",
           summary: "",
           risks: [],
@@ -47,8 +49,29 @@ describe("ReviewPlan", () => {
       />,
     );
     await user.click(screen.getByText("Review plan: none"));
+    expect(screen.queryByText(/chosen by Auto/)).toBeNull();
     expect(screen.getByText("No plan was written: the change is below the size threshold for a plan.")).toBeVisible();
     expect(screen.queryByRole("list")).toBeNull();
+  });
+
+  it("says which effort Auto chose and why", async () => {
+    const user = userEvent.setup();
+    render(
+      <ReviewPlan
+        plan={{
+          written: false,
+          level: "low",
+          auto: "a small change (12 lines) to no sensitive area",
+          reason: "review effort is low, which writes no plan",
+          summary: "",
+          risks: [],
+        }}
+      />,
+    );
+    await user.click(screen.getByText("Review plan: none"));
+    expect(
+      screen.getByText("Review effort low, chosen by Auto: a small change (12 lines) to no sensitive area."),
+    ).toBeVisible();
   });
 
   it("shows nothing for runs from before plans", () => {

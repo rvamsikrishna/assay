@@ -101,6 +101,7 @@ describe("Assessment", () => {
     const plan = {
       written: true,
       level: "high",
+      auto: "",
       reason: "review effort is high, which plans every PR",
       summary: "The risk is in the query.",
       risks: [{ path: "api.py", risk: "sort reaches the SQL", severity: "high" as const }],

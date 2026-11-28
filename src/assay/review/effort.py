@@ -18,6 +18,8 @@ agent on its own.
 
 from __future__ import annotations
 
+import re
+from collections.abc import Iterable
 from dataclasses import asdict, dataclass
 from typing import Any, Final, Literal
 
@@ -77,6 +79,41 @@ PRESETS: Final = {
         combine="none",
     ),
 }
+
+
+# Auto: the level each PR's size and areas call for (after Qodo's review-depth router):
+# a small change, or one to documentation only, gets low; a change small enough to check
+# closely that touches a sensitive area (auth, payments, ...) gets high; the rest medium.
+AUTO: Final = "auto"
+AUTO_OPTION: Final = {
+    "name": AUTO,
+    "label": "Auto",
+    "description": "Chosen for each PR: low for small changes and documentation, high for small "
+    "changes to sensitive code such as auth or payments, medium for the rest.",
+}
+AUTO_LOW_LINES: Final = 50
+AUTO_HIGH_LINES: Final = 400
+_DOCUMENTATION = re.compile(r"\.(md|mdx|rst|txt|adoc)$", re.IGNORECASE)
+
+
+def auto_level(files: list[DiffFile], sensitive: Iterable[str]) -> tuple[str, str]:
+    """The level Auto picks for these reviewable files, and why, in words."""
+    if not files:
+        return "low", "nothing reviewable changed"
+    if all(_DOCUMENTATION.search(f.path) for f in files):
+        return "low", "only documentation changed"
+    lines = sum(changed_lines(f) for f in files)
+    areas = sorted(set(sensitive))
+    if areas and lines <= AUTO_HIGH_LINES:
+        return "high", f"it changes {lines} lines and touches {', '.join(areas)}"
+    if areas:
+        return (
+            "medium",
+            f"it touches {', '.join(areas)} but changes {lines} lines, too many for high",
+        )
+    if lines <= AUTO_LOW_LINES:
+        return "low", f"a small change ({lines} lines) to no sensitive area"
+    return "medium", f"it changes {lines} lines and touches no sensitive area"
 
 
 def preset(level: str | None) -> Preset:

@@ -265,11 +265,12 @@ def save_reviews_test_files(session: Session, repo_id: int, reviewed: bool) -> b
 
 
 EFFORT_KEY: Final = "review_effort"
-EFFORT_LEVELS: Final = ("low", "medium", "high")
+# Auto picks one of the others for each PR (review.effort.auto_level).
+EFFORT_LEVELS: Final = ("low", "medium", "high", "auto")
 
 
 def review_effort(session: Session, repo_id: int, default: str = "medium") -> str:
-    """The repository's review effort (review.effort): low, medium or high."""
+    """The repository's review effort (review.effort): low, medium, high or auto."""
     row = session.get(AppSetting, EFFORT_KEY)
     repos = row.value.get("repos", {}) if row is not None else {}
     level = repos.get(str(repo_id)) if isinstance(repos, dict) else None
@@ -278,7 +279,7 @@ def review_effort(session: Session, repo_id: int, default: str = "medium") -> st
 
 def save_review_effort(session: Session, repo_id: int, level: str) -> str:
     if level not in EFFORT_LEVELS:
-        raise SettingsError(f"unknown effort {level!r}; choose low, medium or high")
+        raise SettingsError(f"unknown effort {level!r}; choose low, medium, high or auto")
     row = session.get(AppSetting, EFFORT_KEY)
     current = row.value.get("repos", {}) if row is not None else {}
     repos = {str(k): v for k, v in current.items()} if isinstance(current, dict) else {}

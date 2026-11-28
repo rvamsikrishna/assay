@@ -904,6 +904,8 @@ export interface LiveAgentView extends AgentView {
 export interface ReviewPlanView {
   written: boolean;
   level: string;
+  /** Why Auto chose the level; empty when it was chosen in settings. */
+  auto: string;
   reason: string;
   /** Model text: shown as plain text. */
   summary: string;
@@ -1095,7 +1097,8 @@ export interface RepoSummary {
 
 /** How much work a review does (src/assay/review/effort.py). */
 export interface EffortLevel {
-  name: "low" | "medium" | "high";
+  /** auto picks one of the others for each PR, from its size and the areas it touches. */
+  name: "low" | "medium" | "high" | "auto";
   label: string;
   description: string;
 }
