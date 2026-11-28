@@ -398,6 +398,9 @@ Stubs travel in the protocol as data (where to patch, the behaviour, the value);
 
 *At the end:* large PRs are reviewed in full, you can see what each agent is doing while it runs, and a change to the review can be measured on the benchmark before and after.
 
+**Follow-up review (between Phases 5 and 6).** The second look after the author responds, in six steps: (1) each posted comment's status (fixed, still open, code changed, no change yet, settled) from the finding it came from as tracking carries it forward, and how many remain; (2) the author's replies, read with every check for new commits; (3) your own points, typed one per line and checked against the latest analysis with the code tools, the ones that hold added as findings with a selected draft; (4) one Follow-up review button: re-analyse new commits, then ask the model whether each reply to your comments holds (your comments and the replies go to the model only then); (5) settle a comment (accept the reply, or drop it) or write a reply in its thread, sent with your next post as part of the previewed plan; (6) a suggested review type from rules, shown on the Review tab. Nothing is posted or approved without you. Code: `src/assay/follow_up/`, the Follow-up tab.
+*At the end:* after the author answers, one click tells you what is fixed, what is left, and whether their replies hold.
+
 **Phase 6: review style.** Local history sync, statistics, the editable profile, the writer step, ranking weights, learning from your edits. Outcome signals feed each agent's stats. Optional pending-review mode. Retention setting.
 *At the end:* drafts read like your comments, and agent stats reflect which comments led to a code change.
 
@@ -439,7 +442,7 @@ Stubs travel in the protocol as data (where to patch, the behaviour, the value);
 | Keyboard navigation | Include, Phase 2 | A daily reviewer works from the keyboard. |
 | Review-requested auto-intake | Include, Phase 4 | Removes the pasting step for most PRs. |
 | Agent replay on past PRs | Include, Phase 3 | Lands with prompt editing, because editing a prompt without it is guesswork. |
-| Replies to your posted comments | Later, read-only first | You will want to see the author's answers; replying from the app can wait. |
+| Replies to your posted comments | Include, follow-up review | Read with every check for new commits, judged by the model when you start a follow-up, and answered from the app with your next post. |
 | Automatic posting or approval rules | Reject | Contradicts the rule that nothing is posted without your action. |
 | Webhooks for live PR updates | Reject for now | Needs a public endpoint. Polling is enough locally. |
 | Vector index of repos for chat | Reject for now | `grep` and file reads on the mirror are simpler. Revisit if answers miss context. |

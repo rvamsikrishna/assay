@@ -141,6 +141,47 @@ export interface PrSummary {
   review_note: string;
   /** The feature the PR is reviewed with, if any. */
   feature: FeatureBrief | null;
+  /** Your posted comments in numbers; null before you post any (src/assay/follow_up). */
+  follow_up: FollowUpBrief | null;
+}
+
+/** Where a comment you posted stands (src/assay/follow_up/ledger.py). */
+export type CommentStatus = "fixed" | "open" | "changed" | "waiting" | "settled";
+
+export interface FollowUpCounts {
+  posted: number;
+  /** Not fixed and not settled. */
+  remaining: number;
+  fixed: number;
+  open: number;
+  changed: number;
+  waiting: number;
+  settled: number;
+}
+
+export type FollowUpBrief = FollowUpCounts;
+
+export interface PostedThreadView {
+  id: number;
+  review_id: number;
+  posted_at: string | null;
+  path: string;
+  side: Side;
+  line: number;
+  start_line: number | null;
+  html_url: string;
+  /** As posted, badges included. */
+  body: string;
+  status: CommentStatus;
+  reason: string;
+  severity: Severity | null;
+  finding_id: number | null;
+  settled: "reply_accepted" | "dropped" | null;
+}
+
+export interface FollowUpView {
+  counts: FollowUpCounts | null;
+  comments: PostedThreadView[];
 }
 
 /** A feature is one change split across PRs; a batch is the same change in several repositories. */
@@ -850,6 +891,8 @@ export interface PrDetail {
   findings: Finding[];
   threads: Thread[];
   drafts: Draft[];
+  /** The follow-up review: your comments since posting, and your own points. */
+  follow_up: FollowUpView;
   posted_reviews: {
     id: number;
     event: ReviewEvent;

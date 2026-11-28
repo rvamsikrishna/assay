@@ -13,6 +13,7 @@ import { navigate, useResource } from "../lib/hooks";
 import { useKeys } from "../lib/keys";
 import { settingsPath } from "../lib/settingsTabs";
 import { allTags } from "../lib/tags";
+import { followUpSummary } from "../lib/followUp";
 import { updateLabel } from "../lib/updates";
 import {
   DEFAULT_FILTERS,
@@ -149,6 +150,15 @@ function PrRow({ pr, inFeature, selected, today, onTag, onRetry, onChanged }: Pr
             {pr.check_error && (
               <span className="tag tag-warn" title={pr.check_error}>
                 check failed
+              </span>
+            )}
+            {pr.follow_up && (
+              <span
+                className={`fu-pill is-${pr.follow_up.remaining === 0 ? "ok" : "info"}`}
+                title="Your posted comments: open the PR's Follow-up tab for each one"
+                data-testid="follow-up-summary"
+              >
+                {followUpSummary(pr.follow_up)}
               </span>
             )}
           </span>

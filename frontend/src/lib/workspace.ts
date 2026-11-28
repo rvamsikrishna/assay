@@ -5,7 +5,16 @@
 import { SEVERITY_ORDER } from "./format";
 import type { Severity, Side } from "../types";
 
-export const PR_TABS = ["overview", "assessment", "changes", "chat", "review", "diagram", "probe"] as const;
+export const PR_TABS = [
+  "overview",
+  "assessment",
+  "changes",
+  "chat",
+  "review",
+  "follow-up",
+  "diagram",
+  "probe",
+] as const;
 export type PrTab = (typeof PR_TABS)[number];
 
 export function isPrTab(value: unknown): value is PrTab {

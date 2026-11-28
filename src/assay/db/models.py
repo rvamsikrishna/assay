@@ -241,6 +241,9 @@ class PullRequest(Base):
     update_info: Mapped[dict[str, Any] | None] = mapped_column(JSON)
     # When automatic intake added the PR because your review was requested (assay.intake).
     intake_at: Mapped[datetime | None]
+    # The follow-up review's progress (assay.follow_up.replies): {"status", "requested_at",
+    # "finished_at", "checked", "error", "cost_usd"}; None before the first one.
+    follow_up: Mapped[dict[str, Any] | None] = mapped_column(JSON)
     created_at: Mapped[datetime] = mapped_column(default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(default=utcnow, onupdate=utcnow)
 
@@ -803,6 +806,52 @@ class PostedComment(Base):
     anchored_lines_changed: Mapped[bool | None]
     replies: Mapped[int] = mapped_column(default=0, server_default="0")
     outcome_checked_at: Mapped[datetime | None]
+    # Your decision in the follow-up (assay.follow_up): "reply_accepted" when the author's
+    # answer convinced you, "dropped" when you let the comment go. None while it stands.
+    settled: Mapped[str | None] = mapped_column(String(32))
+    settled_at: Mapped[datetime | None]
+    # The model's reading of the author's replies (assay.follow_up.replies): {"verdict",
+    # "reason", "suggested_reply", "reply_id", "head_sha", "checked_at"}.
+    reply_check: Mapped[dict[str, Any] | None] = mapped_column(JSON)
+
+    replies_drafted: Mapped[list[CommentReply]] = relationship(order_by="CommentReply.id")
+
+
+class CommentReply(Base):
+    """Your answer in the thread of a comment you posted, sent with your next post."""
+
+    __tablename__ = "comment_replies"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    posted_comment_id: Mapped[int] = mapped_column(ForeignKey("posted_comments.id"))
+    body: Mapped[str] = mapped_column(Text, default="")
+    # selected (goes with the next post), posted or discarded.
+    state: Mapped[str] = mapped_column(String(16), default="selected")
+    github_comment_id: Mapped[int | None]
+    html_url: Mapped[str] = mapped_column(String(500), default="")
+    created_at: Mapped[datetime] = mapped_column(default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(default=utcnow, onupdate=utcnow)
+    posted_at: Mapped[datetime | None]
+
+
+class ReviewPoints(Base):
+    """Points you typed for the model to check against a finished analysis (assay.follow_up)."""
+
+    __tablename__ = "review_points"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    pr_id: Mapped[int] = mapped_column(ForeignKey("pull_requests.id"))
+    # The finished analysis the points were checked against; its findings gain the results.
+    run_id: Mapped[int | None] = mapped_column(ForeignKey("analysis_runs.id"))
+    text: Mapped[str] = mapped_column(Text)
+    # queued, running, done or failed
+    status: Mapped[str] = mapped_column(String(16), default="queued")
+    # One per point: {"point", "text", "verdict", "reason", "finding_id"}.
+    results: Mapped[list[Any]] = mapped_column(default=list)
+    error: Mapped[str | None] = mapped_column(Text)
+    cost_usd: Mapped[float] = mapped_column(default=0.0)
+    created_at: Mapped[datetime] = mapped_column(default=utcnow)
+    finished_at: Mapped[datetime | None]
 
 
 class LlmCall(Base):

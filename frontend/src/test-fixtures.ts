@@ -4,6 +4,7 @@ import type {
   FeatureDetail,
   FeatureMember,
   Finding,
+  PostedThreadView,
   PrDetail,
   PrUpdateDetail,
   ProbeFunction,
@@ -125,6 +126,7 @@ export function makeDetail(overrides: Partial<PrDetail> = {}): PrDetail {
       intake_at: null,
       review_note: "",
       feature: null,
+      follow_up: null,
     },
     done_run: {
       id: 1,
@@ -168,7 +170,28 @@ export function makeDetail(overrides: Partial<PrDetail> = {}): PrDetail {
     findings: [makeFinding()],
     threads: [],
     drafts: [],
+    follow_up: { counts: null, comments: [] },
     posted_reviews: [],
+    ...overrides,
+  };
+}
+
+export function makeThread(overrides: Partial<PostedThreadView> = {}): PostedThreadView {
+  return {
+    id: 1,
+    review_id: 1,
+    posted_at: null,
+    path: "api.py",
+    side: "RIGHT",
+    line: 6,
+    start_line: null,
+    html_url: "https://github.com/acme/shop/pull/1#discussion_r5000",
+    body: "The sort value goes straight into the query.",
+    status: "waiting",
+    reason: "no new commits yet",
+    severity: "high",
+    finding_id: 3,
+    settled: null,
     ...overrides,
   };
 }

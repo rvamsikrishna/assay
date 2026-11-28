@@ -1,0 +1,38 @@
+import { describe, expect, it } from "vitest";
+
+import type { FollowUpBrief } from "../types";
+import {
+  breakdown,
+  followUpSummary,
+  remainingLabel,
+} from "./followUp";
+
+const counts = {
+  posted: 7,
+  remaining: 2,
+  fixed: 4,
+  open: 1,
+  changed: 1,
+  waiting: 0,
+  settled: 1,
+};
+
+describe("remainingLabel", () => {
+  it("counts what is left, or says everything is done", () => {
+    expect(remainingLabel(counts)).toBe("2 of 7 remaining");
+    expect(remainingLabel({ posted: 3, remaining: 0 })).toBe("All 3 fixed or settled");
+  });
+});
+
+describe("followUpSummary", () => {
+  it("is the remaining count", () => {
+    const brief: FollowUpBrief = { ...counts };
+    expect(followUpSummary(brief)).toBe("2 of 7 remaining");
+  });
+});
+
+describe("breakdown", () => {
+  it("lists the statuses that are not zero, done ones first", () => {
+    expect(breakdown(counts)).toBe("4 fixed · 1 settled · 1 still open · 1 code changed");
+  });
+});

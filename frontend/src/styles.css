@@ -1173,3 +1173,19 @@ details.run-progress > summary .run-progress-meta, details.run-progress > summar
 .post-all-item .notice { align-items: center; }
 .post-all-event.event-approve { background: var(--ok-weak); color: var(--ok); }
 .post-all-event.event-request_changes { background: var(--error-weak); color: var(--error); }
+
+/* Follow-up tab (components/FollowUpPanel.tsx) */
+.fu-panel { gap: var(--sp-6); }
+.fu-threads { margin: 0; padding: 0; list-style: none; gap: var(--sp-5); }
+.fu-head h2 { margin: 0; }
+.fu-remaining { font: 600 var(--fs-14)/1.2 var(--font-ui); color: var(--text); }
+.fu-pill { display: inline-flex; align-items: center; height: 20px; padding: 0 6px; border-radius: var(--radius-sm); font: 600 var(--fs-12)/1 var(--font-ui); white-space: nowrap; background: var(--surface-2); color: var(--text-2); }
+.fu-pill.is-ok { background: var(--ok-weak); color: var(--ok); }
+.fu-pill.is-warn { background: var(--warn-weak); color: var(--warn); }
+.fu-pill.is-info { background: var(--info-weak); color: var(--info); }
+.fu-thread { gap: var(--sp-4); border-left: 3px solid var(--border); }
+.fu-thread.is-fixed, .fu-thread.is-settled { border-left-color: var(--ok); }
+.fu-thread.is-open { border-left-color: var(--warn); }
+.fu-thread.is-changed { border-left-color: var(--info); }
+.fu-thread-head { gap: var(--sp-3); }
+.fu-comment { padding: var(--sp-3) var(--sp-4); border-radius: var(--radius-sm); background: var(--surface-2); }

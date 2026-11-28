@@ -1,0 +1,167 @@
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import select
+
+from assay.db.engine import session_scope
+from assay.db.models import (
+    DraftComment,
+    DraftState,
+    FindingState,
+    Job,
+    JobStatus,
+    PostedComment,
+    ReviewEvent,
+)
+from assay.follow_up import ledger
+from assay.follow_up.ledger import CommentState, comment_states
+from assay.github.posting import plan_review, post_review
+from assay.github.urls import parse_pr_ref
+from assay.pipeline.analysis import ANALYSE_JOB, get_or_create_pr, queue_analysis, run_analysis
+from assay.pipeline.drafts import generate_drafts
+from assay.updates import check_updates
+from assay.web.app import create_app
+from assay.web.security import SecurityConfig
+from tests.harness import HEAD_API, NUMBER, Harness
+from tests.llm_fake import Reply
+
+TOKEN = "t" * 43
+ORIGIN = "http://127.0.0.1:8765"
+SAFE_API = HEAD_API.replace(
+    'query = f"SELECT * FROM orders ORDER BY {sort}"',
+    'query = "SELECT * FROM orders ORDER BY " + ALLOWED[sort]',
+)
+
+
+@pytest.fixture
+def h(tmp_path: Path) -> Harness:
+    return Harness(tmp_path)
+
+
+def _client(h: Harness) -> TestClient:
+    config = SecurityConfig(TOKEN, frozenset({"testserver"}), frozenset({ORIGIN}))
+    return TestClient(
+        create_app(h.services, config, static_dir=None),
+        headers={"x-assay-token": TOKEN, "origin": ORIGIN},
+    )
+
+
+def _analyse(h: Harness) -> tuple[int, int]:
+    with session_scope(h.sessions) as session:
+        pr = get_or_create_pr(session, h.services, parse_pr_ref(h.url))
+        run_id = queue_analysis(session, h.services, pr).id
+        pr_id = pr.id
+    run_analysis(h.services, run_id)
+    _jobs_done(h, ANALYSE_JOB)
+    return pr_id, run_id
+
+
+def _jobs_done(h: Harness, job_type: str) -> None:
+    with session_scope(h.sessions) as session:
+        for job in session.scalars(select(Job).where(Job.type == job_type)):
+            job.status = JobStatus.DONE
+
+
+def _post_selected(h: Harness, pr_id: int, event: ReviewEvent = ReviewEvent.COMMENT) -> Any:
+    fingerprint = plan_review(h.services, pr_id, event, "Review.").fingerprint
+    return post_review(h.services, pr_id, event, "Review.", expected_fingerprint=fingerprint)
+
+
+def _posted(h: Harness) -> tuple[int, dict[int, PostedComment]]:
+    """Analyse, draft, select everything and post it; the posted comments by line."""
+    pr_id, run_id = _analyse(h)
+    generate_drafts(h.services, run_id)
+    with session_scope(h.sessions) as session:
+        for draft in session.scalars(select(DraftComment)):
+            draft.state = DraftState.SELECTED
+    _post_selected(h, pr_id)
+    return pr_id, _comments(h)
+
+
+def _comments(h: Harness) -> dict[int, PostedComment]:
+    with h.sessions() as session:
+        rows = list(session.scalars(select(PostedComment)))
+        for row in rows:
+            session.expunge(row)
+        return {c.line: c for c in rows}
+
+
+def _push(h: Harness, files: dict[str, str]) -> None:
+    h.remote.checkout("feature")
+    for rel, content in files.items():
+        h.remote.write(rel, content)
+    sha = h.remote.commit("address review")
+    h.remote.checkout("main")
+    h.remote.git("update-ref", f"refs/pull/{NUMBER}/head", sha)
+    h.pull.head_sha = sha
+
+
+def _quiet_agents(h: Harness) -> None:
+    """The agents stop raising the SQL problem; the re-check finds it fixed."""
+    h.scenario.rechecks = {"SQL": "fixed"}
+    h.scenario.agent_replies["correctness"] = Reply.json(
+        {"findings": [], "files_examined": ["api.py"], "categories_checked": ["correctness"]}
+    )
+    h.scenario.agent_replies["security"] = Reply.json(
+        {"findings": [], "files_examined": ["api.py"], "categories_checked": ["security"]}
+    )
+
+
+def _states(h: Harness, pr_id: int) -> dict[int, CommentState]:
+    with h.sessions() as session:
+        return {s.comment.line: s for s in comment_states(session, pr_id)}
+
+
+# --- step 1: where each posted comment stands -----------------------------------------------
+
+
+class TestStatus:
+    def test_before_any_new_commit_everything_waits(self, h: Harness) -> None:
+        pr_id, comments = _posted(h)
+        assert {5, 6, 11} <= set(comments)
+        states = _states(h, pr_id)
+        assert {s.status for s in states.values()} == {ledger.WAITING}
+        with h.sessions() as session:
+            numbers = ledger.counts(comment_states(session, pr_id))
+        assert numbers["remaining"] == numbers["posted"] == len(comments)
+        assert numbers["waiting"] == len(comments)
+
+    def test_lines_changed_before_the_analysis(self, h: Harness) -> None:
+        pr_id, _comments_before = _posted(h)
+        _push(h, {"api.py": SAFE_API})
+        check_updates(h.services, [pr_id])
+        states = _states(h, pr_id)
+        assert states[6].status == ledger.CHANGED
+        assert states[6].reason == "its lines changed; the next analysis will check it"
+        # Line 11's lines did not change: it stands as it was.
+        assert states[11].status == ledger.OPEN
+
+    def test_fixed_and_still_open_after_re_analysis(self, h: Harness) -> None:
+        pr_id, _comments_before = _posted(h)
+        _quiet_agents(h)
+        _push(h, {"api.py": SAFE_API})
+        _analyse(h)
+        states = _states(h, pr_id)
+        assert states[6].status == ledger.FIXED
+        assert states[6].reason == "fixed at api.py"
+        assert states[6].finding is not None
+        assert states[6].finding.state is FindingState.FIXED
+        assert states[5].status == ledger.OPEN
+        assert states[5].reason.startswith("re-checked after new commits")
+        # Line 11's remark has no finding; its lines did not change.
+        assert states[11].status == ledger.OPEN
+        with h.sessions() as session:
+            numbers = ledger.counts(comment_states(session, pr_id))
+        assert numbers["fixed"] == 1
+        assert numbers["remaining"] == numbers["posted"] - 1
+
+    def test_no_posted_comments(self, h: Harness) -> None:
+        pr_id, _run_id = _analyse(h)
+        assert _states(h, pr_id) == {}
+        detail = _client(h).get(f"/api/prs/{pr_id}").json()
+        assert detail["follow_up"]["counts"] is None
+        assert detail["pr"]["follow_up"] is None

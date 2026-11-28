@@ -32,6 +32,7 @@ from assay.db.models import (
     RunStatus,
 )
 from assay.db.types import utcnow
+from assay.follow_up.ledger import CommentState, comment_states, counts
 from assay.groups import group_members
 from assay.outcomes import comment_view
 from assay.pipeline.analysis import SECRET_AGENT, STAGES, agent_facts
@@ -236,6 +237,45 @@ def pr_summary(
         "intake_at": _time(pr.intake_at),
         "review_note": pr.review_note,
         "feature": feature_brief(pr),
+        "follow_up": follow_up_brief(pr),
+    }
+
+
+def follow_up_brief(pr: PullRequest) -> dict[str, Any] | None:
+    """Your posted comments in numbers, for the list: None before you post any."""
+    session = object_session(pr)
+    states = comment_states(session, pr.id) if session is not None else []
+    if not states:
+        return None
+    return counts(states)
+
+
+def comment_state_view(state: CommentState) -> dict[str, Any]:
+    comment, finding = state.comment, state.finding
+    return {
+        "id": comment.id,
+        "review_id": state.review.id,
+        "posted_at": _time(state.review.posted_at),
+        "path": comment.path,
+        "side": comment.side.value,
+        "line": comment.line,
+        "start_line": comment.start_line,
+        "html_url": comment.html_url,
+        "body": comment.body,
+        "status": state.status,
+        "reason": state.reason,
+        "severity": finding.severity.value if finding is not None else None,
+        "finding_id": finding.id if finding is not None else None,
+        "settled": comment.settled,
+    }
+
+
+def follow_up_view(session: Session, pr: PullRequest) -> dict[str, Any]:
+    """The follow-up review on the PR page: your posted comments."""
+    states = comment_states(session, pr.id)
+    return {
+        "counts": counts(states) if states else None,
+        "comments": [comment_state_view(s) for s in states],
     }
 
 
@@ -759,6 +799,7 @@ def pr_detail(session: Session, pr: PullRequest) -> dict[str, Any]:
         "strictness": level.to_json(),
         "threads": [thread_view(t) for t in pr.threads],
         "drafts": [draft_view(d) for d in drafts],
+        "follow_up": follow_up_view(session, pr),
         "posted_reviews": [
             {
                 "id": p.id,

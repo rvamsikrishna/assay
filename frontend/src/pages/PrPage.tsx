@@ -9,6 +9,7 @@ import { EstimatePrompt } from "../components/EstimatePrompt";
 import { ExportButtons } from "../components/ExportButtons";
 import { FeatureSwitcher, SwitcherWhileLoading } from "../components/FeatureSwitcher";
 import { FocusNote } from "../components/FocusNote";
+import { FollowUpPanel } from "../components/FollowUpPanel";
 import { Icon } from "../components/Icon";
 import { Markdown } from "../components/Markdown";
 import { Overview } from "../components/Overview";
@@ -187,6 +188,7 @@ export function PrPage({ prId, version }: { prId: number; version: number }) {
     ["changes", "Changes", fileCount],
     ["chat", "Chat", null],
     ["review", "Review", pendingDrafts],
+    ["follow-up", "Follow-up", data.follow_up.counts?.remaining ?? null],
     ["diagram", "Diagram", null],
     ["probe", "Probe", null],
   ];
@@ -405,7 +407,7 @@ export function PrPage({ prId, version }: { prId: number; version: number }) {
             <b>Keyboard</b>
             <ul>
               <li>
-                <kbd>1</kbd>–<kbd>7</kbd> Overview, Assessment, Changes, Chat, Review, Diagram, Probe
+                <kbd>1</kbd>–<kbd>8</kbd> Overview, Assessment, Changes, Chat, Review, Follow-up, Diagram, Probe
               </li>
               <li>
                 <kbd>n</kbd> / <kbd>p</kbd> next / previous finding, <kbd>o</kbd> open it in the diff (Assessment)
@@ -519,6 +521,7 @@ export function PrPage({ prId, version }: { prId: number; version: number }) {
           />
         )}
         {tab === "review" && <ReviewPanel detail={data} onChanged={detail.reload} />}
+        {tab === "follow-up" && <FollowUpPanel detail={data} />}
       </main>
     </>
   );
