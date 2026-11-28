@@ -20,7 +20,7 @@ from assay.analysis.paths import (
     language,
     sensitive_areas,
 )
-from assay.analysis.secret_scan import mask_secrets, scan_text
+from assay.analysis.secret_scan import looks_made_up, mask_secrets, scan_text
 from assay.analysis.signals import compute_signals, find_committed_secrets, size_bucket
 from assay.git.diff_parse import DiffFile, parse_diff
 
@@ -192,6 +192,10 @@ SAMPLE_DIFF = (
 )
 
 
+def _one_line_added(path: str, line: str) -> str:
+    return f"diff --git a/{path} b/{path}\n--- a/{path}\n+++ b/{path}\n@@ -0,0 +1 @@\n+{line}\n"
+
+
 class TestSignals:
     def test_compute(self) -> None:
         signals = compute_signals(_diff(SAMPLE_DIFF), "success")
@@ -206,6 +210,42 @@ class TestSignals:
         assert signals["committed_secrets"] == [
             {"path": "src/auth/login.py", "line": 2, "kind": "GitHub token", "generic": False}
         ]
+
+    def test_made_up_credentials_in_tests_are_not_reported(self) -> None:
+        real_looking = 'password = "q8Zr2LkT9vWx"'
+        text = (
+            _one_line_added("src/shop/ShopService.spec.ts", real_looking)
+            + _one_line_added("test/fixtures/users.json", '"api_key": "a81bc81b9c3a"')
+            + _one_line_added("src/__mocks__/client.ts", real_looking)
+            + _one_line_added("src/config.ts", real_looking)
+            # A real token format is reported even in a test.
+            + _one_line_added("tests/test_api.py", f"token = '{GH_TOKEN}'")
+        )
+        found = find_committed_secrets(_diff(text))
+        assert [(s.path, s.kind) for s in found] == [
+            ("src/config.ts", "hard-coded credential"),
+            ("tests/test_api.py", "GitHub token"),
+        ]
+
+    @pytest.mark.parametrize(
+        ("value", "made_up"),
+        [
+            ("mock-access-token-123", True),
+            ("fake_secret_value", True),
+            ("my_test_key_42", True),
+            ("12345678", True),
+            ("abcdefgh", True),
+            ("aaaaaaaaaa", True),
+            ("attestation_key_9f2", False),
+            ("q8Zr2LkT9vWx", False),
+        ],
+    )
+    def test_looks_made_up(self, value: str, *, made_up: bool) -> None:
+        assert looks_made_up(value) is made_up
+
+    def test_a_made_up_value_outside_tests_is_not_reported(self) -> None:
+        text = _one_line_added("a.py", 'password = "example-password"')
+        assert find_committed_secrets(_diff(text)) == []
 
     def test_removed_secrets_are_not_reported(self) -> None:
         text = f"diff --git a/a b/a\n--- a/a\n+++ b/a\n@@ -1 +1 @@\n-{GH_TOKEN}\n+fixed\n"

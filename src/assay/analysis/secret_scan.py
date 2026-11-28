@@ -85,6 +85,25 @@ def _is_placeholder(value: str) -> bool:
     return bool(_PLACEHOLDER_RE.match(value))
 
 
+# Words that mark a value as made up for tests or docs, and how long a run of one character
+# or of consecutive characters makes a value a pattern rather than a secret (after
+# detect-secrets' heuristics).
+# At the start of a word only: "attestation" is not a test value.
+_MADE_UP_WORDS = re.compile(r"(?<![a-z])(mock|fake|dummy|stub|sample|example|test|fixture)")
+_SEQUENCES = ("0123456789", "abcdefghijklmnopqrstuvwxyz", "qwertyuiop")
+
+
+def looks_made_up(value: str) -> bool:
+    """A credential-looking value that is plainly not a real one: it says so (mock, fake, test,
+    ...), or it is one character repeated or a run like 12345678 or abcdefgh."""
+    lowered = value.lower()
+    if _MADE_UP_WORDS.search(lowered):
+        return True
+    if len(set(lowered)) <= 2:
+        return True
+    return any(lowered in sequence or lowered in sequence[::-1] for sequence in _SEQUENCES)
+
+
 def scan_text(text: str) -> list[SecretHit]:
     """Secret spans in text, without overlaps, in order."""
     hits: list[SecretHit] = []

@@ -10,10 +10,11 @@ from assay.analysis.paths import (
     generated_reason,
     is_secret_path,
     is_test_path,
+    is_test_support_path,
     language,
     sensitive_areas,
 )
-from assay.analysis.secret_scan import scan_text
+from assay.analysis.secret_scan import looks_made_up, scan_text
 from assay.git.diff_parse import DiffFile, LineKind
 
 _SIZE_BUCKETS = ((10, "XS"), (100, "S"), (400, "M"), (1500, "L"))
@@ -35,14 +36,22 @@ def size_bucket(changed_lines: int) -> str:
 
 
 def find_committed_secrets(files: list[DiffFile]) -> list[CommittedSecret]:
-    """Secrets on added lines only: removing a secret is not a new leak."""
+    """Secrets on added lines only: removing a secret is not a new leak.
+
+    A generic hit (a value assigned to a name like password or token) in a test, fixture or
+    mock file, or whose value is plainly made up, is not reported: tests are full of fake
+    credentials. A real token format (a GitHub or AWS key, say) is reported wherever it is.
+    """
     found: list[CommittedSecret] = []
     for diff_file in files:
+        in_tests = is_test_support_path(diff_file.path)
         for hunk in diff_file.hunks:
             for line in hunk.lines:
                 if line.kind is not LineKind.ADD or line.new_no is None:
                     continue
                 for hit in scan_text(line.text):
+                    if hit.generic and (in_tests or looks_made_up(line.text[hit.start : hit.end])):
+                        continue
                     found.append(
                         CommittedSecret(diff_file.path, line.new_no, hit.kind, hit.generic)
                     )

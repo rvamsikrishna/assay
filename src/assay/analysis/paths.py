@@ -200,6 +200,17 @@ def language(path: str) -> str | None:
     return _LANGUAGES.get(PurePosixPath(name).suffix)
 
 
+def is_test_support_path(path: str) -> bool:
+    """Tests and what only tests use: fixtures, mocks, stubs and test data."""
+    lowered = path.lower()
+    return is_test_path(path) or bool(
+        re.search(
+            r"(^|/)(fixtures?|__mocks__|mocks?|stubs?|testdata|test-data|test_data)/", lowered
+        )
+        or re.search(r"\.(mock|mocks|fixture|fixtures|stub)\.[a-z]+$", _name(path))
+    )
+
+
 def is_test_path(path: str) -> bool:
     lowered = path.lower()
     name = _name(path)
