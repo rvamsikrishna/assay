@@ -382,8 +382,8 @@ BIG_PR = {
 REVIEWABLE = sorted(["api.py", "config.py", *BIG_PR])
 # With this budget the rules make four groups of related files without mixing folders; with
 # the smaller one they must mix folders, so the model is asked.
-RULES_BUDGET = 3000
-MIXED_BUDGET = 1500
+RULES_BUDGET = 2500
+MIXED_BUDGET = 1250
 
 
 def _harness(tmp_path: Path, budget: int = RULES_BUDGET, **scenario: Any) -> Harness:

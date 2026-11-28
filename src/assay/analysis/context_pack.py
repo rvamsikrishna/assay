@@ -8,6 +8,8 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
+from difflib import SequenceMatcher
+from pathlib import PurePosixPath
 from typing import Any
 
 from assay.analysis.call_sites import render as render_call_sites
@@ -32,6 +34,17 @@ WHOLE_FILE_MAX_LINES = 80
 WINDOW_LINES = 10
 ENCLOSING_MAX_LINES = 80
 _SECTION_MATCH_CHARS = 60
+# An added file's diff shows each line once, with its number: the old number and the marker
+# would be the same on every line.
+NEW_FILE_NOTE = "New file: line number, then text."
+# An added file that nearly repeats one already shown (the same manifest for each environment)
+# is shown as the lines the two share, by number, and the lines that differ. One PR's three
+# near-identical sets of manifests were a fifth of its pack.
+NEAR_COPY_RATIO = 0.6
+NEAR_COPY_MIN_LINES = 20
+NEAR_COPY_LENGTH = 0.7
+# Used only when it is this much of the file written out, or less.
+NEAR_COPY_GAIN = 0.7
 
 ReadFile = Callable[[str], bytes | None]
 
@@ -118,12 +131,31 @@ def _num(value: int | None) -> str:
     return f"{value:>6}" if value is not None else " " * 6
 
 
-def render_file_diff(diff_file: DiffFile) -> str:
+def added_lines(diff_file: DiffFile) -> list[str] | None:
+    """An added file's lines, when its diff holds all of it (one hunk of added lines)."""
+    if diff_file.status is not FileStatus.ADDED or len(diff_file.hunks) != 1:
+        return None
+    hunk = diff_file.hunks[0]
+    if hunk.new_start > 1 or any(line.kind is not LineKind.ADD for line in hunk.lines):
+        return None
+    return [line.text.rstrip(chr(13)) for line in hunk.lines]
+
+
+def _header(diff_file: DiffFile) -> str:
     header = f"### {diff_file.path} ({diff_file.status.value}"
     if diff_file.status in (FileStatus.RENAMED, FileStatus.COPIED):
         header += f" from {diff_file.old_path}"
-    header += f", +{diff_file.additions} -{diff_file.deletions})"
-    lines = [header]
+    return header + f", +{diff_file.additions} -{diff_file.deletions})"
+
+
+def render_file_diff(diff_file: DiffFile) -> str:
+    lines = [_header(diff_file)]
+    whole = added_lines(diff_file)
+    if whole is not None:
+        # Every line is new: the old line number and the marker would be the same on each.
+        lines.append(NEW_FILE_NOTE)
+        lines.extend(f"{n:>6} | {text}" for n, text in enumerate(whole, start=1))
+        return "\n".join(lines)
     if not diff_file.hunks:
         lines.append("(no content changes)")
     for hunk in diff_file.hunks:
@@ -137,6 +169,50 @@ def render_file_diff(diff_file: DiffFile) -> str:
                 f"{_num(line.old_no)} {_num(line.new_no)} {marker} {line.text.rstrip(chr(13))}"
             )
     return "\n".join(lines)
+
+
+def _span(first: int, last: int) -> str:
+    return f"line {first}" if first == last else f"lines {first}-{last}"
+
+
+def near_copy_of(
+    path: str, lines: list[str], shown: list[tuple[str, list[str]]]
+) -> tuple[str, list[str]] | None:
+    """An added file already shown in full that this added file nearly repeats (the same
+    config for each environment, say): same extension, similar length, mostly the same lines."""
+    if len(lines) < NEAR_COPY_MIN_LINES:
+        return None
+    suffix = PurePosixPath(path).suffix
+    for base_path, base in shown:
+        if PurePosixPath(base_path).suffix != suffix:
+            continue
+        if not NEAR_COPY_LENGTH <= len(lines) / len(base) <= 1 / NEAR_COPY_LENGTH:
+            continue
+        matcher = SequenceMatcher(None, base, lines, autojunk=False)
+        if matcher.quick_ratio() >= NEAR_COPY_RATIO and matcher.ratio() >= NEAR_COPY_RATIO:
+            return base_path, base
+    return None
+
+
+def render_near_copy(diff_file: DiffFile, lines: list[str], base_path: str, base: list[str]) -> str:
+    """An added file as the lines it shares with `base_path` (by number in both) and the lines
+    it does not, written out. Every line of it is still accounted for, by number."""
+    out = [
+        _header(diff_file),
+        f"Nearly the same as {base_path} above: the lines it shares are named, the others "
+        "written out.",
+    ]
+    matcher = SequenceMatcher(None, base, lines, autojunk=False)
+    for tag, b1, b2, n1, n2 in matcher.get_opcodes():
+        if tag == "equal":
+            shared = _span(n1 + 1, n2).capitalize()
+            out.append(f"{shared}: the same as {_span(b1 + 1, b2)} of {base_path}.")
+            continue
+        if tag == "delete":
+            out.append(f"({_span(b1 + 1, b2).capitalize()} of {base_path}: not in this file.)")
+        # Replaced or inserted lines: written out, by their number in this file.
+        out.extend(f"{n:>6} | {lines[n - 1]}" for n in range(n1 + 1, n2 + 1))
+    return "\n".join(out)
 
 
 def _normal(text: str) -> str:
@@ -179,6 +255,8 @@ def shows_surrounding(diff_file: DiffFile) -> bool:
 
 
 def render_surrounding(diff_file: DiffFile, content: bytes) -> str | None:
+    """The code around a file's changes at head, without the lines its diff already shows;
+    None when there is nothing more to show."""
     try:
         text = content.decode("utf-8")
     except UnicodeDecodeError:
@@ -189,15 +267,30 @@ def render_surrounding(diff_file: DiffFile, content: bytes) -> str | None:
     total = len(file_lines)
     if total == 0:
         return None
+    in_diff = {
+        line.new_no for hunk in diff_file.hunks for line in hunk.lines if line.new_no is not None
+    }
     spans = [(1, total)] if total <= WHOLE_FILE_MAX_LINES else _windows(diff_file, file_lines)
     out = [f"### {diff_file.path} at head ({total} lines)"]
+    shown = 0
     for index, (start, end) in enumerate(spans):
         if index or start > 1:
             out.append("   ...")
-        out.extend(f"{n:>6} | {file_lines[n - 1].rstrip(chr(13))}" for n in range(start, end + 1))
+        number = start
+        while number <= end:
+            if number in in_diff:
+                last = number
+                while last + 1 <= end and last + 1 in in_diff:
+                    last += 1
+                out.append(f"   ({_span(number, last)}: in the diff above)")
+                number = last + 1
+                continue
+            out.append(f"{number:>6} | {file_lines[number - 1].rstrip(chr(13))}")
+            shown += 1
+            number += 1
     if spans[-1][1] < total:
         out.append("   ...")
-    return "\n".join(out)
+    return "\n".join(out) if shown else None
 
 
 def _sort_files(
@@ -300,6 +393,37 @@ class PackExtras:
     related_changes: str = ""
 
 
+def _render_diffs(
+    reviewable: list[DiffFile], skipped: dict[str, str], max_chars: int | None
+) -> tuple[list[str], list[DiffFile], int]:
+    """Each file's diff, in order, until `max_chars` (None for no limit); files over it go in
+    `skipped`. An added file that nearly repeats one shown whole is shown as the difference."""
+    diffs: list[str] = []
+    included: list[DiffFile] = []
+    shown_whole: list[tuple[str, list[str]]] = []
+    used = 0
+    for diff_file in reviewable:
+        whole = added_lines(diff_file)
+        base = near_copy_of(diff_file.path, whole, shown_whole) if whole is not None else None
+        rendered = render_file_diff(diff_file)
+        if whole is not None and base is not None:
+            copy = render_near_copy(diff_file, whole, *base)
+            # Lines that differ every few lines cost more as notes than written out.
+            if len(copy) <= NEAR_COPY_GAIN * len(rendered):
+                rendered = copy
+            else:
+                base = None
+        if max_chars is not None and used + len(rendered) > max_chars:
+            skipped[diff_file.path] = OVER_BUDGET
+            continue
+        diffs.append(rendered)
+        included.append(diff_file)
+        used += len(rendered)
+        if whole is not None and base is None:
+            shown_whole.append((diff_file.path, whole))
+    return diffs, included, used
+
+
 def build_context_pack(
     pr: PrDescription,
     files: list[DiffFile],
@@ -331,17 +455,7 @@ def build_context_pack(
         elsewhere = {f.path for f in reviewable if f.path not in group.files}
         reviewable = [group.part_of(f) for f in reviewable if f.path in group.files]
 
-    diffs: list[str] = []
-    included: list[DiffFile] = []
-    used = 0
-    for diff_file in reviewable:
-        rendered = render_file_diff(diff_file)
-        if used + len(rendered) > max_chars and group is None:
-            skipped[diff_file.path] = OVER_BUDGET
-            continue
-        diffs.append(rendered)
-        included.append(diff_file)
-        used += len(rendered)
+    diffs, included, used = _render_diffs(reviewable, skipped, max_chars if group is None else None)
 
     surrounding: list[str] = []
     for diff_file in included:
@@ -407,6 +521,7 @@ def build_context_pack(
         "<diff>",
         "Columns: old line number, new line number, marker, text.",
         "Markers: + added, - removed, space for unchanged context.",
+        f"An added file shows each line once. {NEW_FILE_NOTE}",
         *diffs,
         "</diff>",
         "<surrounding_code>",

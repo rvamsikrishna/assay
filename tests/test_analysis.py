@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from typing import ClassVar
+
 import pytest
 
 from assay.analysis.context_pack import (
@@ -255,7 +257,11 @@ class TestContextPack:
         assert '"v": 2' not in text
         assert "     2        - b = 2" in text
         assert "            2 + b = " in text
-        assert "     1 | a = 1" in text
+        # The diff shows every line of the short file, so it is not repeated as surrounding code.
+        assert "<surrounding_code>\n(none)\n</surrounding_code>" in text
+        # An added file: each line once, with its number.
+        assert "### tests/test_login.py (added, +1 -0)\nNew file: line number, then text.\n" in text
+        assert "     1 | def test(): pass" in text
 
     def test_is_deterministic(self) -> None:
         files = _diff(SAMPLE_DIFF)
@@ -292,6 +298,61 @@ class TestContextPack:
             "rename from .env\nrename to config.txt\n"
         )
         assert skip_reason(renamed_secret) == "secret-bearing path; content never sent"
+
+
+def _added(path: str, lines: list[str]) -> str:
+    body = "".join(f"+{line}\n" for line in lines)
+    return (
+        f"diff --git a/{path} b/{path}\nnew file mode 100644\n--- /dev/null\n+++ b/{path}\n"
+        f"@@ -0,0 +1,{len(lines)} @@\n{body}"
+    )
+
+
+class TestNearCopies:
+    BASE: ClassVar[list[str]] = [f"key{n}: value{n}" for n in range(1, 31)]
+
+    def _pack(self, *diffs: str) -> str:
+        pr = PrDescription("t", "b", "a", "main", "x", "o/r")
+        return build_context_pack(pr, _diff("".join(diffs)), lambda _p: None).text
+
+    def test_an_added_file_that_nearly_repeats_one_is_shown_as_the_difference(self) -> None:
+        copy = list(self.BASE)
+        copy[9] = "key10: other"
+        copy.insert(20, "extra: line")
+        text = self._pack(_added("dev.yaml", self.BASE), _added("prod.yaml", copy))
+        assert "### dev.yaml (added, +30 -0)\nNew file: line number, then text." in text
+        prod = text[text.index("### prod.yaml") : text.index("</diff>")]
+        assert prod.splitlines() == [
+            "### prod.yaml (added, +31 -0)",
+            "Nearly the same as dev.yaml above: the lines it shares are named, the others "
+            "written out.",
+            "Lines 1-9: the same as lines 1-9 of dev.yaml.",
+            "    10 | key10: other",
+            "Lines 11-20: the same as lines 11-20 of dev.yaml.",
+            "    21 | extra: line",
+            "Lines 22-31: the same as lines 21-30 of dev.yaml.",
+        ]
+
+    def test_removed_lines_are_named(self) -> None:
+        copy = self.BASE[:5] + self.BASE[8:]
+        text = self._pack(_added("a.yaml", self.BASE), _added("b.yaml", copy))
+        assert "(Lines 6-8 of a.yaml: not in this file.)" in text
+
+    def test_a_copy_that_differs_too_often_is_written_out(self) -> None:
+        # Every third line differs: as notes it would be no shorter than the file itself.
+        copy = [line if n % 3 else f"{line} changed" for n, line in enumerate(self.BASE)]
+        text = self._pack(_added("a.yaml", self.BASE), _added("b.yaml", copy))
+        assert "Nearly the same" not in text
+        assert "### b.yaml (added, +30 -0)\nNew file: line number, then text." in text
+
+    def test_other_kinds_of_file_are_not_compared(self) -> None:
+        text = self._pack(_added("a.yaml", self.BASE), _added("b.json", self.BASE))
+        assert "Nearly the same" not in text
+
+    def test_short_files_are_written_out(self) -> None:
+        short = self.BASE[:10]
+        text = self._pack(_added("a.yaml", short), _added("b.yaml", short))
+        assert "Nearly the same" not in text
 
 
 class TestSurrounding:
@@ -376,13 +437,26 @@ class TestSurrounding:
             "diff --git a/old.py b/old.py\n--- a/old.py\n+++ b/old.py\n"
             "@@ -1,1 +1,2 @@\n x = 1\n+y = 2\n"
         )
-        heads = {"new.py": b"a = 1\nb = 2\n", "old.py": b"x = 1\ny = 2\n"}
+        # old.py has a line its diff does not show, so it has surrounding code.
+        heads = {"new.py": b"a = 1\nb = 2\n", "old.py": b"x = 1\ny = 2\nz = 3\n"}
         pr = PrDescription("t", "b", "a", "main", "x", "o/r")
         pack = build_context_pack(pr, _diff(text), heads.get)
         surrounding = pack.text[pack.text.index("<surrounding_code>") :]
         # The diff of an added file already holds all of it.
         assert "### old.py at head" in surrounding
         assert "### new.py at head" not in surrounding
+
+    def test_lines_the_diff_shows_are_named_not_repeated(self) -> None:
+        content = "".join(f"l{n}\n" for n in range(1, 11)).encode()
+        out = render_surrounding(self._file(5, 2), content)
+        assert out is not None
+        numbers = [int(line.split("|")[0]) for line in out.splitlines() if "|" in line]
+        assert numbers == [1, 2, 3, 4, 7, 8, 9, 10]
+        assert "   (lines 5-6: in the diff above)" in out.splitlines()
+
+    def test_nothing_left_to_show_is_none(self) -> None:
+        content = b"l1\nl2\n"
+        assert render_surrounding(self._file(1, 2), content) is None
 
     def test_binary_or_empty_content(self) -> None:
         assert render_surrounding(self._file(1, 1), b"\xff\xfe\x00") is None
