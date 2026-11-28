@@ -8,10 +8,12 @@ import {
   POINT_LABELS,
   POINT_TONES,
   remainingLabel,
+  replyStart,
   STATUS_LABELS,
   STATUS_TONES,
   VERDICT_LABELS,
   VERDICT_TONES,
+  waitingReply,
   type Tone,
 } from "../lib/followUp";
 import { errorMessage, locationLabel } from "../lib/format";
@@ -45,8 +47,67 @@ function useAction(onChanged: () => void) {
   return { busy, error, act };
 }
 
-function ThreadCard({ thread }: { thread: PostedThreadView }) {
+/** Your reply in the thread: saved here, sent with your next post from the Review tab. */
+function ReplyBox({ thread, onChanged }: { thread: PostedThreadView; onChanged: () => void }) {
+  const waiting = waitingReply(thread);
+  const [text, setText] = useState(() => replyStart(thread));
+  const { busy, error, act } = useAction(onChanged);
+  const where = `${thread.path} line ${thread.line}`;
+  return (
+    <div className="stack fu-reply">
+      <label className="field-label" htmlFor={`fu-reply-${thread.id}`}>
+        {`Your reply on ${where}`}
+      </label>
+      <textarea
+        id={`fu-reply-${thread.id}`}
+        className="textarea"
+        rows={3}
+        value={text}
+        onChange={(e) => {
+          setText(e.target.value);
+        }}
+      />
+      <div className="row wrap">
+        <button
+          type="button"
+          className="btn btn-sm"
+          disabled={busy || !text.trim() || text.trim() === waiting?.body}
+          onClick={() => void act(() => followUpApi.saveReply(thread.id, text))}
+        >
+          Save reply
+        </button>
+        {waiting && (
+          <button
+            type="button"
+            className="btn btn-sm btn-quiet"
+            disabled={busy}
+            onClick={() =>
+              void act(() => followUpApi.saveReply(thread.id, "")).then((ok) => {
+                if (ok) setText("");
+              })
+            }
+          >
+            Discard reply
+          </button>
+        )}
+        <span className="xs muted">
+          {waiting ? "Saved. It goes out with your next post from the Review tab." : "Nothing is sent until you post."}
+        </span>
+      </div>
+      {error && <p className="error small">{error}</p>}
+    </div>
+  );
+}
+
+function ThreadCard({ thread, onChanged }: { thread: PostedThreadView; onChanged: () => void }) {
+  const { busy, error, act } = useAction(onChanged);
   const check = thread.reply_check;
+  // The reply box opens by itself once there is a conversation; otherwise on request.
+  const [replying, setReplying] = useState(false);
+  const conversation = thread.replies.length > 0 || check !== null || waitingReply(thread) !== null;
+  const canReply = thread.status !== "fixed" && !thread.settled && Boolean(thread.html_url);
+  const posted = thread.my_replies.filter((r) => r.state === "posted");
+  const settle = (value: PostedThreadView["settled"]) => () => void act(() => followUpApi.settle(thread.id, value));
   return (
     <li className={`card card-pad stack fu-thread is-${thread.status}`} data-testid={`fu-thread-${thread.id}`}>
       <div className="row wrap fu-thread-head">
@@ -78,6 +139,59 @@ function ThreadCard({ thread }: { thread: PostedThreadView }) {
           <b className="small">{VERDICT_LABELS[check.verdict]}</b>
           <Markdown text={check.reason} />
         </div>
+      )}
+      {posted.map((r) => (
+        <p key={r.id} className="xs muted">
+          You replied:{" "}
+          {r.html_url ? (
+            <a href={r.html_url} target="_blank" rel="noopener noreferrer">
+              {r.body.length > 80 ? `${r.body.slice(0, 80)}…` : r.body}
+            </a>
+          ) : (
+            r.body
+          )}
+        </p>
+      ))}
+      <div className="row wrap">
+        {thread.settled ? (
+          <button type="button" className="btn btn-sm" disabled={busy} onClick={settle(null)}>
+            Let it stand again
+          </button>
+        ) : (
+          <>
+            {thread.replies.some((r) => !r.from_you) && (
+              <button type="button" className="btn btn-sm" disabled={busy} onClick={settle("reply_accepted")}>
+                <Icon name="check" size="sm" />
+                Accept the reply
+              </button>
+            )}
+            {thread.status !== "fixed" && (
+              <button type="button" className="btn btn-sm btn-quiet" disabled={busy} onClick={settle("dropped")}>
+                Drop the comment
+              </button>
+            )}
+            {canReply && !conversation && !replying && (
+              <button
+                type="button"
+                className="btn btn-sm btn-quiet"
+                onClick={() => {
+                  setReplying(true);
+                }}
+              >
+                Reply in the thread
+              </button>
+            )}
+          </>
+        )}
+      </div>
+      {error && <p className="error small">{error}</p>}
+      {canReply && (conversation || replying) && (
+        // A new suggestion or a saved reply starts the box again from it.
+        <ReplyBox
+          key={`${check?.checked_at ?? ""}:${waitingReply(thread)?.id ?? ""}`}
+          thread={thread}
+          onChanged={onChanged}
+        />
       )}
     </li>
   );
@@ -227,7 +341,7 @@ export function FollowUpPanel({ detail, onChanged }: Props) {
       {view.comments.length > 0 && (
         <ul className="stack fu-threads" aria-label="Your posted comments">
           {view.comments.map((c) => (
-            <ThreadCard key={c.id} thread={c} />
+            <ThreadCard key={c.id} thread={c} onChanged={onChanged} />
           ))}
         </ul>
       )}

@@ -200,7 +200,7 @@ export const api = {
   previewReview: (id: number, event: ReviewEvent, body: string) =>
     request<ReviewPlanResponse>("POST", `/api/prs/${id}/review/preview`, { event, body }),
   postReview: (id: number, event: ReviewEvent, body: string, expectedPlan: string, allowDuplicates: boolean) =>
-    request<{ id: number; html_url: string }>("POST", `/api/prs/${id}/review/post`, {
+    request<PostResponse>("POST", `/api/prs/${id}/review/post`, {
       event,
       body,
       expected_plan: expectedPlan,
@@ -208,10 +208,28 @@ export const api = {
     }),
 };
 
+/** What a post sent: the review (null with only replies) and your replies. */
+export interface PostResponse {
+  id: number | null;
+  html_url: string;
+  github_review_id: number | null;
+  replies_posted: number;
+  reply_errors: string[];
+}
+
 export const followUpApi = {
   /** Re-analyse new commits if any, read the replies, and ask whether each one holds. */
   start: (prId: number) => request<{ status: unknown }>("POST", `/api/prs/${prId}/follow-up`),
   checkPoints: (prId: number, text: string) => request<{ id: number }>("POST", `/api/prs/${prId}/points`, { text }),
+  settle: (commentId: number, settled: "reply_accepted" | "dropped" | null) =>
+    request<{ settled: string | null }>("PUT", `/api/posted-comments/${commentId}/settled`, { settled }),
+  /** Your reply waiting to go out in the comment's thread; empty discards it. */
+  saveReply: (commentId: number, body: string) =>
+    request<{ reply: { id: number; body: string; state: string } | null }>(
+      "PUT",
+      `/api/posted-comments/${commentId}/reply`,
+      { body },
+    ),
 };
 
 export const chatApi = {

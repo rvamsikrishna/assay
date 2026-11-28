@@ -1196,6 +1196,7 @@ details.run-progress > summary .run-progress-meta, details.run-progress > summar
 .fu-check.is-ok { background: var(--ok-weak); }
 .fu-check.is-warn { background: var(--warn-weak); }
 .fu-check.is-info { background: var(--info-weak); }
+.fu-reply { gap: var(--sp-3); }
 .fu-points-list { margin: 0; padding: 0; list-style: none; gap: var(--sp-5); }
 .fu-point { gap: var(--sp-2); }
 .fu-points-text { white-space: pre-wrap; margin: 0; }

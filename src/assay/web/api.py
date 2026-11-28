@@ -644,6 +644,11 @@ def put_review_body(pr_id: int, body: ReviewBodyBody, session: SessionDep) -> di
 def _plan_response(plan: ReviewPlan) -> dict[str, Any]:
     return {
         "payload": plan.payload,
+        "creates_review": plan.creates_review,
+        "replies": [
+            {"reply_id": r.reply_id, "path": r.path, "line": r.line, "body": r.body}
+            for r in plan.replies
+        ],
         "fingerprint": plan.fingerprint,
         "problems": plan.problems,
         "moved_to_body": plan.moved_to_body,
@@ -685,10 +690,13 @@ def post(pr_id: int, body: PostRequestBody, services: ServicesDep) -> dict[str, 
         raise HTTPException(409, {"problems": exc.problems}) from exc
     except (GitHubError, SecretMissingError) as exc:
         raise HTTPException(502, str(exc)) from exc
+    review = posted.review
     return {
-        "id": posted.id,
+        "id": review.id if review is not None else None,
         "html_url": posted.html_url,
-        "github_review_id": posted.github_review_id,
+        "github_review_id": review.github_review_id if review is not None else None,
+        "replies_posted": posted.replies_posted,
+        "reply_errors": posted.reply_errors,
     }
 
 

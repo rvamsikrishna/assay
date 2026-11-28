@@ -1,11 +1,16 @@
 import { describe, expect, it } from "vitest";
 
-import type { FollowUpBrief } from "../types";
+import { makeThread } from "../test-fixtures";
+import type { FollowUpBrief, FollowUpView } from "../types";
 import {
   breakdown,
   followUpSummary,
   jobBusy,
+  pendingReplies,
   remainingLabel,
+  replyKey,
+  replyStart,
+  waitingReply,
 } from "./followUp";
 
 const counts = {
@@ -19,6 +24,10 @@ const counts = {
   replies_waiting: 0,
   replies_unchecked: 0,
 };
+
+function view(comments: FollowUpView["comments"]): FollowUpView {
+  return { status: null, counts, comments, points: [] };
+}
 
 describe("remainingLabel", () => {
   it("counts what is left, or says everything is done", () => {
@@ -50,5 +59,38 @@ describe("jobBusy", () => {
     expect(jobBusy("done")).toBe(false);
     expect(jobBusy("failed")).toBe(false);
     expect(jobBusy(null)).toBe(false);
+  });
+});
+
+describe("replies", () => {
+  const suggested = makeThread({
+    reply_check: {
+      verdict: "comment_stands",
+      reason: "Still there.",
+      suggested_reply: "It still reaches the query.",
+      reply_id: 9,
+      head_sha: "b",
+      checked_at: "",
+    },
+  });
+  const saved = makeThread({
+    id: 2,
+    my_replies: [
+      { id: 5, body: "Posted before.", state: "posted", html_url: "", posted_at: null },
+      { id: 6, body: "Mine.", state: "selected", html_url: "", posted_at: null },
+    ],
+  });
+
+  it("starts the box with your saved reply, else the suggestion", () => {
+    expect(replyStart(suggested)).toBe("It still reaches the query.");
+    expect(replyStart(saved)).toBe("Mine.");
+    expect(replyStart(makeThread())).toBe("");
+    expect(waitingReply(saved)?.id).toBe(6);
+    expect(waitingReply(suggested)).toBeNull();
+  });
+
+  it("counts and keys the replies waiting to go out", () => {
+    expect(pendingReplies(view([suggested, saved]))).toBe(1);
+    expect(replyKey(view([suggested, saved]))).toEqual([[2, "Mine."]]);
   });
 });

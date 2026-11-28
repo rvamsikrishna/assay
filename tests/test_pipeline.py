@@ -37,6 +37,7 @@ from assay.db.models import (
 from assay.github import posting as posting_module
 from assay.github.posting import (
     PostingBlockedError,
+    PostResult,
     find_duplicates,
     plan_review,
     post_review,
@@ -440,7 +441,7 @@ class TestDrafts:
 
 def _post(
     h: Harness, pr_id: int, event: ReviewEvent, body: str, *, allow_duplicates: bool = False
-) -> PostedReview:
+) -> PostResult:
     """Post what a fresh preview shows, as the UI does."""
     fingerprint = plan_review(h.services, pr_id, event, body).fingerprint
     return post_review(
@@ -507,8 +508,10 @@ class TestPosting:
         assert posts[0].body == payload
         assert all(r.token == READ_TOKEN for r in h.github.requests if r.method == "GET")
 
+        assert posted.review is not None
+        assert (posted.replies_posted, posted.reply_errors) == (0, [])
         with h.sessions() as session:
-            review = session.get(PostedReview, posted.id)
+            review = session.get(PostedReview, posted.review.id)
             assert review is not None
             assert review.event is ReviewEvent.REQUEST_CHANGES
             comments = list(session.scalars(select(PostedComment)))

@@ -3,7 +3,9 @@ import type {
   FollowUpBrief,
   FollowUpCounts,
   FollowUpJobStatus,
+  FollowUpView,
   PointVerdict,
+  PostedThreadView,
   ReplyVerdict,
 } from "../types";
 
@@ -84,4 +86,27 @@ export function breakdown(counts: FollowUpCounts): string {
     .filter((status) => counts[status] > 0)
     .map((status) => `${counts[status]} ${STATUS_LABELS[status]}`)
     .join(" · ");
+}
+
+/** Your reply waiting to go out in this thread, if any. */
+export function waitingReply(thread: PostedThreadView): PostedThreadView["my_replies"][number] | null {
+  return thread.my_replies.find((r) => r.state === "selected") ?? null;
+}
+
+/** What the reply box starts with: your saved reply, else the model's suggestion. */
+export function replyStart(thread: PostedThreadView): string {
+  return waitingReply(thread)?.body ?? thread.reply_check?.suggested_reply ?? "";
+}
+
+/** Replies waiting to go out with the next post, across the PR. */
+export function pendingReplies(view: FollowUpView): number {
+  return view.comments.filter((c) => waitingReply(c) !== null).length;
+}
+
+/** What a preview depends on from the follow-up: the replies waiting to go out. */
+export function replyKey(view: FollowUpView): [number, string][] {
+  return view.comments.flatMap((c) => {
+    const waiting = waitingReply(c);
+    return waiting ? [[c.id, waiting.body] as [number, string]] : [];
+  });
 }

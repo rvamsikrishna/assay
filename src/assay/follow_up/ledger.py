@@ -42,6 +42,7 @@ CHANGED: Final = "changed"
 WAITING: Final = "waiting"
 SETTLED: Final = "settled"
 DONE: Final = (FIXED, SETTLED)
+SETTLE_CHOICES: Final = ("reply_accepted", "dropped")
 
 
 @dataclass

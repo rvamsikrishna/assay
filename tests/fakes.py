@@ -266,6 +266,9 @@ class FakeGitHub:
             return self._page(request, pull.reviews)
         if rest == "/reviews" and request.method == "POST":
             return self._create_review(pull, body)
+        reply_to = re.fullmatch(r"/comments/(\d+)/replies", rest)
+        if reply_to and request.method == "POST":
+            return self._reply(pull, int(reply_to[1]), body)
         review_comments = re.fullmatch(r"/reviews/(\d+)/comments", rest)
         if review_comments and request.method == "GET":
             review_id = int(review_comments[1])
@@ -280,6 +283,25 @@ class FakeGitHub:
             ]
             return self._page(request, items)
         return httpx2.Response(404, json={"message": "Not Found"})
+
+    def _reply(self, pull: FakePull, root_id: int, body: dict[str, Any]) -> httpx2.Response:
+        """A reply in a review thread; GitHub points every reply at the thread's first comment."""
+        root = next((c for c in pull.comments if c["id"] == root_id), None)
+        if root is None:
+            return httpx2.Response(404, json={"message": "Not Found"})
+        comment_id = self.next_comment_id
+        self.next_comment_id += 1
+        reply: dict[str, Any] = {
+            **{k: root[k] for k in ("path", "line", "side", "commit_id") if k in root},
+            "id": comment_id,
+            "in_reply_to_id": root_id,
+            "pull_request_review_id": None,
+            "user": {"login": self.login},
+            "body": body["body"],
+            "html_url": f"{pull.to_json()['html_url']}#discussion_r{comment_id}",
+        }
+        pull.comments.append(reply)
+        return httpx2.Response(201, json=reply)
 
     def _create_review(self, pull: FakePull, body: dict[str, Any]) -> httpx2.Response:
         if body.get("commit_id") != pull.head_sha:

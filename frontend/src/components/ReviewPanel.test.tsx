@@ -3,11 +3,13 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 
 import { ApiError, api } from "../api";
-import { makeDetail, makeDraft } from "../test-fixtures";
+import { makeDetail, makeDraft, makeThread } from "../test-fixtures";
 import type { ReviewPlanResponse } from "../types";
 import { ReviewPanel } from "./ReviewPanel";
 
 const plan: ReviewPlanResponse = {
+  creates_review: true,
+  replies: [],
   payload: {
     commit_id: "a".repeat(40),
     event: "COMMENT",
@@ -19,6 +21,10 @@ const plan: ReviewPlanResponse = {
   duplicates: [],
   fingerprint: "f".repeat(64),
 };
+
+function posted(url: string, replyErrors: string[] = []) {
+  return { id: 1, html_url: url, github_review_id: 1, replies_posted: 0, reply_errors: replyErrors };
+}
 
 describe("ReviewPanel", () => {
   it("lists outdated drafts apart, with why, and only lets you discard them", async () => {
@@ -119,7 +125,7 @@ describe("ReviewPanel", () => {
   it("cannot post before a preview, and posts exactly what was previewed", async () => {
     const user = userEvent.setup();
     const previewSpy = vi.spyOn(api, "previewReview").mockResolvedValue(plan);
-    const postSpy = vi.spyOn(api, "postReview").mockResolvedValue({ id: 1, html_url: "https://github.com/x" });
+    const postSpy = vi.spyOn(api, "postReview").mockResolvedValue(posted("https://github.com/x"));
     const onChanged = vi.fn();
     render(<ReviewPanel detail={makeDetail({ drafts: [makeDraft({ state: "selected" })] })} onChanged={onChanged} />);
 
@@ -167,7 +173,7 @@ describe("ReviewPanel", () => {
       ...plan,
       duplicates: [{ draft_id: 10, thread_author: "bob", thread_url: "", similarity: 0.8 }],
     });
-    const postSpy = vi.spyOn(api, "postReview").mockResolvedValue({ id: 1, html_url: "" });
+    const postSpy = vi.spyOn(api, "postReview").mockResolvedValue(posted(""));
     render(<ReviewPanel detail={makeDetail()} onChanged={vi.fn()} />);
     await user.click(screen.getByRole("button", { name: "Preview what will be sent" }));
     expect(await screen.findByText(/resembles a comment by bob/)).toBeInTheDocument();
@@ -265,4 +271,54 @@ describe("ReviewPanel", () => {
     render(<ReviewPanel detail={makeDetail()} onChanged={vi.fn()} />);
     expect(screen.queryByRole("button", { name: /shortlist/i })).toBeNull();
   });
+});
+
+describe("ReviewPanel with the follow-up", () => {
+  const waiting = makeThread({
+    id: 7,
+    my_replies: [{ id: 3, body: "Still unchecked.", state: "selected", html_url: "", posted_at: null }],
+  });
+  const followUp = {
+    status: null,
+    counts: null,
+    comments: [waiting],
+    points: [],
+  };
+
+  it("sends your replies alone, without a review", async () => {
+    const user = userEvent.setup();
+    const replyPlan: ReviewPlanResponse = {
+      ...plan,
+      creates_review: false,
+      replies: [{ reply_id: 3, path: "api.py", line: 6, body: "Still unchecked." }],
+      payload: { ...plan.payload, body: "", comments: [] },
+    };
+    vi.spyOn(api, "previewReview").mockResolvedValue(replyPlan);
+    const postSpy = vi.spyOn(api, "postReview").mockResolvedValue({ ...posted("https://github.com/r"), id: null });
+    render(<ReviewPanel detail={makeDetail({ follow_up: followUp })} onChanged={vi.fn()} />);
+    expect(screen.getByText(/1 reply/)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Preview what will be sent" }));
+    const sheet = await screen.findByTestId("preview");
+    expect(sheet).toHaveTextContent("Only your replies in earlier threads: no review is created.");
+    expect(within(sheet).getByTestId("preview-reply-3")).toHaveTextContent("Still unchecked.");
+    await user.click(within(sheet).getByRole("button", { name: "Post replies" }));
+    expect(postSpy).toHaveBeenCalled();
+    expect(await screen.findByRole("status")).toHaveTextContent("Posted.");
+  });
+
+  it("says when a reply did not go out", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api, "previewReview").mockResolvedValue({
+      ...plan,
+      replies: [{ reply_id: 3, path: "api.py", line: 6, body: "Still unchecked." }],
+    });
+    vi.spyOn(api, "postReview").mockResolvedValue(posted("https://github.com/r", ["reply on api.py line 6: 404"]));
+    render(<ReviewPanel detail={makeDetail({ follow_up: followUp })} onChanged={vi.fn()} />);
+    await user.click(screen.getByRole("button", { name: "Preview what will be sent" }));
+    const sheet = await screen.findByTestId("preview");
+    expect(sheet).toHaveTextContent("then your reply in earlier threads");
+    await user.click(within(sheet).getByRole("button", { name: "Post review" }));
+    expect(await screen.findByText(/Not every reply went out: reply on api.py line 6: 404/)).toBeInTheDocument();
+  });
+
 });

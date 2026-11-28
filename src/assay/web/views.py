@@ -283,6 +283,17 @@ def comment_state_view(state: CommentState) -> dict[str, Any]:
         "reply_waiting": state.reply_waiting,
         "reply_unchecked": state.reply_unchecked,
         "reply_check": comment.reply_check,
+        "my_replies": [
+            {
+                "id": r.id,
+                "body": r.body,
+                "state": r.state,
+                "html_url": r.html_url,
+                "posted_at": _time(r.posted_at),
+            }
+            for r in comment.replies_drafted
+            if r.state != "discarded"
+        ],
     }
 
 

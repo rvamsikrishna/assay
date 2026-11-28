@@ -94,13 +94,46 @@ describe("FollowUpPanel", () => {
     expect(screen.getByRole("status")).toHaveTextContent("Analysing the new commits first…");
   });
 
-  it("shows the thread and the model's reading", () => {
+  it("shows the thread, the model's reading, and lets you settle or answer", async () => {
+    const user = userEvent.setup();
+    const settle = vi.spyOn(followUpApi, "settle").mockResolvedValue({ settled: "reply_accepted" });
+    const save = vi.spyOn(followUpApi, "saveReply").mockResolvedValue({ reply: null });
     render(<FollowUpPanel detail={withFollowUp({ counts, comments: [answered] })} onChanged={vi.fn()} />);
     const card = screen.getByTestId("fu-thread-7");
     expect(within(card).getByText("still open")).toBeInTheDocument();
     expect(within(card).getByText("reply waiting")).toBeInTheDocument();
     expect(within(card).getByText("The value is validated upstream.")).toBeInTheDocument();
     expect(within(card).getByTestId("reply-check")).toHaveTextContent("Your comment stands");
+    const box = within(card).getByLabelText("Your reply on api.py line 6");
+    expect(box).toHaveValue("I can't find that check; the value reaches the query as is.");
+    await user.click(within(card).getByRole("button", { name: "Save reply" }));
+    expect(save).toHaveBeenCalledWith(7, "I can't find that check; the value reaches the query as is.");
+    await user.click(within(card).getByRole("button", { name: "Accept the reply" }));
+    expect(settle).toHaveBeenCalledWith(7, "reply_accepted");
+  });
+
+  it("a settled comment can stand again, and a saved reply can be discarded", async () => {
+    const user = userEvent.setup();
+    const settle = vi.spyOn(followUpApi, "settle").mockResolvedValue({ settled: null });
+    const save = vi.spyOn(followUpApi, "saveReply").mockResolvedValue({ reply: null });
+    const settled = makeThread({ id: 8, status: "settled", settled: "dropped", reason: "you dropped it" });
+    const saved = makeThread({
+      id: 9,
+      line: 11,
+      my_replies: [{ id: 3, body: "Thanks.", state: "selected", html_url: "", posted_at: null }],
+    });
+    render(
+      <FollowUpPanel detail={withFollowUp({ counts, comments: [settled, saved] })} onChanged={vi.fn()} />,
+    );
+    const first = screen.getByTestId("fu-thread-8");
+    expect(within(first).queryByLabelText(/Your reply on/)).toBeNull();
+    await user.click(within(first).getByRole("button", { name: "Let it stand again" }));
+    expect(settle).toHaveBeenCalledWith(8, null);
+    const second = screen.getByTestId("fu-thread-9");
+    expect(within(second).getByLabelText("Your reply on api.py line 11")).toHaveValue("Thanks.");
+    expect(within(second).getByText(/goes out with your next post/)).toBeInTheDocument();
+    await user.click(within(second).getByRole("button", { name: "Discard reply" }));
+    expect(save).toHaveBeenCalledWith(9, "");
   });
 
   it("lists checked points with their results", () => {
@@ -143,6 +176,15 @@ describe("FollowUpPanel", () => {
     expect(within(done).getByText("does not hold")).toBeInTheDocument();
     expect(within(done).getByText(/Added as a finding/)).toBeInTheDocument();
     expect(screen.getByTestId("points-1")).toHaveTextContent("Could not check: the answer did not match the schema");
+  });
+
+  it("opens a reply box on request when nobody has answered", async () => {
+    const user = userEvent.setup();
+    render(<FollowUpPanel detail={withFollowUp({ counts, comments: [makeThread({ id: 4 })] })} onChanged={vi.fn()} />);
+    const card = screen.getByTestId("fu-thread-4");
+    expect(within(card).queryByLabelText(/Your reply on/)).toBeNull();
+    await user.click(within(card).getByRole("button", { name: "Reply in the thread" }));
+    expect(within(card).getByLabelText("Your reply on api.py line 6")).toHaveValue("");
   });
 
   it("shows an error from the server", async () => {

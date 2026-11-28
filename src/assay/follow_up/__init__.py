@@ -9,5 +9,5 @@
 - `asking`: one tool-using question with a JSON answer, shared by the two above;
 - `sources`: which findings came from your points, for tracking to carry them forward.
 
-Nothing here posts.
+Nothing here posts. Replies you write go out with your next post (github.posting).
 """

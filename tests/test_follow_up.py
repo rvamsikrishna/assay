@@ -10,6 +10,7 @@ from sqlalchemy import select
 from assay.db.engine import session_scope
 from assay.db.models import (
     AnalysisRun,
+    CommentReply,
     ConfidenceTier,
     DraftComment,
     DraftState,
@@ -192,6 +193,29 @@ class TestStatus:
         assert numbers["fixed"] == 1
         assert numbers["remaining"] == numbers["posted"] - 1
 
+    def test_settled_counts_as_done(self, h: Harness) -> None:
+        pr_id, comments = _posted(h)
+        client = _client(h)
+        response = client.put(
+            f"/api/posted-comments/{comments[5].id}/settled", json={"settled": "reply_accepted"}
+        )
+        assert response.json() == {"settled": "reply_accepted"}
+        states = _states(h, pr_id)
+        assert states[5].status == ledger.SETTLED
+        assert states[5].reason == "you accepted the author's reply"
+        client.put(f"/api/posted-comments/{comments[5].id}/settled", json={"settled": None})
+        assert _states(h, pr_id)[5].status == ledger.WAITING
+
+    def test_settle_checks_its_input(self, h: Harness) -> None:
+        _pr_id, comments = _posted(h)
+        client = _client(h)
+        bad = client.put(
+            f"/api/posted-comments/{comments[5].id}/settled", json={"settled": "maybe"}
+        )
+        assert bad.status_code == 422
+        missing = client.put("/api/posted-comments/999/settled", json={"settled": None})
+        assert missing.status_code == 404
+
     def test_no_posted_comments(self, h: Harness) -> None:
         pr_id, _run_id = _analyse(h)
         assert _states(h, pr_id) == {}
@@ -248,6 +272,7 @@ class TestReplies:
         assert thread["reply_waiting"] is True
         assert thread["replies"][0]["author"] == "alice"
         assert thread["replies"][0]["from_you"] is False
+        assert thread["my_replies"] == []
         brief = detail["pr"]["follow_up"]
         assert brief["replies_waiting"] == 1
         assert brief["remaining"] == brief["posted"]
@@ -507,3 +532,98 @@ class TestFollowUp:
             jobs = list(session.scalars(select(Job).where(Job.type == FOLLOW_UP_JOB)))
         assert len(jobs) == 1
         assert client.post("/api/prs/999/follow-up").status_code == 404
+
+
+# --- step 5: your replies go out with your next post ----------------------------------------
+
+
+class TestReplyPosting:
+    def test_a_reply_alone_posts_no_review(self, h: Harness) -> None:
+        pr_id, comments = _posted(h)
+        client = _client(h)
+        saved = client.put(
+            f"/api/posted-comments/{comments[6].id}/reply", json={"body": "  Still unchecked.  "}
+        )
+        assert saved.json()["reply"]["body"] == "Still unchecked."
+        # Saving again changes the same reply.
+        client.put(f"/api/posted-comments/{comments[6].id}/reply", json={"body": "Still open."})
+        preview = client.post(
+            f"/api/prs/{pr_id}/review/preview", json={"event": "COMMENT", "body": ""}
+        ).json()
+        assert preview["problems"] == []
+        assert preview["creates_review"] is False
+        assert [r["body"] for r in preview["replies"]] == ["Still open."]
+        reviews_before = len(h.pull.reviews)
+        posted = client.post(
+            f"/api/prs/{pr_id}/review/post",
+            json={"event": "COMMENT", "body": "", "expected_plan": preview["fingerprint"]},
+        ).json()
+        assert posted["replies_posted"] == 1
+        assert posted["id"] is None
+        assert posted["reply_errors"] == []
+        assert len(h.pull.reviews) == reviews_before
+        write = h.github.writes()[-1]
+        assert write.path.endswith(f"/comments/{comments[6].github_comment_id}/replies")
+        assert write.body == {"body": "Still open."}
+        with h.sessions() as session:
+            reply = session.scalar(select(CommentReply))
+            assert reply is not None
+            assert reply.state == "posted"
+            assert reply.github_comment_id is not None
+            assert reply.posted_at is not None
+
+    def test_replies_go_with_a_review(self, h: Harness) -> None:
+        pr_id, comments = _posted(h)
+        client = _client(h)
+        client.put(f"/api/posted-comments/{comments[5].id}/reply", json={"body": "Thanks."})
+        result = _post_selected(h, pr_id, ReviewEvent.APPROVE)
+        assert result.review is not None
+        assert result.review.event is ReviewEvent.APPROVE
+        assert result.replies_posted == 1
+
+    def test_changing_a_reply_after_the_preview_blocks_the_post(self, h: Harness) -> None:
+        pr_id, comments = _posted(h)
+        client = _client(h)
+        url = f"/api/posted-comments/{comments[6].id}/reply"
+        client.put(url, json={"body": "One."})
+        preview = client.post(
+            f"/api/prs/{pr_id}/review/preview", json={"event": "COMMENT", "body": ""}
+        ).json()
+        client.put(url, json={"body": "Two."})
+        blocked = client.post(
+            f"/api/prs/{pr_id}/review/post",
+            json={"event": "COMMENT", "body": "", "expected_plan": preview["fingerprint"]},
+        )
+        assert blocked.status_code == 409
+
+    def test_an_empty_reply_discards_it(self, h: Harness) -> None:
+        pr_id, comments = _posted(h)
+        client = _client(h)
+        url = f"/api/posted-comments/{comments[6].id}/reply"
+        client.put(url, json={"body": "One."})
+        assert client.put(url, json={"body": "  "}).json() == {"reply": None}
+        plan = plan_review(h.services, pr_id, ReviewEvent.COMMENT, "", check_remote=False)
+        assert plan.replies == []
+        assert "Nothing to post" in plan.problems[0]
+        assert client.put("/api/posted-comments/999/reply", json={"body": "x"}).status_code == 404
+
+    def test_a_reply_to_a_comment_without_its_github_id_cannot_go(self, h: Harness) -> None:
+        pr_id, comments = _posted(h)
+        with session_scope(h.sessions) as session:
+            comment = session.get(PostedComment, comments[6].id)
+            assert comment is not None
+            comment.github_comment_id = None
+            session.add(CommentReply(posted_comment_id=comment.id, body="Hm."))
+        plan = plan_review(h.services, pr_id, ReviewEvent.COMMENT, "x", check_remote=False)
+        assert plan.replies == []
+        assert any("GitHub id is not known" in p for p in plan.problems)
+
+    def test_a_reply_github_refuses_is_reported(self, h: Harness) -> None:
+        pr_id, comments = _posted(h)
+        with session_scope(h.sessions) as session:
+            session.add(CommentReply(posted_comment_id=comments[6].id, body="Hm."))
+        h.pull.comments = [c for c in h.pull.comments if c["id"] != comments[6].github_comment_id]
+        result = _post_selected(h, pr_id)
+        assert result.replies_posted == 0
+        assert len(result.reply_errors) == 1
+        assert "reply on api.py line 6" in result.reply_errors[0]

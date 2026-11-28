@@ -196,6 +196,7 @@ export function makeThread(overrides: Partial<PostedThreadView> = {}): PostedThr
     reply_waiting: false,
     reply_unchecked: false,
     reply_check: null,
+    my_replies: [],
     ...overrides,
   };
 }

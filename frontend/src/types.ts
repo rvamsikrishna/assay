@@ -206,6 +206,8 @@ export interface PostedThreadView {
     head_sha: string;
     checked_at: string;
   } | null;
+  /** Your answers in the thread: one waiting to go out (selected) and the ones posted. */
+  my_replies: { id: number; body: string; state: "selected" | "posted"; html_url: string; posted_at: string | null }[];
 }
 
 export type PointVerdict = "holds" | "does_not_hold" | "unclear";
@@ -1147,6 +1149,10 @@ export interface ChatView {
 }
 
 export interface ReviewPlanResponse {
+  /** False when only your replies would be sent: no review is created. */
+  creates_review: boolean;
+  /** Your replies in earlier threads, sent in the same post. */
+  replies: { reply_id: number; path: string; line: number; body: string }[];
   payload: {
     commit_id: string;
     event: ReviewEvent;

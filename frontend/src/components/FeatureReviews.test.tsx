@@ -13,6 +13,8 @@ function preview(prId: number, label: string, event: ReviewEvent, overrides: Par
     label,
     problems: [],
     plan: {
+      creates_review: true,
+      replies: [],
       payload: {
         commit_id: "abcdef1234567890",
         event,

@@ -5,6 +5,10 @@ One call to GitHub's create-review endpoint, after these checks:
 - every comment is anchored inside the diff (others move into the review body);
 - no draft repeats a comment already on the PR;
 - the user has no pending review on the PR, which GitHub would reject.
+
+Your replies in the threads of comments you posted earlier (assay.follow_up) go out in the
+same post, one call each, since a review cannot carry them. They are part of what the preview
+shows and of its fingerprint. With only replies to send, no review is created.
 """
 
 from __future__ import annotations
@@ -19,11 +23,13 @@ from typing import Any
 from urllib.parse import quote
 
 from sqlalchemy import func, select
+from sqlalchemy.orm import Session
 
 from assay import secrets
 from assay.db.engine import session_scope
 from assay.db.models import (
     AnalysisRun,
+    CommentReply,
     DraftComment,
     DraftState,
     MyStatus,
@@ -37,6 +43,7 @@ from assay.db.models import (
     Severity,
     Side,
 )
+from assay.db.types import utcnow
 from assay.git.diff_parse import DiffFile, DiffSide
 from assay.github.reader import GitHubReader, ReviewComment
 from assay.github.rest import GitHubError, GitHubRest
@@ -90,6 +97,20 @@ class PlannedComment:
 
 
 @dataclass
+class PlannedReply:
+    """Your reply in the thread of a comment you posted before."""
+
+    reply_id: int
+    in_reply_to: int
+    path: str
+    line: int
+    body: str
+
+    def to_payload(self) -> dict[str, Any]:
+        return {"in_reply_to": self.in_reply_to, "body": self.body}
+
+
+@dataclass
 class Duplicate:
     draft_id: int
     thread_author: str
@@ -105,6 +126,7 @@ class ReviewPlan:
     event: ReviewEvent
     body: str
     comments: list[PlannedComment] = field(default_factory=list)
+    replies: list[PlannedReply] = field(default_factory=list)
     moved_to_body: list[int] = field(default_factory=list)
     duplicates: list[Duplicate] = field(default_factory=list)
     problems: list[str] = field(default_factory=list)
@@ -113,12 +135,20 @@ class ReviewPlan:
     @property
     def fingerprint(self) -> str:
         """Identity of what would be sent. Posting requires the one the user previewed."""
-        material = {
+        material: dict[str, Any] = {
             "payload": self.payload,
             "snapshot": self.snapshot_id,
             "reviews_posted": self.reviews_posted,
         }
+        # Only when there are replies, so a fingerprint without them stays as it was.
+        if self.replies:
+            material["replies"] = [[r.reply_id, *r.to_payload().values()] for r in self.replies]
         return hashlib.sha256(json.dumps(material, sort_keys=True).encode()).hexdigest()
+
+    @property
+    def creates_review(self) -> bool:
+        """Whether a review is posted: not when there are only replies to send."""
+        return bool(self.comments or self.body or self.event is not ReviewEvent.COMMENT)
 
     @property
     def payload(self) -> dict[str, Any]:
@@ -282,6 +312,7 @@ def plan_review(
         author = pr.author
         base_ref = pr.base_ref
         stale_threads = list(session.scalars(select(PrThread).where(PrThread.pr_id == pr_id)))
+        replies = _selected_replies(session, pr_id)
         reviews_posted = int(
             session.scalar(
                 select(func.count()).select_from(PostedReview).where(PostedReview.pr_id == pr_id)
@@ -292,21 +323,53 @@ def plan_review(
     plan = ReviewPlan(pr_id, snapshot.id, snapshot.head_sha, event, body.strip())
     plan.reviews_posted = reviews_posted
     _place_drafts(plan, drafts, files)
+    plan.replies, unplaced = replies
+    plan.problems.extend(unplaced)
 
-    if not plan.comments and not plan.body and event is not ReviewEvent.APPROVE:
-        plan.problems.append("Nothing to post: select at least one comment or write a summary.")
     if (
-        event in (ReviewEvent.COMMENT, ReviewEvent.REQUEST_CHANGES)
+        not plan.comments
         and not plan.body
-        and not plan.comments
+        and not plan.replies
+        and event is not ReviewEvent.APPROVE
     ):
-        plan.problems.append("A Comment or Request changes review needs a summary or comments.")
+        plan.problems.append("Nothing to post: select at least one comment or write a summary.")
+    elif event is ReviewEvent.REQUEST_CHANGES and not plan.body and not plan.comments:
+        plan.problems.append("A Request changes review needs a summary or comments.")
 
     threads: list[ReviewComment] | list[PrThread] = stale_threads
     if check_remote:
         threads = _check_remote(services, ref, plan, base_ref=base_ref, author=author)
     plan.duplicates = find_duplicates(drafts, threads)
     return plan
+
+
+def _selected_replies(session: Session, pr_id: int) -> tuple[list[PlannedReply], list[str]]:
+    """Your replies waiting to go out, and why any of them cannot."""
+    rows = session.scalars(
+        select(CommentReply)
+        .join(PostedComment, CommentReply.posted_comment_id == PostedComment.id)
+        .join(PostedReview, PostedComment.posted_review_id == PostedReview.id)
+        .where(PostedReview.pr_id == pr_id, CommentReply.state == "selected")
+        .order_by(CommentReply.id)
+    )
+    planned: list[PlannedReply] = []
+    problems: list[str] = []
+    for reply in rows:
+        comment = session.get(PostedComment, reply.posted_comment_id)
+        if comment is None or not reply.body.strip():
+            continue
+        if comment.github_comment_id is None:
+            problems.append(
+                f"Your reply on {comment.path} line {comment.line} cannot be sent: the comment's "
+                "GitHub id is not known. Reply on GitHub instead."
+            )
+            continue
+        planned.append(
+            PlannedReply(
+                reply.id, comment.github_comment_id, comment.path, comment.line, reply.body.strip()
+            )
+        )
+    return planned, problems
 
 
 def _place_drafts(plan: ReviewPlan, drafts: list[DraftComment], files: dict[str, DiffFile]) -> None:
@@ -390,6 +453,17 @@ class ReviewResult:
     error: str | None = None
 
 
+@dataclass
+class PostResult:
+    """What one post sent: the review, unless there were only replies, and the replies."""
+
+    review: PostedReview | None
+    html_url: str
+    replies_posted: int = 0
+    # Replies GitHub refused, with why; the rest of the post went out.
+    reply_errors: list[str] = field(default_factory=list)
+
+
 def _blockers(plan: ReviewPlan, request: ReviewRequest) -> list[str]:
     problems = list(plan.problems)
     if plan.fingerprint != request.expected_fingerprint:
@@ -435,7 +509,8 @@ def post_reviews(services: Services, requests: list[ReviewRequest]) -> list[Revi
         except (GitHubError, secrets.SecretMissingError) as exc:
             results.append(ReviewResult(request.pr_id, error=str(exc)))
         else:
-            results.append(ReviewResult(request.pr_id, html_url=posted.html_url))
+            error = "; ".join(posted.reply_errors) or None
+            results.append(ReviewResult(request.pr_id, html_url=posted.html_url, error=error))
     return results
 
 
@@ -447,7 +522,7 @@ def post_review(
     *,
     expected_fingerprint: str,
     allow_duplicates: bool = False,
-) -> PostedReview:
+) -> PostResult:
     lock = _post_lock(pr_id)
     if not lock.acquire(blocking=False):
         raise PostingBlockedError(["A review for this PR is already being posted."])
@@ -467,7 +542,7 @@ def _post_locked(
     expected_fingerprint: str,
     *,
     allow_duplicates: bool,
-) -> PostedReview:
+) -> PostResult:
     plan = plan_review(services, pr_id, event, body)
     problems = _blockers(
         plan, ReviewRequest(pr_id, "", event, body, expected_fingerprint, allow_duplicates)
@@ -481,6 +556,49 @@ def _post_locked(
             raise PostingBlockedError(["pull request not found"])
         ref = PrRef(pr.repo.owner, pr.repo.name, pr.number)
 
+    review: PostedReview | None = None
+    if plan.creates_review:
+        review = _send_review(services, ref, plan, event)
+    sent, errors = _send_replies(services, ref, plan.replies)
+    services.events.bump()
+    url = review.html_url if review is not None else next((u for _i, u in sent.values()), "")
+    return PostResult(review, url, len(sent), errors)
+
+
+def _send_replies(
+    services: Services, ref: PrRef, replies: list[PlannedReply]
+) -> tuple[dict[int, tuple[int, str]], list[str]]:
+    """Post each reply in its thread; record the ones GitHub took. Returns them by reply id
+    ((comment id, url)) and the errors for the others."""
+    sent: dict[int, tuple[int, str]] = {}
+    errors: list[str] = []
+    if not replies:
+        return sent, errors
+    with services.github_writer(ref.owner) as writer:
+        for reply in replies:
+            path = (
+                f"/repos/{ref.owner}/{ref.repo}/pulls/{ref.number}/comments/"
+                f"{reply.in_reply_to}/replies"
+            )
+            try:
+                response = writer.request("POST", path, json={"body": reply.body}).json()
+            except GitHubError as exc:
+                errors.append(f"reply on {reply.path} line {reply.line}: {exc}")
+                continue
+            sent[reply.reply_id] = (int(response["id"]), str(response.get("html_url", "")))
+    with session_scope(services.sessions) as session:
+        for reply_id, (github_id, url) in sent.items():
+            row = session.get(CommentReply, reply_id)
+            if row is not None:
+                row.state, row.github_comment_id, row.html_url = "posted", github_id, url
+                row.posted_at = utcnow()
+    return sent, errors
+
+
+def _send_review(
+    services: Services, ref: PrRef, plan: ReviewPlan, event: ReviewEvent
+) -> PostedReview:
+    pr_id = plan.pr_id
     with services.github_writer(ref.owner) as writer:
         response = writer.request(
             "POST", f"/repos/{ref.owner}/{ref.repo}/pulls/{ref.number}/reviews", json=plan.payload
@@ -548,5 +666,4 @@ def _post_locked(
             pr.last_reviewed_sha = plan.commit_id
             pr.review_body = ""
         session.flush()
-    services.events.bump()
     return posted

@@ -1,6 +1,7 @@
 import { useState } from "react";
 
 import { ApiError, api } from "../api";
+import { pendingReplies, replyKey } from "../lib/followUp";
 import { errorMessage, EVENT_VERDICT, locationLabel, REVIEW_EVENTS } from "../lib/format";
 import type { Draft, PostedCommentView, PrDetail, ReviewEvent, ReviewPlanResponse } from "../types";
 import { SeverityBadge, VerdictBadge } from "./Badges";
@@ -226,6 +227,7 @@ export function ReviewPanel({ detail, onChanged }: Props) {
     event,
     body,
     detail.drafts.map((d) => [d.id, d.state, d.body, d.suggestion_code]),
+    replyKey(detail.follow_up),
   ]);
   const plan = preview?.key === previewKey ? preview.plan : null;
 
@@ -281,6 +283,7 @@ export function ReviewPanel({ detail, onChanged }: Props) {
       if (plan === null) return;
       // The server refuses unless what it would send still matches this preview.
       const result = await api.postReview(prId, event, body, plan.fingerprint, plan.duplicates.length > 0);
+      if (result.reply_errors.length > 0) setError(`Not every reply went out: ${result.reply_errors.join("; ")}`);
       setPosted(result.html_url);
       setPreview(null);
       setEditedBody(null);
@@ -290,6 +293,7 @@ export function ReviewPanel({ detail, onChanged }: Props) {
 
   const blocked = plan !== null && plan.problems.length > 0;
   const inlineCount = drafts.filter((d) => d.state === "selected" && d.start_line !== null).length;
+  const replyCount = pendingReplies(detail.follow_up);
 
   const removeMine = (draftId: number): Promise<void> =>
     run(async () => {
@@ -317,7 +321,13 @@ export function ReviewPanel({ detail, onChanged }: Props) {
             <Icon name="send" size="lg" />
             <div className="stack">
               <h2 id="preview-title">This is exactly what will be sent</h2>
-              <span className="small">One review, posted in a single request. Nothing has been sent yet.</span>
+              <span className="small">
+                {plan.creates_review
+                  ? plan.replies.length > 0
+                    ? `One review in a single request, then your ${plan.replies.length === 1 ? "reply" : `${plan.replies.length} replies`} in earlier threads. Nothing has been sent yet.`
+                    : "One review, posted in a single request. Nothing has been sent yet."
+                  : "Only your replies in earlier threads: no review is created. Nothing has been sent yet."}
+              </span>
             </div>
           </div>
           <dl className="preview-facts">
@@ -348,6 +358,14 @@ export function ReviewPanel({ detail, onChanged }: Props) {
                 {plan.payload.comments.length} inline comment{plan.payload.comments.length === 1 ? "" : "s"}
               </dd>
             </div>
+            {plan.replies.length > 0 && (
+              <div>
+                <dt className="label">Replies</dt>
+                <dd className="small">
+                  {plan.replies.length} repl{plan.replies.length === 1 ? "y" : "ies"} in earlier threads
+                </dd>
+              </div>
+            )}
           </dl>
           <div className="stack preview-body">
             {plan.problems.length > 0 && (
@@ -392,6 +410,22 @@ export function ReviewPanel({ detail, onChanged }: Props) {
                   </div>
                   <div className="preview-comment-body">
                     <Markdown text={c.body} />
+                  </div>
+                </div>
+              </div>
+            ))}
+            {plan.replies.map((r, i) => (
+              <div key={r.reply_id} className="stack" data-testid={`preview-reply-${r.reply_id}`}>
+                <div className="label">
+                  Reply {i + 1} of {plan.replies.length}
+                </div>
+                <div className="preview-comment">
+                  <div className="row preview-comment-head">
+                    <b className="mono small">{r.path}</b>
+                    <span className="mono xs muted">in the thread on line {r.line}</span>
+                  </div>
+                  <div className="preview-comment-body">
+                    <Markdown text={r.body} />
                   </div>
                 </div>
               </div>
@@ -453,7 +487,7 @@ export function ReviewPanel({ detail, onChanged }: Props) {
               disabled={busy || blocked || !keptAll}
             >
               <Icon name="send" />
-              Post review
+              {plan.creates_review ? "Post review" : "Post replies"}
             </button>
           </div>
         </section>
@@ -613,6 +647,7 @@ export function ReviewPanel({ detail, onChanged }: Props) {
         <div className="row small submit-what">
           <Icon name="message" />
           {inlineCount} inline comment{inlineCount === 1 ? "" : "s"} · summary
+          {replyCount > 0 && ` · ${replyCount} repl${replyCount === 1 ? "y" : "ies"}`}
           {detail.snapshot && (
             <>
               {" "}
