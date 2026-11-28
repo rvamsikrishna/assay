@@ -335,7 +335,8 @@ class TestEstimate:
         grouped = _estimate(group_chars=[200_000] * 4, grouping_call=True)
         assert (one.groups, one.grouping) == (1, False)
         assert (grouped.groups, grouped.grouping) == (4, True)
-        assert grouped.pack_tokens == 4 * int(200_000 / 3.5)
+        # About 2.3 characters a token, as measured on real packs.
+        assert grouped.pack_tokens == 4 * int(200_000 / 2.3)
         assert grouped.usd > one.usd
         planned = _estimate(group_chars=[200_000] * 4, plan=True)
         assert planned.usd > _estimate(group_chars=[200_000] * 4).usd

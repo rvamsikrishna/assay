@@ -341,9 +341,10 @@ class TestPipeline:
             "relocate",
             "merge",
         ]
-        # The high finding checked with the tools (two turns), the medium one together; they
-        # run side by side, so in either order.
-        assert sorted(purposes[11:-1]) == ["verify", "verify", "verify:batch"]
+        # Screening first; then the high finding checked with the tools (two turns), the
+        # medium one together, side by side, so in either order.
+        assert purposes[11] == "screen"
+        assert sorted(purposes[12:-1]) == ["verify", "verify", "verify:batch"]
         assert purposes[-1] == "verdict_reason"
         triage = next(r for r in h.anthropic.requests if "decisions" in str(r["output_config"]))
         assert triage["model"] == "claude-haiku-5-5"

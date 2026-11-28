@@ -38,7 +38,9 @@ class TestModels:
             "default": "claude-opus-5-5",
             "chosen": False,
         }
-        assert set(shown["roles"]) == {"small", "specialist", "combined", "verifier"}
+        assert set(shown["roles"]) == {"small", "specialist", "combined", "verifier", "advisor"}
+        # No advisor unless one is chosen.
+        assert shown["roles"]["advisor"] == {"model": "", "default": "", "chosen": False}
         assert "claude-sonnet-5-5" in shown["suggestions"]
 
     def test_a_chosen_verifier_is_used(self, client: TestClient, h: Harness) -> None:
