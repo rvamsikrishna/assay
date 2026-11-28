@@ -36,6 +36,17 @@ or the surrounding code without the line-number columns or the +/- marker.
 
 Files marked "not reviewed" in <changed_files> were left out on purpose. Do not guess at their \
 content.
+
+Do not report:
+- problems already in the code before this PR that its changes do not touch, make worse or \
+newly reach;
+- what a linter, formatter or the compiler would catch;
+- problems that happen only with an input, caller or configuration nothing shown suggests \
+will occur;
+- guesses about code you cannot see: when a problem depends on such code, report it only if \
+the code shown makes it likely, and list what you relied on as assumptions;
+- code a lint or type-check comment tells tools to ignore, unless that hides a real defect;
+- made-up values in tests and fixtures (fake tokens, sample passwords, mock keys) as secrets.
 """
 
 AGENT_FRAME = """\

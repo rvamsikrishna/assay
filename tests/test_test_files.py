@@ -108,6 +108,13 @@ class TestRuns:
         assert together
         assert {r["system"][0]["text"] for r in together} == {pack}
 
+    def test_reviewers_are_told_what_not_to_report(self, h: Harness) -> None:
+        _analyse(h)
+        pack = _pack(h)
+        assert "Do not report:\n- problems already in the code before this PR" in pack
+        # A fixture's fake token is not a leaked secret.
+        assert "made-up values in tests and fixtures (fake tokens" in pack
+
     def test_turned_on_they_are_reviewed(self, h: Harness) -> None:
         with session_scope(h.sessions) as session:
             save_reviews_test_files(session, _repo_id(h), True)
