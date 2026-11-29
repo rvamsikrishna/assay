@@ -39,6 +39,7 @@ import type {
   UpdateSettings,
   ModelSource,
   ModelsView,
+  RepoModelsView,
   IntakeSettings,
   DismissalRuleView,
   NewRule,
@@ -350,6 +351,13 @@ export const reviewDefaultsApi = {
   get: () => request<ReviewDefaultsView>("GET", "/api/settings/review-defaults"),
   save: (changes: Partial<ReviewDefaults>) =>
     request<ReviewDefaultsView>("PUT", "/api/settings/review-defaults", changes),
+};
+
+export const repoModelsApi = {
+  get: (repoId: number) => request<RepoModelsView>("GET", `/api/repos/${repoId}/models`),
+  /** By role; null or empty follows Settings > Models. */
+  save: (repoId: number, models: Record<string, string | null>) =>
+    request<RepoModelsView>("PUT", `/api/repos/${repoId}/models`, { models }),
 };
 
 export const modelsApi = {

@@ -66,6 +66,7 @@ from assay.pipeline.common import (
     context_pack_for,
     load_run_view,
     local_mirror,
+    repo_of_run,
 )
 from assay.pipeline.progress import add_activity, notify, with_line
 from assay.pipeline.screening import SCREEN_KEY, TOGETHER, route, screen_findings
@@ -208,10 +209,11 @@ def ask_verifier(
             services, run_id, system, run_tool, brief, on_start, agent_run_id
         )
     messages: list[dict[str, Any]] = [{"role": "user", "content": brief}]
+    model = services.model("verifier", repo_of_run(services, run_id))
     for round_number in range(MAX_ROUNDS):
         request = ToolTurnRequest(
             purpose="verify",
-            model=services.model("verifier"),
+            model=model,
             system=system,
             messages=messages,
             tools=TOOL_DEFINITIONS,
@@ -266,10 +268,11 @@ def _ask_through_claude_code(
 
     `on_start` is called when the answer starts, not before the call: the other checks wait
     for it, so they read the shared pack from the cache rather than each writing it."""
-    advisor = services.model("advisor") or None
+    repo_id = repo_of_run(services, run_id)
+    advisor = services.model("advisor", repo_id) or None
     task = ToolTask(
         purpose="verify",
-        model=services.model("verifier"),
+        model=services.model("verifier", repo_id),
         system=system,
         prompt=brief + (ADVISOR_NOTE if advisor else ""),
         tools=TOOL_DEFINITIONS,
@@ -313,7 +316,7 @@ def check_together(
     numbered = "\n\n".join(f"Finding {n}:\n{b.text}" for n, b in enumerate(briefs, start=1))
     request = LlmRequest(
         purpose=BATCH_PURPOSE,
-        model=services.model("specialist"),
+        model=services.model("specialist", ctx.view.repo_id),
         system=[ctx.system[0], SystemBlock(BATCH_VERIFIER)],
         user=numbered,
         schema=BATCH_VERIFICATION_SCHEMA,
@@ -346,7 +349,7 @@ def check_together(
                     outcomes[number] = parse_outcome(json.dumps(decision))
     view = ctx.view
     read_lines = LineReader(local_mirror(services, view), view)
-    model = services.model("specialist")
+    model = services.model("specialist", view.repo_id)
     with session_scope(services.sessions) as session:
         for number, brief in enumerate(briefs, start=1):
             finding = session.get(Finding, brief.finding_id)
@@ -560,7 +563,11 @@ def _verify_and_store(
         finding = session.get(Finding, finding_id)
         if finding is not None:
             apply_outcome(
-                finding, outcome, view.files_by_path, read_lines, services.model("verifier")
+                finding,
+                outcome,
+                view.files_by_path,
+                read_lines,
+                services.model("verifier", view.repo_id),
             )
 
 

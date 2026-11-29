@@ -63,6 +63,7 @@ from assay.pipeline.common import (
     load_run_view,
     load_snapshot_view,
     local_mirror,
+    repo_of_run,
     run_effort,
     with_deep_model,
 )
@@ -588,16 +589,18 @@ def review_calls(services: Services, level: str, agents: list[AgentConfig]) -> i
     return len(agents) - together + (1 if together > 1 else together)
 
 
-def review_call_models(services: Services, level: str, agents: list[AgentConfig]) -> list[str]:
+def review_call_models(
+    services: Services, level: str, agents: list[AgentConfig], repo_id: int | None = None
+) -> list[str]:
     """The model of each reviewer call at this review effort: the agents asked on their own
     first, each on its own model or the specialist one, then the combined call's."""
     combine = combine_mode(services, level)
     together = [agent for agent in agents if joins_combined(agent, combine)]
     alone = [agent for agent in agents if agent not in together]
-    specialist = services.model("specialist")
+    specialist = services.model("specialist", repo_id)
     models = [agent.model_override or specialist for agent in alone]
     if len(together) > 1:
-        models.append(services.model("combined"))
+        models.append(services.model("combined", repo_id))
     elif together:
         models.append(together[0].model_override or specialist)
     return models
@@ -627,7 +630,7 @@ def combined_job(services: Services, members: list[_AgentJob]) -> _AgentJob:
         rules=(),
         extra_context=(),
         enabled=True,
-        model_override=services.model("combined"),
+        model_override=services.model("combined", first.view.repo_id),
         version=0,
         prompt=combined_system(agents),
     )
@@ -1159,7 +1162,7 @@ def agent_request(  # noqa: PLR0913 - one request, built from many parts
         user = ROUND_TWO_TASK.format(raised=json.dumps(_raised_summary(raised), indent=1))
     return LlmRequest(
         purpose=purpose or f"review:{agent.slug}",
-        model=agent.model_override or services.model("specialist"),
+        model=agent.model_override or services.model("specialist", repo_of_run(services, run_id)),
         system=system,
         user=user,
         schema=CONTRACT_REVIEW_SCHEMA if agent.slug == CONTRACT_SLUG else AGENT_REVIEW_SCHEMA,
@@ -1817,7 +1820,7 @@ def run_pr_agent(
         api_key = secrets.get_anthropic_api_key()
     except SecretError as exc:
         raise pragent.PrAgentError(str(exc)) from exc
-    model = agent.model_override or services.model("specialist")
+    model = agent.model_override or services.model("specialist", view.repo_id)
     files = [f for f in view.files if f.path in set(included)]
     result, cost = pragent.review(
         command,

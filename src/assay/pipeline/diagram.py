@@ -247,7 +247,7 @@ def _draw(services: Services, run_id: int, view: SnapshotView, diagram: Diagram)
     pack = context_pack_for(services, view)
     request = LlmRequest(
         purpose="diagram",
-        model=services.model("specialist"),
+        model=services.model("specialist", view.repo_id),
         system=[
             SystemBlock(SHARED_PREAMBLE + "\n" + pack.text, cache=True),
             SystemBlock(DIAGRAM),

@@ -11,7 +11,13 @@ from pathlib import Path
 from sqlalchemy.orm import Session, sessionmaker
 
 from assay import secrets
-from assay.app_settings import model_choices, model_source
+from assay.app_settings import (
+    MODEL_ROLES,
+    all_repo_models,
+    model_choices,
+    model_source,
+    repo_model_choices,
+)
 from assay.config import GITHUB_WEB_URL, Settings
 from assay.db.engine import make_engine, make_session_factory, migrate
 from assay.git.mirror import Mirror
@@ -108,17 +114,39 @@ class Services:
     # Language adapters and sandboxes for probing: built in, plus installed plugins.
     probing: ProbeRegistry = field(default_factory=discover)
 
-    def model(self, role: str) -> str:
-        """The model for a role: the user's choice in the app, else the default from settings.
+    def model(self, role: str, repo_id: int | None = None) -> str:
+        """The model for a role: the repository's own choice when one is named
+        (app_settings.REPO_MODEL_ROLES), else the user's choice in Settings > Models, else the
+        default from settings.
 
         small, specialist, combined, verifier, advisor or deep (app_settings.MODEL_ROLES);
-        "" for the advisor when none is chosen.
+        "" for the advisor when none is chosen. Deep reviews (security and correctness on a
+        risky PR under Auto effort) left unchosen follow the reviewers' model, so a repository
+        on a stronger reviewer model is never reviewed on a weaker one for being risky. On the
+        bench, Opus reviewers found less than Sonnet (F1 0.336 against 0.407) at 75% more cost,
+        so a stronger deep model is the user's choice to try.
         """
         with self.sessions() as session:
-            chosen = model_choices(session).get(role)
+            own = repo_model_choices(session, repo_id).get(role) if repo_id is not None else None
+            chosen = own or model_choices(session).get(role)
         if chosen:
             return chosen
+        if role == "deep":
+            return self.model("specialist", repo_id)
+        return self.default_model(role)
+
+    def default_model(self, role: str) -> str:
+        """What a role uses when nothing is chosen for it: the settings' default, or for deep
+        reviews the reviewers' model."""
+        if role == "deep":
+            return self.model("specialist")
         return str(getattr(self.settings, f"{role}_model"))
+
+    def models_in_use(self) -> list[str]:
+        """Every model a call may use: each role's, then the ones repositories chose."""
+        with self.sessions() as session:
+            chosen = all_repo_models(session)
+        return list(dict.fromkeys(filter(None, [*(self.model(r) for r in MODEL_ROLES), *chosen])))
 
     def mirror_path(self, owner: str, repo: str) -> Path:
         return self.settings.mirrors_dir / owner.lower() / f"{repo.lower()}.git"

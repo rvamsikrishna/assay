@@ -208,7 +208,7 @@ def check_replies(services: Services, pr_id: int) -> tuple[int, float]:
         tools = ChatTools(mirror, view.head_sha, view.merge_base_sha)
         question = Question(
             purpose="reply_check",
-            model=services.model("verifier"),
+            model=services.model("verifier", view.repo_id),
             system=system,
             brief=brief,
             schema=REPLY_CHECK_SCHEMA,

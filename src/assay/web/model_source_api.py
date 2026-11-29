@@ -11,12 +11,16 @@ from pydantic import BaseModel
 from assay import secrets
 from assay.app_settings import (
     MODEL_ROLES,
+    REPO_MODEL_ROLES,
     SettingsError,
     model_choices,
     model_source,
+    repo_model_choices,
     save_model_choices,
     save_model_source,
+    save_repo_model_choices,
 )
+from assay.db.models import Repo
 from assay.llm.gateway import LlmError, LlmRequest, SystemBlock
 from assay.secrets import SecretKind, SecretRef
 from assay.services import Services
@@ -85,7 +89,7 @@ def test_model_source(services: ServicesDep) -> dict[str, Any]:
     A missing login or key shows up now rather than mid-analysis, and so does a model the
     installed Claude Code is too old for.
     """
-    models = list(dict.fromkeys(filter(None, (services.model(r) for r in MODEL_ROLES))))
+    models = services.models_in_use()
     results: list[dict[str, Any]] = []
     for model in models:
         request = LlmRequest(
@@ -118,7 +122,7 @@ def _models(services: Services) -> dict[str, Any]:
         "roles": {
             role: {
                 "model": services.model(role),
-                "default": str(getattr(services.settings, f"{role}_model")),
+                "default": services.default_model(role),
                 "chosen": role in chosen,
             }
             for role in MODEL_ROLES
@@ -142,3 +146,51 @@ def put_models(body: ModelsBody, session: SessionDep, services: ServicesDep) -> 
     session.commit()
     services.events.bump()
     return _models(services)
+
+
+def _repo_models(services: Services, repo_id: int) -> dict[str, Any]:
+    """The repository's model for each role it may choose: its own, or Settings > Models'."""
+    with services.sessions() as session:
+        own = repo_model_choices(session, repo_id)
+        deep = model_choices(session).get("deep")
+    # Without a choice of its own, deep reviews follow the deep model chosen in Settings, else
+    # this repository's reviewers.
+    defaults = {role: services.model(role) for role in REPO_MODEL_ROLES}
+    defaults["deep"] = deep or services.model("specialist", repo_id)
+    return {
+        "roles": {
+            role: {
+                "model": services.model(role, repo_id),
+                "default": defaults[role],
+                "chosen": role in own,
+            }
+            for role in REPO_MODEL_ROLES
+        },
+        "suggestions": list(SUGGESTED_MODELS),
+    }
+
+
+def _known_repo(session: SessionDep, repo_id: int) -> None:
+    if session.get(Repo, repo_id) is None:
+        raise HTTPException(404, "repository not found")
+
+
+@router.get("/repos/{repo_id}/models")
+def get_repo_models(repo_id: int, session: SessionDep, services: ServicesDep) -> dict[str, Any]:
+    """The models reviews of this repository use, where they differ from Settings > Models."""
+    _known_repo(session, repo_id)
+    return _repo_models(services, repo_id)
+
+
+@router.put("/repos/{repo_id}/models")
+def put_repo_models(
+    repo_id: int, body: ModelsBody, session: SessionDep, services: ServicesDep
+) -> dict[str, Any]:
+    _known_repo(session, repo_id)
+    try:
+        save_repo_model_choices(session, repo_id, body.models)
+    except SettingsError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    session.commit()
+    services.events.bump()
+    return _repo_models(services, repo_id)

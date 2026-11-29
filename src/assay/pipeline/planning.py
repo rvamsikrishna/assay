@@ -114,7 +114,8 @@ def stage_plan(services: Services, run_id: int) -> None:
     if needed and groups:
         record = _write_group_plans(services, run_id, view, scope, groups, record)
     elif needed:
-        record = {**record, **_ask_plan(services, run_id, context_pack_for(services, view, scope))}
+        pack = context_pack_for(services, view, scope)
+        record = {**record, **_ask_plan(services, run_id, pack, view.repo_id)}
     with session_scope(services.sessions) as session:
         run = session.get(AnalysisRun, run_id)
         if run is not None:
@@ -138,7 +139,7 @@ def _write_group_plans(
             parts.append({"written": False, "reason": f"not written: {OVER_CAP}"})
             continue
         pack = context_pack_for(services, view, scope, group.pack_group(number, total))
-        parts.append(_ask_plan(services, run_id, pack))
+        parts.append(_ask_plan(services, run_id, pack, view.repo_id))
     written = [p for p in parts if p.get("written")]
     if not written:
         return {**record, "reason": str(parts[0].get("reason", "")), "groups": parts}
@@ -152,11 +153,11 @@ def _write_group_plans(
     }
 
 
-def _ask_plan(services: Services, run_id: int, pack: ContextPack) -> dict[str, Any]:
+def _ask_plan(services: Services, run_id: int, pack: ContextPack, repo_id: int) -> dict[str, Any]:
     """One plan over one pack: what it wrote, or why it wrote nothing."""
     request = LlmRequest(
         purpose="plan",
-        model=services.model("specialist"),
+        model=services.model("specialist", repo_id),
         # The same first block as every reviewer's request, so this call writes their cache.
         system=[
             SystemBlock(SHARED_PREAMBLE + "\n" + pack.text, cache=True),

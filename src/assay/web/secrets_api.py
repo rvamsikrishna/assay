@@ -17,7 +17,6 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
 from assay import secrets, secrets_check
-from assay.app_settings import MODEL_ROLES
 from assay.github.rest import GitHubError
 from assay.github_cli import GitHubCliError
 from assay.secrets import SecretError, SecretFormatError, SecretKind, SecretRef
@@ -177,7 +176,7 @@ def check_secret(kind: Kind, body: SecretTarget, services: ServicesDep) -> dict[
         with http_client() as http:
             results = [secrets_check.check_github_token(ref, http)]
     else:
-        models = list(dict.fromkeys(filter(None, (services.model(r) for r in MODEL_ROLES))))
+        models = services.models_in_use()
         results = secrets_check.check_anthropic_key(anthropic_client, models)
     return {
         "ok": all(r.ok for r in results),

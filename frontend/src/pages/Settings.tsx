@@ -3,7 +3,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { contextApi, relatedApi, spendingApi } from "../api";
 import { Credentials } from "../components/Credentials";
 import { IntakeForm } from "../components/IntakeForm";
-import { ModelsForm } from "../components/ModelsForm";
+import { ModelsForm, RepoModelsForm } from "../components/ModelsForm";
 import { ModelSourceForm } from "../components/ModelSourceForm";
 import { NotesEditor } from "../components/NotesEditor";
 import { ProbingForm } from "../components/ProbingForm";
@@ -386,6 +386,14 @@ export function RepoSettings({ repoId, version }: { repoId: number; version: num
             });
           }}
         />
+      </section>
+      <section>
+        <h3>Models</h3>
+        <p className="muted small">
+          The models reviews of this repository use, in place of Settings &gt; Model. An agent with a model of its own
+          (Agents page) keeps it. Small tasks use the same model everywhere.
+        </p>
+        <RepoModelsForm repoId={repoId} version={version} />
       </section>
       <section>
         <h3>Language checklists</h3>

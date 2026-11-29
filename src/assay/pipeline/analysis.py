@@ -185,9 +185,9 @@ def queue_analysis(
             "cost_cap": limits.cap_usd,
             "ask_above": limits.ask_above_usd,
             "models": {
-                "review": services.model("specialist"),
+                "review": services.model("specialist", pr.repo_id),
                 "small": services.model("small"),
-                "verifier": services.model("verifier"),
+                "verifier": services.model("verifier", pr.repo_id),
             },
             "effort": settings.review_effort,
             "review_effort": review_effort(session, pr.repo_id, settings.default_repo_effort),
@@ -274,8 +274,8 @@ def _waits_for_approval(services: Services, run_id: int) -> bool:
     guess = estimate(
         len(pack.text),
         review_calls(services, level, chosen),
-        specialist_model=services.model("specialist"),
-        verifier_model=services.model("verifier"),
+        specialist_model=services.model("specialist", view.repo_id),
+        verifier_model=services.model("verifier", view.repo_id),
         small_model=services.model("small"),
         max_verifications=settings.max_verifications,
         max_relocations=MAX_RELOCATIONS,
@@ -283,8 +283,10 @@ def _waits_for_approval(services: Services, run_id: int) -> bool:
         second_rounds=sum(rounds_for(level, s) - 1 for s in slugs if s != PR_AGENT_SLUG),
         group_chars=group_chars or None,
         grouping_call=grouping_call,
-        review_models=review_call_models(services, level, chosen),
-        advisor_model=services.model("advisor") if services.llm.uses_claude_code() else "",
+        review_models=review_call_models(services, level, chosen, view.repo_id),
+        advisor_model=(
+            services.model("advisor", view.repo_id) if services.llm.uses_claude_code() else ""
+        ),
     )
     waits = ask_above is not None and guess.usd > float(ask_above)
     with session_scope(services.sessions) as session:
@@ -490,7 +492,7 @@ def stage_explain(services: Services, run_id: int) -> None:
     pack = context_pack_for(services, view)
     request = LlmRequest(
         purpose="explain",
-        model=services.model("specialist"),
+        model=services.model("specialist", view.repo_id),
         system=[
             SystemBlock(SHARED_PREAMBLE + "\n" + pack.text, cache=True),
             SystemBlock(EXPLAINER),

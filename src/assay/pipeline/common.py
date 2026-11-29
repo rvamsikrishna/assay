@@ -258,7 +258,23 @@ def deep_review_for(session: Session, services: Services, run: AnalysisRun) -> D
     reason = deep_review(level, files, sensitive)
     if reason is None:
         return None
-    return DeepReview(services.model("deep"), REQUIRED_SLUGS, reason)
+    pr = session.get(PullRequest, run.pr_id)
+    repo_id = pr.repo_id if pr is not None else None
+    model = services.model("deep", repo_id)
+    # Deep reviews on the reviewers' own model change nothing, so the plan does not claim one.
+    if model == services.model("specialist", repo_id):
+        return None
+    return DeepReview(model, REQUIRED_SLUGS, reason)
+
+
+def repo_of_run(services: Services, run_id: int | None) -> int | None:
+    """The repository a run reviews, for its models (Services.model); None without a run."""
+    if run_id is None:
+        return None
+    with services.sessions() as session:
+        run = session.get(AnalysisRun, run_id)
+        pr = session.get(PullRequest, run.pr_id) if run is not None else None
+        return pr.repo_id if pr is not None else None
 
 
 def with_deep_model(agent: AgentConfig, deep: DeepReview | None) -> AgentConfig:

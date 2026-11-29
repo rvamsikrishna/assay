@@ -150,8 +150,9 @@ def answer(services: Services, conversation_id: int) -> None:
     tools = ChatTools(
         local_mirror(services, view), view.head_sha, view.merge_base_sha, others=scope.others
     )
+    model = services.model("specialist", view.repo_id)
     if services.llm.uses_claude_code():
-        _answer_through_claude_code(services, conversation_id, system, tools)
+        _answer_through_claude_code(services, conversation_id, system, tools, model)
         return
 
     for round_number in range(MAX_TOOL_ROUNDS):
@@ -159,7 +160,7 @@ def answer(services: Services, conversation_id: int) -> None:
             history = _history(session, conversation_id)
         request = ToolTurnRequest(
             purpose="chat",
-            model=services.model("specialist"),
+            model=model,
             system=system,
             messages=history,
             tools=TOOL_DEFINITIONS,
@@ -261,7 +262,11 @@ def transcript_prompt(history: list[dict[str, Any]]) -> str:
 
 
 def _answer_through_claude_code(
-    services: Services, conversation_id: int, system: list[SystemBlock], tools: ChatTools
+    services: Services,
+    conversation_id: int,
+    system: list[SystemBlock],
+    tools: ChatTools,
+    model: str,
 ) -> None:
     """One Claude Code run answers the question, reading code through the app's tools.
 
@@ -272,7 +277,7 @@ def _answer_through_claude_code(
         prompt = transcript_prompt(_history(session, conversation_id))
     task = ToolTask(
         purpose="chat",
-        model=services.model("specialist"),
+        model=model,
         system=system,
         prompt=prompt,
         tools=TOOL_DEFINITIONS,

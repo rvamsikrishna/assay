@@ -149,7 +149,7 @@ def _ask(
         services,
         Question(
             purpose="points",
-            model=services.model("verifier"),
+            model=services.model("verifier", view.repo_id),
             system=[
                 SystemBlock(SHARED_PREAMBLE + "\n" + pack.text, cache=True),
                 SystemBlock(POINTS),

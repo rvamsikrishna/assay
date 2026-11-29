@@ -330,7 +330,7 @@ def suggest(services: Services, target_id: int) -> None:
     others = _other_callers(scope.others, str(info["name"]))
     request = LlmRequest(
         purpose="probe_suggest",
-        model=services.model("specialist"),
+        model=services.model("specialist", view.repo_id),
         system=_system(view, target, source, _callers_text(view, str(info["name"]), others)),
         user=SUGGEST + f"\nThe function: {target.qualname} in {target.path}.",
         schema=SUGGEST_SCHEMA,
@@ -384,7 +384,7 @@ def interpret(services: Services, target_id: int, text: str) -> None:
         return
     request = LlmRequest(
         purpose="probe_interpret",
-        model=services.model("specialist"),
+        model=services.model("specialist", view.repo_id),
         system=_system(view, target, source, ""),
         user=INTERPRET + f"\nThe function: {target.qualname}. The reviewer wrote:\n{text}",
         schema=INTERPRET_SCHEMA,

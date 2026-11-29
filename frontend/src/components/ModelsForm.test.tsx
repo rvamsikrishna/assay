@@ -2,9 +2,9 @@ import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 
-import { modelsApi } from "../api";
-import type { ModelsView } from "../types";
-import { ModelsForm } from "./ModelsForm";
+import { modelsApi, repoModelsApi } from "../api";
+import type { ModelsView, RepoModelsView } from "../types";
+import { ModelsForm, RepoModelsForm } from "./ModelsForm";
 
 const VIEW: ModelsView = {
   roles: {
@@ -76,5 +76,44 @@ describe("ModelsForm", () => {
     vi.spyOn(modelsApi, "get").mockRejectedValue(new Error("offline"));
     render(<ModelsForm version={1} />);
     expect(await screen.findByText("offline")).toBeInTheDocument();
+  });
+});
+
+const REPO_VIEW: RepoModelsView = {
+  roles: {
+    specialist: { model: "claude-opus-5-5", default: "claude-sonnet-5-5", chosen: true },
+    combined: { model: "claude-sonnet-5-5", default: "claude-sonnet-5-5", chosen: false },
+    deep: { model: "claude-opus-5-5", default: "claude-sonnet-5-5", chosen: false },
+    verifier: { model: "claude-opus-5-5", default: "claude-opus-5-5", chosen: false },
+    advisor: { model: "", default: "", chosen: false },
+  },
+  suggestions: ["claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5"],
+};
+
+describe("RepoModelsForm", () => {
+  it("follows Settings > Models until the repository picks its own", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(repoModelsApi, "get").mockResolvedValue(REPO_VIEW);
+    const save = vi.spyOn(repoModelsApi, "save").mockResolvedValue(REPO_VIEW);
+    render(<RepoModelsForm repoId={7} version={0} />);
+    const reviewers = await screen.findByLabelText("Reviewers model");
+    expect(reviewers).toHaveValue("claude-opus-5-5");
+    // Small tasks are the same for every repository.
+    expect(screen.queryByLabelText("Small tasks model")).toBeNull();
+    const verifier = screen.getByLabelText("Verification model");
+    expect(verifier).toHaveValue("");
+    expect(screen.getByRole("option", { name: "Use default · claude-opus-5-5" })).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: "Use default · None" })).toBeInTheDocument();
+    await user.selectOptions(reviewers, "");
+    await user.selectOptions(verifier, "claude-sonnet-5-5");
+    await user.click(screen.getByRole("button", { name: "Save repository models" }));
+    expect(save).toHaveBeenCalledWith(7, {
+      specialist: null,
+      combined: null,
+      deep: null,
+      verifier: "claude-sonnet-5-5",
+      advisor: null,
+    });
+    expect(await screen.findByRole("status")).toHaveTextContent("Saved. The next analysis of this repository uses them.");
   });
 });

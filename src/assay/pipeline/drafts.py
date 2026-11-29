@@ -151,7 +151,7 @@ def generate_drafts(services: Services, run_id: int, *, only_shortlisted: bool =
     ]
     request = LlmRequest(
         purpose="write_review",
-        model=services.model("specialist"),
+        model=services.model("specialist", view.repo_id),
         system=[SystemBlock(SHARED_PREAMBLE + "\n" + pack.text, cache=True), SystemBlock(WRITER)],
         user="\n".join(
             part

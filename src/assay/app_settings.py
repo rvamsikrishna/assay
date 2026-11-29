@@ -196,19 +196,27 @@ def model_choices(session: Session) -> dict[str, str]:
     }
 
 
-def save_model_choices(session: Session, choices: dict[str, str | None]) -> dict[str, str]:
-    """Set a model per role; an empty value goes back to the default."""
-    saved = model_choices(session)
+def _merge_model_choices(
+    saved: dict[str, str], choices: dict[str, str | None], roles: tuple[str, ...]
+) -> dict[str, str]:
+    """The saved choices with these applied; an empty value goes back to the default."""
+    merged = dict(saved)
     for role, model in choices.items():
-        if role not in MODEL_ROLES:
+        if role not in roles:
             raise SettingsError(f"unknown role {role!r}")
         value = (model or "").strip()
         if not value:
-            saved.pop(role, None)
+            merged.pop(role, None)
         elif not _MODEL_ID.fullmatch(value):
             raise SettingsError(f"{value!r} is not a Claude model id, such as claude-sonnet-5-5")
         else:
-            saved[role] = value
+            merged[role] = value
+    return merged
+
+
+def save_model_choices(session: Session, choices: dict[str, str | None]) -> dict[str, str]:
+    """Set a model per role; an empty value goes back to the default."""
+    saved = _merge_model_choices(model_choices(session), choices, MODEL_ROLES)
     row = session.get(AppSetting, MODELS_KEY)
     if row is None:
         session.add(AppSetting(key=MODELS_KEY, value=saved))
@@ -216,6 +224,58 @@ def save_model_choices(session: Session, choices: dict[str, str | None]) -> dict
         row.value = saved
     session.flush()
     return saved
+
+
+REPO_MODELS_KEY: Final = "repo_models"
+# The roles a repository can give a model of its own, in place of Settings > Models. Small
+# tasks (triage, merging, re-checks) stay the same everywhere: cheap work, not worth a choice.
+REPO_MODEL_ROLES: Final = ("specialist", "combined", "deep", "verifier", "advisor")
+
+
+def repo_model_choices(session: Session, repo_id: int) -> dict[str, str]:
+    """The models this repository chose, by role; roles that follow Settings > Models are absent."""
+    row = session.get(AppSetting, REPO_MODELS_KEY)
+    repos = row.value.get("repos", {}) if row is not None else {}
+    own = repos.get(str(repo_id), {}) if isinstance(repos, dict) else {}
+    if not isinstance(own, dict):
+        return {}
+    return {
+        role: str(model)
+        for role, model in own.items()
+        if role in REPO_MODEL_ROLES and isinstance(model, str) and _MODEL_ID.fullmatch(model)
+    }
+
+
+def save_repo_model_choices(
+    session: Session, repo_id: int, choices: dict[str, str | None]
+) -> dict[str, str]:
+    """Set the repository's model for some roles; an empty value follows Settings > Models."""
+    saved = _merge_model_choices(repo_model_choices(session, repo_id), choices, REPO_MODEL_ROLES)
+    row = session.get(AppSetting, REPO_MODELS_KEY)
+    stored: dict[str, Any] = dict(row.value) if row is not None else {}
+    current = stored.get("repos", {})
+    repos = {str(k): v for k, v in current.items()} if isinstance(current, dict) else {}
+    if saved:
+        repos[str(repo_id)] = saved
+    else:
+        repos.pop(str(repo_id), None)
+    stored["repos"] = repos
+    if row is None:
+        session.add(AppSetting(key=REPO_MODELS_KEY, value=stored))
+    else:
+        row.value = stored
+    session.flush()
+    return saved
+
+
+def all_repo_models(session: Session) -> list[str]:
+    """Every model a repository chose, for the Test buttons."""
+    row = session.get(AppSetting, REPO_MODELS_KEY)
+    repos = row.value.get("repos", {}) if row is not None else {}
+    if not isinstance(repos, dict):
+        return []
+    found = (repo_model_choices(session, int(key)).values() for key in repos if key.isdigit())
+    return list(dict.fromkeys(model for models in found for model in models))
 
 
 DEFAULTS_KEY: Final = "review_defaults"

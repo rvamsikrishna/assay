@@ -724,9 +724,25 @@ export interface NewRule {
 
 export type ModelRole = "small" | "specialist" | "combined" | "verifier" | "advisor" | "deep";
 
+/** A role's model: the one in use, what it would be without a choice, and whether one was made. */
+export interface RoleModel {
+  model: string;
+  default: string;
+  chosen: boolean;
+}
+
 /** The model for each role (GET /api/settings/models). */
 export interface ModelsView {
-  roles: Record<ModelRole, { model: string; default: string; chosen: boolean }>;
+  roles: Record<ModelRole, RoleModel>;
+  suggestions: string[];
+}
+
+/** The roles a repository can give a model of its own; small tasks are the same everywhere. */
+export type RepoModelRole = Exclude<ModelRole, "small">;
+
+/** A repository's models (GET /api/repos/{id}/models): default is Settings > Models' model. */
+export interface RepoModelsView {
+  roles: Record<RepoModelRole, RoleModel>;
   suggestions: string[];
 }
 
