@@ -107,6 +107,7 @@ _NOT_COUNTED = (
     FindingState.REJECTED,
     FindingState.FIXED,
     FindingState.SUPPRESSED,
+    FindingState.FOLDED,
 )
 
 

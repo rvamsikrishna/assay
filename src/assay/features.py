@@ -107,6 +107,7 @@ _SET_ASIDE: Final = (
     FindingState.REJECTED,
     FindingState.FIXED,
     FindingState.SUPPRESSED,
+    FindingState.FOLDED,
 )
 # The kinds you can choose for a change set, and the relation each one is stored as.
 KINDS: Final = {"feature": "cross-service", BATCH: BATCH}

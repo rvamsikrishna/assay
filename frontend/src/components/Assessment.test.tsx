@@ -123,6 +123,22 @@ describe("Assessment", () => {
     expect(within(hidden).getByText("Hidden one")).toBeInTheDocument();
   });
 
+  it("lists points folded into Test gaps apart, and can show one anyway", async () => {
+    const user = userEvent.setup();
+    const setState = vi.spyOn(api, "setFindingState").mockResolvedValue({ state: "open" });
+    const onChanged = vi.fn();
+    const detail = makeDetail({
+      findings: [makeFinding({ id: 4, title: "No test for the empty list", state: "folded" })],
+    });
+    render(<Assessment detail={detail} onChanged={onChanged} onShowInDiff={vi.fn()} />);
+    const folded = screen.getByTestId("folded-list");
+    await user.click(within(folded).getByText("Listed under Test gaps (1)"));
+    await user.click(within(folded).getByRole("button", { name: "No test for the empty list" }));
+    await user.click(within(folded).getByRole("button", { name: "Show anyway" }));
+    expect(setState).toHaveBeenCalledWith(4, "open");
+    expect(onChanged).toHaveBeenCalled();
+  });
+
   it("lists findings fixed since the last analysis apart, and counts the changes", async () => {
     const user = userEvent.setup();
     const base = makeDetail();

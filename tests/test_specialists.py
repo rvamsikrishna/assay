@@ -36,6 +36,7 @@ from assay.pipeline.merge import (
     FindingData,
     clusters_from_output,
     combine,
+    fold_test_gaps,
     overlap_groups,
     same_fingerprint,
 )
@@ -317,7 +318,13 @@ class TestPipeline:
             run = session.get(AnalysisRun, run_id)
             assert run is not None
             assert set(run.config["agents"]) == ran - {"secret-scan", "verifier"}
-            assert run.config["merge"] == {"same_code": 1, "groups": 1, "merged": 1, "error": None}
+            assert run.config["merge"] == {
+                "same_code": 1,
+                "groups": 1,
+                "merged": 1,
+                "error": None,
+                "test_gaps": 0,
+            }
             call = session.scalar(select(LlmCall).where(LlmCall.purpose == "review:correctness"))
             assert call is not None
             assert call.agent_run_id == correctness.id
@@ -573,17 +580,17 @@ def _data(fid: int, start: int, end: int, **kwargs: Any) -> FindingData:
 
 
 class TestGrouping:
-    def test_overlaps_chain_per_file_and_side(self) -> None:
+    def test_groups_every_anchored_finding_of_a_file(self) -> None:
+        # Lines need not overlap: one mistake can be reported at two places in a file.
         items = [
+            _data(4, 20, 21),
             _data(1, 1, 5),
             _data(2, 4, 8),
-            _data(3, 8, 9),
-            _data(4, 20, 21),
             _data(5, 4, 4, side="LEFT"),
             _data(6, 4, 4, path="b.py"),
             _data(7, 4, 4, anchored=False),
         ]
-        assert [[f.id for f in g] for g in overlap_groups(items)] == [[1, 2, 3]]
+        assert [[f.id for f in g] for g in overlap_groups(items)] == [[1, 5, 2, 4]]
 
     def test_same_fingerprint_buckets(self) -> None:
         items = [_data(1, 1, 1, fingerprint="x"), _data(2, 9, 9), _data(3, 1, 1, fingerprint="x")]
@@ -685,3 +692,91 @@ class TestCombine:
         base, _ = combine([one, two], Cluster((1, 2)))
         assert base.sources == [{"agent": "security"}]
         assert "raised independently" not in base.confidence_basis
+
+
+class TestTestGaps:
+    @staticmethod
+    def _point(run: AnalysisRun, severity: Severity, line: int, *agents: str) -> Finding:
+        return Finding(
+            run_id=run.id,
+            pr_id=run.pr_id,
+            category="tests",
+            severity=severity,
+            confidence_tier=ConfidenceTier.LIKELY,
+            title=f"No test for branch {line}",
+            path="api.py",
+            side=Side.RIGHT,
+            start_line=line,
+            end_line=line,
+            head_sha="h",
+            anchor_status=AnchorStatus.EXACT,
+            sources=[{"agent": a} for a in agents],
+            fingerprint=f"gap{line}{severity.value}",
+        )
+
+    def test_smaller_testing_points_are_listed_in_one_finding(self, h: Harness) -> None:
+        run_id = _analyse(h)
+        with session_scope(h.sessions) as session:
+            run = session.get(AnalysisRun, run_id)
+            assert run is not None
+            session.add_all(
+                [
+                    self._point(run, Severity.LOW, 9, "testing"),
+                    self._point(run, Severity.MEDIUM, 3, "testing"),
+                    # Kept alone: high, or raised by another agent too.
+                    self._point(run, Severity.HIGH, 5, "testing"),
+                    self._point(run, Severity.LOW, 7, "testing", "correctness"),
+                ]
+            )
+            session.flush()
+            assert fold_test_gaps(session, run) == 2
+            # Folding again finds nothing new and keeps one summary.
+            assert fold_test_gaps(session, run) == 0
+        with h.sessions() as session:
+            findings = list(session.scalars(select(Finding).where(Finding.run_id == run_id)))
+        gaps = [f for f in findings if f.title.startswith("Test gaps")]
+        assert len(gaps) == 1
+        summary = gaps[0]
+        assert summary.title == "Test gaps: 2 points"
+        assert summary.path is None
+        assert summary.severity is Severity.MEDIUM
+        assert summary.state is FindingState.OPEN
+        assert summary.verification == {"status": "deterministic"}
+        # In line order, each with its place.
+        assert summary.detail.index("`api.py:3`") < summary.detail.index("`api.py:9`")
+        folded = sorted(f.start_line or 0 for f in findings if f.state is FindingState.FOLDED)
+        assert folded == [3, 9]
+        alone = {f.start_line for f in findings if f.fingerprint in ("gap5high", "gap7low")}
+        assert alone == {5, 7}
+        assert all(
+            f.state is FindingState.OPEN
+            for f in findings
+            if f.fingerprint in ("gap5high", "gap7low")
+        )
+
+    def test_a_later_fold_adds_to_the_summary(self, h: Harness) -> None:
+        run_id = _analyse(h)
+        with session_scope(h.sessions) as session:
+            run = session.get(AnalysisRun, run_id)
+            assert run is not None
+            session.add(self._point(run, Severity.LOW, 2, "testing"))
+            session.flush()
+            fold_test_gaps(session, run)
+            session.add(self._point(run, Severity.LOW, 4, "testing"))
+            session.flush()
+            assert fold_test_gaps(session, run) == 1
+            summary = session.scalar(
+                select(Finding).where(Finding.run_id == run_id, Finding.path.is_(None))
+            )
+            assert summary is not None
+            assert summary.title == "Test gaps: 2 points"
+            assert summary.severity is Severity.LOW
+
+    def test_nothing_to_fold_adds_nothing(self, h: Harness) -> None:
+        run_id = _analyse(h)
+        with session_scope(h.sessions) as session:
+            run = session.get(AnalysisRun, run_id)
+            assert run is not None
+            before = len(list(session.scalars(select(Finding))))
+            assert fold_test_gaps(session, run) == 0
+            assert len(list(session.scalars(select(Finding)))) == before

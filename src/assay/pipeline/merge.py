@@ -1,9 +1,14 @@
-"""Merge of overlapping findings (PLAN.md section 4, stage 5).
+"""Merge of findings that describe one problem (PLAN.md section 4, stage 5).
 
 Several agents often report the same problem. Code first merges findings that quote the same
-code under the same heading (same fingerprint). It then groups findings whose anchored lines
-overlap in the same file, and a small model decides, per group, which describe the same problem
-and writes the merged text. Different problems on the same lines stay separate.
+code under the same heading (same fingerprint). It then groups the anchored findings of each
+file, and a small model decides, per group, which describe the same problem and writes the
+merged text. Different problems stay separate. Grouping by file rather than by overlapping lines
+also catches one mistake reported at two places, which the benchmark counted as a duplicate.
+
+Then the testing agent's smaller points (below high, raised by no other agent) are listed in one
+"Test gaps" finding instead of standing alone: on the benchmark they almost never matched what a
+reviewer wrote, and leaving them out raised F1 on every slice (fold_test_gaps).
 
 A merged finding keeps every source agent and starts from the highest severity; verification
 can revise it later. This runs after the anchor check, so grouping uses corrected lines.
@@ -11,15 +16,24 @@ can revise it later. This runs after the anchor check, so grouping uses correcte
 
 from __future__ import annotations
 
+import hashlib
 import json
 from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Any
 
 from sqlalchemy import select
+from sqlalchemy.orm import Session
 
 from assay.db.engine import session_scope
-from assay.db.models import AnalysisRun, AnchorStatus, Finding, FindingState, Severity
+from assay.db.models import (
+    AnalysisRun,
+    AnchorStatus,
+    ConfidenceTier,
+    Finding,
+    FindingState,
+    Severity,
+)
 from assay.llm.gateway import LlmError, LlmRequest, SystemBlock
 from assay.pipeline.budget import OVER_CAP, over_cap
 from assay.review.prompts import MERGE
@@ -86,8 +100,8 @@ def same_fingerprint(findings: Iterable[FindingData]) -> list[list[FindingData]]
 
 
 def overlap_groups(findings: Iterable[FindingData]) -> list[list[FindingData]]:
-    """Groups of two or more anchored findings whose lines overlap, chained, per file and side."""
-    by_file: dict[tuple[str, str], list[FindingData]] = {}
+    """Groups of two or more anchored findings in the same file, in line order."""
+    by_file: dict[str, list[FindingData]] = {}
     for finding in findings:
         if (
             finding.anchored
@@ -96,24 +110,12 @@ def overlap_groups(findings: Iterable[FindingData]) -> list[list[FindingData]]:
             and finding.start_line is not None
             and finding.end_line is not None
         ):
-            by_file.setdefault((finding.path, finding.side), []).append(finding)
-    groups: list[list[FindingData]] = []
-    for key in sorted(by_file):
-        items = sorted(by_file[key], key=lambda f: (f.start_line or 0, f.end_line or 0, f.id))
-        current: list[FindingData] = []
-        end = 0
-        for item in items:
-            start, stop = item.start_line or 0, item.end_line or 0
-            if current and start <= end:
-                current.append(item)
-                end = max(end, stop)
-            else:
-                if len(current) > 1:
-                    groups.append(current)
-                current, end = [item], stop
-        if len(current) > 1:
-            groups.append(current)
-    return groups
+            by_file.setdefault(finding.path, []).append(finding)
+    return [
+        sorted(items, key=lambda f: (f.start_line or 0, f.end_line or 0, f.id))
+        for _, items in sorted(by_file.items())
+        if len(items) > 1
+    ]
 
 
 def merge_payload(groups: list[list[FindingData]]) -> dict[str, Any]:
@@ -316,4 +318,72 @@ def stage_merge(services: Services, run_id: int) -> None:
                 session.delete(finding)
         run = session.get(AnalysisRun, run_id)
         if run is not None:
+            record["test_gaps"] = fold_test_gaps(session, run)
             run.config = {**run.config, "merge": record}
+
+
+TESTING_AGENT = "testing"
+TEST_GAPS_TITLE = "Test gaps"
+_FOLD_BELOW = Severity.HIGH
+
+
+def _foldable(finding: Finding) -> bool:
+    agents = {str(s.get("agent", "")) for s in finding.sources}
+    return (
+        finding.state is FindingState.OPEN
+        # A point in a file: never the summary itself, which has none.
+        and finding.path is not None
+        and agents == {TESTING_AGENT}
+        and finding.severity.rank < _FOLD_BELOW.rank
+    )
+
+
+def fold_test_gaps(session: Session, run: AnalysisRun) -> int:
+    """List the testing agent's smaller points in one finding; return how many were folded.
+
+    Each point keeps its own row, in the folded state, so it can still be opened; the summary
+    names every file and line. Points another agent also raised, or high and critical ones,
+    stand alone as before. A resumed run folds what is left, into the same summary.
+    """
+    findings = list(session.scalars(select(Finding).where(Finding.run_id == run.id)))
+    points = [f for f in findings if _foldable(f)]
+    if not points:
+        return 0
+    summary = next(
+        (f for f in findings if f.path is None and f.title.startswith(TEST_GAPS_TITLE)), None
+    )
+    folded = [f for f in findings if f.state is FindingState.FOLDED] + points
+    for point in points:
+        point.state = FindingState.FOLDED
+    severity = max((f.severity for f in folded), key=lambda s: s.rank)
+    lines = [
+        f"- `{f.path}:{f.start_line}`: {f.title}" if f.path and f.start_line else f"- {f.title}"
+        for f in sorted(folded, key=lambda f: (f.path or "", f.start_line or 0))
+    ]
+    detail = (
+        "The testing reviewer's smaller points, listed together so they do not crowd the diff. "
+        "Each is under Set aside, where it can be opened on its own.\n\n" + "\n".join(lines)
+    )
+    if summary is None:
+        summary = Finding(
+            run_id=run.id,
+            pr_id=run.pr_id,
+            category="tests",
+            confidence_tier=ConfidenceTier.LIKELY,
+            confidence_basis="a list of the testing reviewer's points; each is unverified",
+            path=None,
+            head_sha=folded[0].head_sha,
+            anchor_status=AnchorStatus.EXACT,
+            sources=[{"agent": TESTING_AGENT}],
+            # Made by code from the points it lists, so there is nothing to verify.
+            verification={"status": "deterministic"},
+            fingerprint=hashlib.sha256(f"test-gaps\x00{run.pr_id}".encode()).hexdigest()[:32],
+            severity=severity,
+            title=TEST_GAPS_TITLE,
+        )
+        session.add(summary)
+    summary.severity = severity
+    summary.title = f"{TEST_GAPS_TITLE}: {len(folded)} point{'' if len(folded) == 1 else 's'}"
+    summary.why_it_matters = "Changed behaviour that no test checks can break unnoticed later."
+    summary.detail = detail
+    return len(points)

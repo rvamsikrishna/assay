@@ -419,7 +419,7 @@ export interface Finding {
     /** "screen" when screening set the finding aside before any check; "together" when checked with others. */
     method?: string;
   };
-  state: "open" | "dismissed" | "rejected" | "converted" | "fixed" | "outdated" | "suppressed";
+  state: "open" | "dismissed" | "rejected" | "converted" | "fixed" | "outdated" | "suppressed" | "folded";
   /** You picked it for your review: its draft is written included, whatever the strictness. */
   shortlisted: boolean;
   /** The dismissal rule that hid it (suppressed), or matched it but left a confirmed high finding shown. */

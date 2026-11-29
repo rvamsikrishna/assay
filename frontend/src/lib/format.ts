@@ -27,7 +27,7 @@ export function locationLabel(path: string | null, start: number | null, end: nu
 
 /** Dismissed, refuted, fixed by later commits or hidden by a rule: shown only in their own lists. */
 export function isSetAside(finding: { state: string }): boolean {
-  return ["dismissed", "rejected", "fixed", "suppressed"].includes(finding.state);
+  return ["dismissed", "rejected", "fixed", "suppressed", "folded"].includes(finding.state);
 }
 
 /** The finding to start on for a severity: one shown by default if any, in the order headings are shown. */

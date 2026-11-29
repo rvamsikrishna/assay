@@ -62,7 +62,8 @@ export function FindingCard({ finding, onChanged, onShowInDiff, compact = false,
   const card = useRef<HTMLElement>(null);
   const dismissed = finding.state === "dismissed";
   const rejected = finding.state === "rejected";
-  const suppressed = finding.state === "suppressed";
+  // Hidden by a rule, or listed under Test gaps: both can be shown anyway.
+  const suppressed = finding.state === "suppressed" || finding.state === "folded";
   const [ruling, setRuling] = useState(false);
   const verification = finding.verification;
   const decided = verification.status === "confirmed" || verification.status === "plausible" || verification.status === "refuted";

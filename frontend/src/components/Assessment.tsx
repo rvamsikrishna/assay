@@ -107,6 +107,7 @@ export function Assessment({ detail, onChanged, onShowInDiff, jumpTo = null, jum
   const rejected = findings.filter((f) => f.state === "rejected");
   const fixed = findings.filter((f) => f.state === "fixed");
   const hidden = findings.filter((f) => f.state === "suppressed");
+  const folded = findings.filter((f) => f.state === "folded");
   const [overrides, setOverridesState] = useState(detail.pr.agent_overrides);
   const [adjustError, setAdjustError] = useState<string | null>(null);
   const ranThisWay = (a: AgentView): boolean =>
@@ -376,6 +377,7 @@ export function Assessment({ detail, onChanged, onShowInDiff, jumpTo = null, jum
         )}
 
         <SetAside testId="hidden-list" label="Hidden by your rules" findings={hidden} onChanged={onChanged} />
+        <SetAside testId="folded-list" label="Listed under Test gaps" findings={folded} onChanged={onChanged} />
         <SetAside testId="fixed-list" label="Fixed since the last analysis" findings={fixed} onChanged={onChanged} />
         <SetAside testId="rejected-list" label="Rejected by verification" findings={rejected} onChanged={onChanged} />
         <SetAside label="Dismissed" findings={dismissed} onChanged={onChanged} />

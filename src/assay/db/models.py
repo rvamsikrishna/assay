@@ -144,6 +144,9 @@ class FindingState(StrEnum):
     OUTDATED = "outdated"
     # Hidden by one of the user's dismissal rules (assay.rules); counted and viewable.
     SUPPRESSED = "suppressed"
+    # One of the testing agent's smaller points, listed in the run's "Test gaps" finding instead
+    # of standing alone (pipeline.merge.fold_test_gaps).
+    FOLDED = "folded"
 
 
 # A problem still in the code: open, or posted as a comment (posting does not fix it).
