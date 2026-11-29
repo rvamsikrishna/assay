@@ -123,6 +123,7 @@ from assay.review.schema import (
     parse_items,
 )
 from assay.review.strictness import reviewer_note, strictness
+from assay.review.untrusted import visible_text
 from assay.secrets import SecretError
 from assay.services import Services
 
@@ -276,8 +277,8 @@ def triage_payload(
         files.append(f"... and {len(view.files) - _TRIAGE_FILES_MAX} more files")
     return {
         "pull_request": {
-            "title": view.title,
-            "description": view.body[:_TRIAGE_DESCRIPTION_MAX],
+            "title": visible_text(view.title),
+            "description": visible_text(view.body)[:_TRIAGE_DESCRIPTION_MAX],
         },
         "files": files,
         "signals": {

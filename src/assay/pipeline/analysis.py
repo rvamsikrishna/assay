@@ -109,6 +109,7 @@ from assay.review.schema import (
     RawFindingModel,
     parse_items,
 )
+from assay.review.untrusted import HiddenText, hidden_text, strip_invisible
 from assay.review.verdict import AgentFacts, FindingFacts, compute_verdict
 from assay.rules import settle_after_verification, stage_rules
 from assay.services import Services
@@ -655,6 +656,7 @@ def stage_anchor(services: Services, run_id: int) -> None:
     ]
     resolve_other_sides(services, view, findings)
     findings += _secret_findings(view, committed)
+    findings += hidden_text_findings(view)
 
     with session_scope(services.sessions) as session:
         session.execute(delete(Finding).where(Finding.run_id == run_id))
@@ -910,6 +912,92 @@ def _secret_findings(view: SnapshotView, committed: list[dict[str, Any]]) -> lis
             )
         )
     return findings
+
+
+def hidden_text_findings(view: SnapshotView) -> list[Finding]:
+    """Characters a reader cannot see, in the PR's text or its added lines.
+
+    Unicode tag characters spell out text no one sees; bidirectional controls make code read
+    differently from how it runs ("Trojan Source"). The model never receives them (llm.gateway
+    removes them), so this finding is how the reviewer learns they were there.
+    """
+    findings: list[Finding] = []
+    text = hidden_text(f"{view.title}\n{view.body}")
+    if text.tag_chars or text.bidi or text.zero_width:
+        findings.append(
+            _hidden_finding(
+                view,
+                None,
+                None,
+                "Hidden characters in the PR's title or description",
+                text,
+                f"title-and-description:{text.smuggled}",
+            )
+        )
+    for diff_file in view.files:
+        for hunk in diff_file.hunks:
+            for line in hunk.lines:
+                if line.kind is not LineKind.ADD or line.new_no is None:
+                    continue
+                found = hidden_text(line.text)
+                if found:
+                    findings.append(
+                        _hidden_finding(
+                            view,
+                            diff_file.path,
+                            line.new_no,
+                            f"Hidden characters in {diff_file.path}",
+                            found,
+                            strip_invisible(line.text),
+                        )
+                    )
+                    break  # one finding per file: the first line shows the pattern
+            else:
+                continue
+            break
+    return findings
+
+
+def _hidden_finding(
+    view: SnapshotView,
+    path: str | None,
+    line: int | None,
+    title: str,
+    found: HiddenText,
+    quote: str,
+) -> Finding:
+    serious = found.tag_chars or found.bidi
+    where = f"Line {line} of {path}" if path else "The PR's title or description"
+    return Finding(
+        category="security",
+        severity=Severity.HIGH if serious else Severity.LOW,
+        confidence_tier=ConfidenceTier.CONFIRMED,
+        confidence_basis="found by a character scan; the characters are there",
+        title=title,
+        why_it_matters=(
+            "Text a reviewer cannot see can carry instructions to an AI reviewer, or make code "
+            "read differently from how it runs."
+            if serious
+            else "Zero-width characters are invisible in review and can make two names look the "
+            "same."
+        ),
+        detail=f"{where} has " + "; ".join(found.describe()) + ".",
+        path=path,
+        side=Side.RIGHT if path else None,
+        start_line=line,
+        end_line=line,
+        head_sha=view.head_sha,
+        in_diff=path is not None,
+        anchor_status=AnchorStatus.EXACT,
+        evidence=(
+            [{"path": path, "start_line": line, "end_line": line, "quote": quote}] if path else []
+        ),
+        assumptions=[],
+        suggested_fix=None,
+        sources=[{"agent": SECRET_AGENT}],
+        verification={"status": "deterministic"},
+        fingerprint=fingerprint(view.full_name, path or "", quote, "security"),
+    )
 
 
 # --- stage 8: verdict -----------------------------------------------------------------------

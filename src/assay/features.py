@@ -82,6 +82,7 @@ from assay.review.schema import (
     FeatureRisk,
 )
 from assay.review.strictness import strictness
+from assay.review.untrusted import visible_text
 from assay.services import Services
 from assay.web.views import (
     active_jobs,
@@ -262,9 +263,9 @@ def _member_material(session: Session, pr: PullRequest, *, batch: bool) -> dict[
     item: dict[str, Any] = {
         "pr": _label(pr),
         "repository": pr.repo.full_name,
-        "title": pr.title,
+        "title": visible_text(pr.title),
         "branches": f"{pr.head_ref} -> {pr.base_ref}",
-        "description": pr.body[:3000],
+        "description": visible_text(pr.body)[:3000],
     }
     if run is None:
         return {**item, "analysed": False}

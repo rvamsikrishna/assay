@@ -17,6 +17,7 @@ from assay.git.mirror import Mirror, MirrorError
 from assay.git.runner import GitError
 from assay.github.rest import GitHubError
 from assay.review.anchor import split_lines
+from assay.review.untrusted import neutralise_tags
 from assay.secrets import SecretError
 
 MAX_READ_LINES = 400
@@ -182,7 +183,8 @@ class ChatTools:
             ValueError,
         ) as exc:
             outcome = ToolOutcome(f"Error: {exc}", True, f"{name} failed")
-        return ToolOutcome(mask_secrets(outcome.text), outcome.is_error, outcome.summary)
+        text = neutralise_tags(mask_secrets(outcome.text))
+        return ToolOutcome(text, outcome.is_error, outcome.summary)
 
     def _read_file(self, target: RepoTarget, tool_input: dict[str, Any]) -> ToolOutcome:
         path = str(tool_input["path"]).strip().lstrip("/")

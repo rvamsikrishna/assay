@@ -3,7 +3,8 @@
 Requests go to the Claude API with the user's Anthropic key, or, when the user chooses it in the
 app, through their own installed Claude Code (llm.claude_code). Either way every request passes
 through this gateway, which:
-- masks secrets in all outbound text (PLAN.md section 2, "Outbound masking");
+- masks secrets in all outbound text (PLAN.md section 2, "Outbound masking") and removes
+  invisible characters a PR could use to speak to the model unseen (review.untrusted);
 - holds a global cap on concurrent calls; the SDK retries rate limits and overloads with backoff;
 - asks for structured JSON output and validates it is JSON;
 - enables server-side refusal fallbacks where the model supports them;
@@ -35,7 +36,15 @@ from assay.llm.claude_code import Runner as ClaudeCodeRunner
 from assay.llm.json_repair import repair_object
 from assay.llm.pricing import cost_usd
 from assay.llm.tool_server import SERVER_NAME, RunTool, ToolCall, ToolServer
+from assay.review.untrusted import strip_invisible
 from assay.secrets import SecretError
+
+
+def _outbound(text: str) -> str:
+    """Text as it may leave the machine: secrets masked, and invisible characters removed, so a
+    PR cannot speak to the model in text the reviewer cannot see (assay.review.untrusted)."""
+    return strip_invisible(mask_secrets(text))
+
 
 FALLBACK_BETA = "server-side-fallback-2026-07-01"
 # Models that accept `fallbacks: "default"` on the Claude API. Haiku has no server-side fallback.
@@ -227,7 +236,7 @@ def supports_server_fallback(model: str) -> bool:
 def _system(blocks: list[SystemBlock]) -> list[dict[str, Any]]:
     system: list[dict[str, Any]] = []
     for block in blocks:
-        entry: dict[str, Any] = {"type": "text", "text": mask_secrets(block.text)}
+        entry: dict[str, Any] = {"type": "text", "text": _outbound(block.text)}
         if block.cache:
             entry["cache_control"] = {"type": "ephemeral"}
         system.append(entry)
@@ -256,9 +265,9 @@ def claude_code_prompt(blocks: list[SystemBlock], user: str) -> tuple[str, str]:
     cache entry. With no block marked, everything stays in the system prompt.
     """
     cut = max((i + 1 for i, block in enumerate(blocks) if block.cache), default=len(blocks))
-    system = "\n\n".join(mask_secrets(block.text) for block in blocks[:cut])
-    rest = [mask_secrets(block.text) for block in blocks[cut:]]
-    prompt = mask_secrets(user)
+    system = "\n\n".join(_outbound(block.text) for block in blocks[:cut])
+    rest = [_outbound(block.text) for block in blocks[cut:]]
+    prompt = _outbound(user)
     if rest:
         prompt = "\n\n".join([*rest, prompt])
     return system, prompt
@@ -272,7 +281,7 @@ def _mask_user_content(content: Any) -> Any:  # noqa: ANN401 - API message conte
     when it was stored comes out unchanged.
     """
     if isinstance(content, str):
-        return mask_secrets(content)
+        return _outbound(content)
     masked: list[Any] = []
     for block in content:
         if not isinstance(block, dict):
@@ -280,7 +289,7 @@ def _mask_user_content(content: Any) -> Any:  # noqa: ANN401 - API message conte
             continue
         copy = dict(block)
         if copy.get("type") == "text" and isinstance(copy.get("text"), str):
-            copy["text"] = mask_secrets(copy["text"])
+            copy["text"] = _outbound(copy["text"])
         elif copy.get("type") == "tool_result":
             copy["content"] = _mask_user_content(copy.get("content", ""))
         masked.append(copy)
@@ -327,7 +336,7 @@ def build_params(request: LlmRequest) -> dict[str, Any]:
         "model": request.model,
         "max_tokens": request.max_tokens,
         "system": system,
-        "messages": [{"role": "user", "content": mask_secrets(request.user)}],
+        "messages": [{"role": "user", "content": _outbound(request.user)}],
         "output_config": output_config,
     }
     if supports_server_fallback(request.model):

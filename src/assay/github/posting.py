@@ -49,6 +49,7 @@ from assay.github.reader import GitHubReader, ReviewComment
 from assay.github.rest import GitHubError, GitHubRest
 from assay.github.urls import PrRef
 from assay.review.categories import CATEGORIES
+from assay.review.untrusted import safe_markdown
 from assay.services import Services
 
 DUPLICATE_SIMILARITY = 0.6
@@ -205,8 +206,14 @@ def severity_tag(draft: DraftComment) -> str | None:
 
 def _text(draft: DraftComment) -> str:
     """The comment's text, without a leading "nit:" that the Nit tag already says."""
-    body = draft.current_body.strip()
+    body = safe_text(draft.current_body.strip())
     return _NIT_PREFIX.sub("", body, count=1) if draft.severity is Severity.NIT else body
+
+
+def safe_text(text: str) -> str:
+    """Text as it is posted, and so as the preview shows it: no raw HTML, and no image GitHub
+    would fetch except the severity badges (assay.review.untrusted.safe_markdown)."""
+    return safe_markdown(text, SHIELDS)
 
 
 def tagged_body(draft: DraftComment) -> str:
@@ -320,7 +327,7 @@ def plan_review(
             or 0
         )
 
-    plan = ReviewPlan(pr_id, snapshot.id, snapshot.head_sha, event, body.strip())
+    plan = ReviewPlan(pr_id, snapshot.id, snapshot.head_sha, event, safe_text(body.strip()))
     plan.reviews_posted = reviews_posted
     _place_drafts(plan, drafts, files)
     plan.replies, unplaced = replies
@@ -366,7 +373,11 @@ def _selected_replies(session: Session, pr_id: int) -> tuple[list[PlannedReply],
             continue
         planned.append(
             PlannedReply(
-                reply.id, comment.github_comment_id, comment.path, comment.line, reply.body.strip()
+                reply.id,
+                comment.github_comment_id,
+                comment.path,
+                comment.line,
+                safe_text(reply.body.strip()),
             )
         )
     return planned, problems
