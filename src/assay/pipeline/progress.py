@@ -6,6 +6,7 @@ and each one nudges the change feed (throttled per run) so open pages refetch.
 
 from __future__ import annotations
 
+import threading
 from typing import Any
 
 from sqlalchemy import select, update
@@ -18,6 +19,10 @@ from assay.services import Services
 
 ACTIVITY_KEPT = 20
 ACTIVITY_MAX_CHARS = 200
+# An agent's activity list is read, extended and written back. Several threads can log for one
+# agent at once (the verifier's checks run in parallel), so without this lock one thread's write
+# can drop another's line. Every writer is in this process, so a process lock is enough.
+_activity_lock = threading.Lock()
 
 
 def notify(services: Services, run_id: int, *, final: bool = False) -> None:
@@ -37,7 +42,7 @@ def with_line(activity: list[Any], text: str) -> list[Any]:
 
 
 def add_activity(services: Services, agent_run_id: int, text: str) -> None:
-    with session_scope(services.sessions) as session:
+    with _activity_lock, session_scope(services.sessions) as session:
         agent_run = session.get(AgentRun, agent_run_id)
         if agent_run is None:
             return
@@ -48,7 +53,7 @@ def add_activity(services: Services, agent_run_id: int, text: str) -> None:
 
 def start_agent(services: Services, agent_run_id: int, text: str) -> None:
     """The agent's work begins: it shows as running from now."""
-    with session_scope(services.sessions) as session:
+    with _activity_lock, session_scope(services.sessions) as session:
         agent_run = session.get(AgentRun, agent_run_id)
         if agent_run is None:
             return
@@ -76,7 +81,7 @@ def requeue(session: Session, agent_run: AgentRun) -> None:
 
 def stop_unfinished(services: Services, run_id: int) -> None:
     """The run failed: agents still running will not finish this time."""
-    with session_scope(services.sessions) as session:
+    with _activity_lock, session_scope(services.sessions) as session:
         rows = session.scalars(
             select(AgentRun).where(
                 AgentRun.run_id == run_id, AgentRun.status == AgentRunStatus.RUNNING

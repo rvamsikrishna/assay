@@ -758,9 +758,13 @@ def live_agents(session: Session, run: AnalysisRun | None) -> list[dict[str, Any
         if agent_run_id is None:
             continue
         entry = spent.setdefault(
-            agent_run_id, {"model": None, "cost": 0.0, "input": 0, "output": 0}
+            agent_run_id, {"by_model": {}, "cost": 0.0, "input": 0, "output": 0}
         )
-        entry["model"] = model
+        by_model = entry["by_model"]
+        by_model[model] = by_model.get(model, 0.0) + float(cost or 0.0)
+        # The model that did most of the work. An agent's calls can run in parallel (the
+        # verifier's checks), so "the latest call" would depend on which finished first.
+        entry["model"] = max(by_model, key=lambda m: by_model[m])
         entry["cost"] += float(cost or 0.0)
         entry["input"] += int(tokens_in or 0) + int(cache_read or 0) + int(cache_write or 0)
         entry["output"] += int(tokens_out or 0)

@@ -190,6 +190,26 @@ class TestAgentRows:
         assert len(steps) == ACTIVITY_KEPT
         assert steps[-1] == f"step {ACTIVITY_KEPT + 4} with spaces"
 
+    def test_lines_logged_at_once_from_several_threads_are_all_kept(self, h: Harness) -> None:
+        run_id = _queue(h)
+        stage_ingest(h.services, run_id)
+        stage_triage(h.services, run_id)
+        row_id = _rows(h, run_id)["security"].id
+        start = threading.Barrier(4)
+
+        def log(worker: int) -> None:
+            start.wait()
+            for number in range(4):
+                add_activity(h.services, row_id, f"worker {worker} step {number}")
+
+        threads = [threading.Thread(target=log, args=(w,)) for w in range(4)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+        steps = _texts(_rows(h, run_id)["security"])
+        assert sum(1 for s in steps if s.startswith("worker ")) == 16
+
     def test_a_failed_run_stops_running_agents(self, h: Harness) -> None:
         run_id = _queue(h)
         stage_ingest(h.services, run_id)
