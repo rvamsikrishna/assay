@@ -948,6 +948,11 @@ tr.inline-row .annot { margin: var(--sp-2) 0; }
 .trial-appeared { background: var(--diff-add-bg); }
 .trial-disappeared { background: var(--diff-del-bg); }
 .strictness-options { display: flex; flex-direction: column; gap: var(--sp-3); }
+/* Review defaults (Settings > Reviews) and a repository's choice against them. */
+.switch-choice { gap: var(--sp-5); margin-bottom: var(--sp-3); }
+.review-defaults h3 { margin: var(--sp-4) 0 0; }
+.default-instructions { gap: var(--sp-2); margin-bottom: var(--sp-4); padding: var(--sp-4); border-radius: var(--radius); background: var(--surface-2); }
+.default-instructions p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 /* Settings > Model (ModelSourceForm, ModelsForm): the source as cards, a model per role. */
 .model-source { gap: var(--sp-4); }
 .choice-group { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: var(--sp-4); margin: 0; padding: 0; border: 0; }

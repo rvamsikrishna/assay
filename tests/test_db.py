@@ -132,6 +132,24 @@ def test_agent_rows_from_before_the_live_view_get_an_empty_activity(tmp_path: Pa
     assert tuple(row) == (None, None, "[]")
 
 
+def test_a_repository_left_on_strict_follows_the_default_after_upgrading(tmp_path: Path) -> None:
+    engine = make_engine(tmp_path / "db.sqlite3")
+    cfg = alembic_config()
+    with engine.begin() as conn:
+        cfg.attributes["connection"] = conn
+        command.upgrade(cfg, "0030")
+    with engine.begin() as conn:
+        _insert(conn, "repos", {"owner": "acme", "name": "shop", "strictness": "strict"})
+        _insert(conn, "repos", {"owner": "acme", "name": "api", "strictness": "relaxed"})
+
+    migrate(engine)
+
+    with engine.connect() as conn:
+        rows = conn.execute(text("SELECT name, strictness FROM repos ORDER BY name")).all()
+    # "strict" was where every repository started, so it cannot be told from a choice.
+    assert [tuple(r) for r in rows] == [("api", "relaxed"), ("shop", None)]
+
+
 def test_file_database_uses_wal_and_foreign_keys(tmp_path: Path) -> None:
     engine = make_engine(tmp_path / "db.sqlite3")
     with engine.connect() as conn:

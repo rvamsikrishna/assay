@@ -36,6 +36,7 @@ from sqlalchemy.orm import Session
 
 from assay.agent_registry import load_agents
 from assay.analysis.context_pack import render_file_diff, skip_reason
+from assay.app_settings import repo_strictness
 from assay.db.engine import session_scope
 from assay.db.models import (
     AnalysisRun,
@@ -454,7 +455,7 @@ def _in_pr_findings(session: Session, pr: PullRequest) -> list[dict[str, Any]]:
     run = done_run(session, pr.id)
     if run is None:
         return []
-    level = strictness(pr.repo.strictness)
+    level = strictness(repo_strictness(session, pr.repo))
     views = [
         {**finding_view(f, level), "pr_id": pr.id, "pr_label": _label(pr)}
         for f in run.findings

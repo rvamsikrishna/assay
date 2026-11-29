@@ -29,6 +29,8 @@ const REPO: RepoDetail = {
     { name: "high", label: "High", description: "Every reviewer looks twice. Costs the most." },
     { name: "auto", label: "Auto", description: "Chosen for each PR." },
   ],
+  own: { strictness: null, effort: "medium", checklists: null, test_files: null },
+  defaults: { instructions: "", strictness: "strict", effort: "auto", checklists: true, test_files: false },
   notes: [note],
 };
 
@@ -120,9 +122,21 @@ describe("Settings", () => {
     const set = vi.spyOn(contextApi, "setStrictness").mockResolvedValue({});
     render(<RepoSettings repoId={7} version={0} />);
     const group = await screen.findByRole("radiogroup", { name: "Strictness" });
-    expect(within(group).getByRole("radio", { name: /Strict/ })).toBeChecked();
+    // Not chosen for the repository: it follows the default, which the option names.
+    expect(within(group).getByRole("radio", { name: /Use default \(Strict\)/ })).toBeChecked();
+    expect(within(group).getByRole("radio", { name: /^Strict/ })).not.toBeChecked();
     await user.click(within(group).getByRole("radio", { name: /Relaxed/ }));
     expect(set).toHaveBeenCalledWith(7, "relaxed");
+  });
+
+  it("shows the instructions every repository gets above the repository's own", async () => {
+    vi.spyOn(contextApi, "repo").mockResolvedValue({
+      ...REPO,
+      defaults: { ...REPO.defaults, instructions: "Flag raw SQL." },
+    });
+    render(<RepoSettings repoId={7} version={0} />);
+    expect(await screen.findByText("For every repository (Settings > Reviews)")).toBeVisible();
+    expect(screen.getByText("Flag raw SQL.")).toBeVisible();
   });
 
   it("turns the language checklists off for the repository", async () => {
@@ -130,21 +144,25 @@ describe("Settings", () => {
     vi.spyOn(contextApi, "repo").mockResolvedValue(REPO);
     const set = vi.spyOn(contextApi, "setChecklists").mockResolvedValue({});
     render(<RepoSettings repoId={7} version={0} />);
-    const box = await screen.findByRole("checkbox", { name: "Use language checklists" });
-    expect(box).toBeChecked();
-    await user.click(box);
+    const group = await screen.findByRole("radiogroup", { name: "Use language checklists" });
+    expect(within(group).getByRole("radio", { name: "Use default (on)" })).toBeChecked();
+    await user.click(within(group).getByRole("radio", { name: "Off" }));
     expect(set).toHaveBeenCalledWith(7, false);
   });
 
   it("turns reviewing test files on for the repository", async () => {
     const user = userEvent.setup();
-    vi.spyOn(contextApi, "repo").mockResolvedValue(REPO);
+    vi.spyOn(contextApi, "repo").mockResolvedValue({ ...REPO, own: { ...REPO.own, test_files: false } });
     const set = vi.spyOn(contextApi, "setTestFiles").mockResolvedValue({});
     render(<RepoSettings repoId={7} version={0} />);
-    const box = await screen.findByRole("checkbox", { name: "Review test and spec files" });
-    expect(box).not.toBeChecked();
-    await user.click(box);
+    const group = await screen.findByRole("radiogroup", { name: "Review test and spec files" });
+    // Turned off for this repository, not left to the default.
+    expect(within(group).getByRole("radio", { name: "Off" })).toBeChecked();
+    expect(within(group).getByRole("radio", { name: "Use default (off)" })).not.toBeChecked();
+    await user.click(within(group).getByRole("radio", { name: "On" }));
     expect(set).toHaveBeenCalledWith(7, true);
+    await user.click(within(group).getByRole("radio", { name: "Use default (off)" }));
+    expect(set).toHaveBeenCalledWith(7, "default");
   });
 
   it("sets the review effort for the repository", async () => {
@@ -158,8 +176,11 @@ describe("Settings", () => {
     expect(screen.getByText(/Higher effort finds more on large PRs and costs more/)).toBeVisible();
     await user.click(within(group).getByRole("radio", { name: /High/ }));
     expect(set).toHaveBeenCalledWith(7, "high");
-    await user.click(within(group).getByRole("radio", { name: /Auto/ }));
+    await user.click(within(group).getByRole("radio", { name: /^Auto/ }));
     expect(set).toHaveBeenCalledWith(7, "auto");
+    // Back to the default, which is Auto here.
+    await user.click(within(group).getByRole("radio", { name: /Use default \(Auto\)/ }));
+    expect(set).toHaveBeenCalledWith(7, "default");
   });
 });
 

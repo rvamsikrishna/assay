@@ -14,6 +14,8 @@ import type {
   Note,
   RelatedView,
   RepoDetail,
+  ReviewDefaults,
+  ReviewDefaultsView,
   RepoSummary,
   ServiceLinkView,
   ChatView,
@@ -247,10 +249,12 @@ export const contextApi = {
   repo: (id: number) => request<RepoDetail>("GET", `/api/repos/${id}`),
   setInstructions: (id: number, instructions: string) =>
     request<unknown>("PUT", `/api/repos/${id}`, { instructions }),
+  /** "default" puts the repository back on the default for that setting. */
   setStrictness: (id: number, strictness: string) => request<unknown>("PUT", `/api/repos/${id}`, { strictness }),
-  setChecklists: (id: number, checklists: boolean) => request<unknown>("PUT", `/api/repos/${id}`, { checklists }),
+  setChecklists: (id: number, checklists: boolean | "default") =>
+    request<unknown>("PUT", `/api/repos/${id}`, { checklists }),
   setEffort: (id: number, effort: string) => request<unknown>("PUT", `/api/repos/${id}`, { effort }),
-  setTestFiles: (id: number, testFiles: boolean) =>
+  setTestFiles: (id: number, testFiles: boolean | "default") =>
     request<unknown>("PUT", `/api/repos/${id}`, { test_files: testFiles }),
   workspaceNotes: () => request<Note[]>("GET", "/api/notes"),
   addNote: (repoId: number | null, text: string, origin: "written" | "chat" = "written") =>
@@ -340,6 +344,12 @@ export const intakeApi = {
   get: () => request<IntakeSettings>("GET", "/api/settings/intake"),
   save: (settings: { enabled: boolean; repos: string[] }) =>
     request<IntakeSettings>("PUT", "/api/settings/intake", settings),
+};
+
+export const reviewDefaultsApi = {
+  get: () => request<ReviewDefaultsView>("GET", "/api/settings/review-defaults"),
+  save: (changes: Partial<ReviewDefaults>) =>
+    request<ReviewDefaultsView>("PUT", "/api/settings/review-defaults", changes),
 };
 
 export const modelsApi = {

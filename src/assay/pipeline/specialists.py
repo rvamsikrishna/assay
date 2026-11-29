@@ -36,6 +36,7 @@ from assay.analysis.context_pack import (
     render_file_diff,
     skip_reason,
 )
+from assay.app_settings import repo_strictness
 from assay.db.engine import session_scope
 from assay.db.models import (
     AgentRun,
@@ -837,7 +838,7 @@ def _review_settings(
     """The run's review effort, what its repository's reviews leave out, and Auto's choice of
     a stronger model for a risky PR's security and correctness."""
     pr = session.get(PullRequest, run.pr_id)
-    level = strictness(pr.repo.strictness if pr is not None else None)
+    level = strictness(repo_strictness(session, pr.repo) if pr is not None else None)
     deep = deep_review_for(session, services, run)
     return run_effort(session, services, run), reviewer_note(level), deep
 

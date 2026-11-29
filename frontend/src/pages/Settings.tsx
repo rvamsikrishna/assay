@@ -7,10 +7,13 @@ import { ModelsForm } from "../components/ModelsForm";
 import { ModelSourceForm } from "../components/ModelSourceForm";
 import { NotesEditor } from "../components/NotesEditor";
 import { ProbingForm } from "../components/ProbingForm";
+import { LevelChoice, SwitchChoice } from "../components/ReviewChoices";
+import { ReviewDefaultsForm } from "../components/ReviewDefaultsForm";
 import { ServiceLinkList } from "../components/Related";
 import { ThemeSwitch } from "../components/ThemeSwitch";
 import { errorMessage } from "../lib/format";
 import { navigate, useResource } from "../lib/hooks";
+import { levelLabel, ownChoice } from "../lib/reviewDefaults";
 import { parseSettingsTab, SETTINGS_TABS, settingsPath, type SettingsTab } from "../lib/settingsTabs";
 import type { RepoSummary } from "../types";
 
@@ -210,6 +213,10 @@ export function Settings({ version }: { version: number }) {
         "reviews",
         <>
           <section>
+            <h2>Review defaults</h2>
+            <ReviewDefaultsForm version={version} />
+          </section>
+          <section>
             <h2>Review requests</h2>
             <IntakeForm version={version} />
           </section>
@@ -319,8 +326,14 @@ export function RepoSettings({ repoId, version }: { repoId: number; version: num
         <h3>Review instructions</h3>
         <p className="muted small">
           How you want this repository reviewed, e.g. “Flag any raw SQL. Public API changes need a changelog entry.”
-          Reviews, explanations, drafts and chat follow them.
+          Reviews, explanations, drafts and chat follow them, after the instructions for every repository.
         </p>
+        {data.defaults.instructions.trim() && (
+          <div className="stack default-instructions">
+            <span className="small sub">For every repository (Settings &gt; Reviews)</span>
+            <p className="small">{data.defaults.instructions}</p>
+          </div>
+        )}
         <textarea
           aria-label="Review instructions"
           value={instructions}
@@ -342,23 +355,18 @@ export function RepoSettings({ repoId, version }: { repoId: number; version: num
           What the assessment shows and the review drafts. Every agent still runs and the verdict is unchanged; hidden
           findings are one click away.
         </p>
-        <div className="strictness-options" role="radiogroup" aria-label="Strictness">
-          {data.strictness_levels.map((level) => (
-            <label key={level.name}>
-              <input
-                type="radio"
-                name="strictness"
-                checked={data.strictness === level.name}
-                onChange={() => {
-                  contextApi.setStrictness(repoId, level.name).then(repo.reload, (err: unknown) => {
-                    setStatus(errorMessage(err));
-                  });
-                }}
-              />{" "}
-              <strong>{level.label}</strong> <span className="muted small">{level.description}</span>
-            </label>
-          ))}
-        </div>
+        <LevelChoice
+          label="Strictness"
+          name="strictness"
+          levels={data.strictness_levels}
+          value={ownChoice(data.own.strictness)}
+          defaultName={levelLabel(data.strictness_levels, data.defaults.strictness)}
+          onChoose={(level) => {
+            contextApi.setStrictness(repoId, level).then(repo.reload, (err: unknown) => {
+              setStatus(errorMessage(err));
+            });
+          }}
+        />
       </section>
       <section>
         <h3>Review effort</h3>
@@ -366,38 +374,32 @@ export function RepoSettings({ repoId, version }: { repoId: number; version: num
           How hard the reviewers look. Higher effort finds more on large PRs and costs more; the cost estimate counts
           it.
         </p>
-        <div className="strictness-options" role="radiogroup" aria-label="Review effort">
-          {data.effort_levels.map((level) => (
-            <label key={level.name}>
-              <input
-                type="radio"
-                name="effort"
-                checked={data.effort === level.name}
-                onChange={() => {
-                  contextApi.setEffort(repoId, level.name).then(repo.reload, (err: unknown) => {
-                    setStatus(errorMessage(err));
-                  });
-                }}
-              />{" "}
-              <strong>{level.label}</strong> <span className="muted small">{level.description}</span>
-            </label>
-          ))}
-        </div>
+        <LevelChoice
+          label="Review effort"
+          name="effort"
+          levels={data.effort_levels}
+          value={ownChoice(data.own.effort)}
+          defaultName={levelLabel(data.effort_levels, data.defaults.effort)}
+          onChoose={(level) => {
+            contextApi.setEffort(repoId, level).then(repo.reload, (err: unknown) => {
+              setStatus(errorMessage(err));
+            });
+          }}
+        />
       </section>
       <section>
         <h3>Language checklists</h3>
-        <label>
-          <input
-            type="checkbox"
-            checked={data.checklists}
-            onChange={(e) => {
-              contextApi.setChecklists(repoId, e.target.checked).then(repo.reload, (err: unknown) => {
-                setStatus(errorMessage(err));
-              });
-            }}
-          />{" "}
-          Use language checklists
-        </label>
+        <SwitchChoice
+          label="Use language checklists"
+          name="checklists"
+          value={ownChoice(data.own.checklists)}
+          defaultOn={data.defaults.checklists}
+          onChoose={(choice) => {
+            contextApi.setChecklists(repoId, choice).then(repo.reload, (err: unknown) => {
+              setStatus(errorMessage(err));
+            });
+          }}
+        />
         <p className="muted small">
           Reviewers get a short checklist for each kind of file in the PR, such as Python, SQL or TypeScript, to help
           them be precise. Rules in the repository's .opencodereview/rule.json apply either way.
@@ -405,18 +407,17 @@ export function RepoSettings({ repoId, version }: { repoId: number; version: num
       </section>
       <section>
         <h3>Test files</h3>
-        <label>
-          <input
-            type="checkbox"
-            checked={data.test_files}
-            onChange={(e) => {
-              contextApi.setTestFiles(repoId, e.target.checked).then(repo.reload, (err: unknown) => {
-                setStatus(errorMessage(err));
-              });
-            }}
-          />{" "}
-          Review test and spec files
-        </label>
+        <SwitchChoice
+          label="Review test and spec files"
+          name="test-files"
+          value={ownChoice(data.own.test_files)}
+          defaultOn={data.defaults.test_files}
+          onChoose={(choice) => {
+            contextApi.setTestFiles(repoId, choice).then(repo.reload, (err: unknown) => {
+              setStatus(errorMessage(err));
+            });
+          }}
+        />
         <p className="muted small">
           Off by default to save tokens: test and spec files are listed with the PR's files, but their code is not sent
           to the reviewers. Applies from the next analysis.

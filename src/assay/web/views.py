@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session, object_session
 
 from assay.agent_registry import agent_names
 from assay.analysis.risk import risk_parts
+from assay.app_settings import repo_strictness
 from assay.chat.conversation import chat_job_active, latest_conversation
 from assay.db.models import (
     Agent,
@@ -812,7 +813,7 @@ def pr_detail(session: Session, pr: PullRequest) -> dict[str, Any]:
     snapshot = review_snapshot(session, pr.id)
     findings = list(done.findings) if done else []
     agents = list(done.agent_runs) if done else []
-    level = strictness(pr.repo.strictness)
+    level = strictness(repo_strictness(session, pr.repo))
     names = agent_names(session)
     states = heading_states(
         [

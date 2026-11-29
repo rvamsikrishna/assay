@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from assay.app_settings import repo_strictness
 from assay.db.engine import session_scope
 from assay.db.models import (
     AnalysisRun,
@@ -97,7 +98,7 @@ def generate_drafts(services: Services, run_id: int, *, only_shortlisted: bool =
             raise PipelineError("review generation needs a finished analysis")
         view = load_snapshot_view(session, run.snapshot_id)
         pr_row = session.get(PullRequest, view.pr_id)
-        level = strictness(pr_row.repo.strictness if pr_row is not None else None)
+        level = strictness(repo_strictness(session, pr_row.repo) if pr_row else None)
         kept = session.scalars(
             select(DraftComment).where(
                 DraftComment.pr_id == view.pr_id,

@@ -19,10 +19,17 @@ from assay.analysis.paths import is_secret_path, language
 from assay.analysis.related import find_references
 from assay.app_settings import (
     SettingsError,
+    checklists_choice,
     checklists_enabled,
+    default_effort,
+    repo_strictness,
+    review_defaults,
     review_effort,
+    review_effort_choice,
     reviews_test_files,
+    reviews_test_files_choice,
     save_checklists_enabled,
+    save_review_defaults,
     save_review_effort,
     save_reviews_test_files,
 )
@@ -93,7 +100,7 @@ from assay.review.anchor import split_lines
 from assay.review.categories import CATEGORY_SLUGS
 from assay.review.effort import AUTO_OPTION
 from assay.review.effort import PRESETS as EFFORT_PRESETS
-from assay.review.strictness import LEVELS, strictness
+from assay.review.strictness import LEVELS
 from assay.secrets import SecretMissingError
 from assay.services import Services
 from assay.tags import TagError
@@ -734,11 +741,23 @@ def post_chat(
     return {"conversation_id": conversation.id}
 
 
+# "default" puts a repository back on the default for that setting (Settings > Reviews).
+USE_DEFAULT = "default"
+
+
 class RepoBody(BaseModel):
     instructions: str | None = Field(default=None, max_length=20000)
     strictness: str | None = None
-    checklists: bool | None = None
+    checklists: bool | Literal["default"] | None = None
     effort: str | None = None
+    test_files: bool | Literal["default"] | None = None
+
+
+class ReviewDefaultsBody(BaseModel):
+    instructions: str | None = Field(default=None, max_length=20000)
+    strictness: str | None = None
+    effort: str | None = None
+    checklists: bool | None = None
     test_files: bool | None = None
 
 
@@ -788,6 +807,47 @@ def repos(session: SessionDep) -> list[dict[str, Any]]:
     return out
 
 
+def _levels() -> dict[str, Any]:
+    return {
+        "strictness_levels": [level.to_json() for level in LEVELS.values()],
+        "effort_levels": [
+            *(level.to_json() for level in EFFORT_PRESETS.values()),
+            dict(AUTO_OPTION),
+        ],
+    }
+
+
+def _defaults_view(session: Session, services: Services) -> dict[str, Any]:
+    defaults = review_defaults(session)
+    return {
+        "instructions": defaults.instructions,
+        "strictness": defaults.strictness,
+        "effort": default_effort(session, services.settings.default_repo_effort),
+        "checklists": defaults.checklists,
+        "test_files": defaults.test_files,
+    }
+
+
+def _repo_settings(session: Session, services: Services, repo: Repo) -> dict[str, Any]:
+    """What reviews of the repository use, which of it the repository chose itself (None:
+    the default), and the defaults."""
+    return {
+        "id": repo.id,
+        "instructions": repo.instructions,
+        "strictness": repo_strictness(session, repo),
+        "checklists": checklists_enabled(session, repo.id),
+        "test_files": reviews_test_files(session, repo.id),
+        "effort": review_effort(session, repo.id, services.settings.default_repo_effort),
+        "own": {
+            "strictness": repo.strictness if repo.strictness in LEVELS else None,
+            "effort": review_effort_choice(session, repo.id),
+            "checklists": checklists_choice(session, repo.id),
+            "test_files": reviews_test_files_choice(session, repo.id),
+        },
+        "defaults": _defaults_view(session, services),
+    }
+
+
 @router.get("/repos/{repo_id}")
 def repo_detail(repo_id: int, session: SessionDep, services: ServicesDep) -> dict[str, Any]:
     repo = _get_repo(session, repo_id)
@@ -795,18 +855,9 @@ def repo_detail(repo_id: int, session: SessionDep, services: ServicesDep) -> dic
         select(KnowledgeNote).where(KnowledgeNote.repo_id == repo_id).order_by(KnowledgeNote.id)
     )
     return {
-        "id": repo.id,
+        **_repo_settings(session, services, repo),
         "full_name": repo.full_name,
-        "instructions": repo.instructions,
-        "strictness": strictness(repo.strictness).name,
-        "strictness_levels": [level.to_json() for level in LEVELS.values()],
-        "checklists": checklists_enabled(session, repo.id),
-        "test_files": reviews_test_files(session, repo.id),
-        "effort": review_effort(session, repo.id, services.settings.default_repo_effort),
-        "effort_levels": [
-            *(level.to_json() for level in EFFORT_PRESETS.values()),
-            dict(AUTO_OPTION),
-        ],
+        **_levels(),
         "notes": [_note_view(n) for n in notes],
     }
 
@@ -817,30 +868,52 @@ def update_repo(
 ) -> dict[str, Any]:
     repo = _get_repo(session, repo_id)
     if body.strictness is not None:
-        if body.strictness not in LEVELS:
+        if body.strictness != USE_DEFAULT and body.strictness not in LEVELS:
             raise HTTPException(422, f"unknown strictness {body.strictness!r}")
-        repo.strictness = body.strictness
+        repo.strictness = None if body.strictness == USE_DEFAULT else body.strictness
     if body.instructions is not None:
         repo.instructions = body.instructions
     if body.checklists is not None:
-        save_checklists_enabled(session, repo.id, body.checklists)
+        choice = None if body.checklists == USE_DEFAULT else bool(body.checklists)
+        save_checklists_enabled(session, repo.id, choice)
     if body.test_files is not None:
-        save_reviews_test_files(session, repo.id, body.test_files)
+        choice = None if body.test_files == USE_DEFAULT else bool(body.test_files)
+        save_reviews_test_files(session, repo.id, choice)
     if body.effort is not None:
+        level = None if body.effort == USE_DEFAULT else body.effort
         try:
-            save_review_effort(session, repo.id, body.effort)
+            save_review_effort(session, repo.id, level)
         except SettingsError as exc:
             raise HTTPException(422, str(exc)) from exc
     session.commit()
     _changed(services)
-    return {
-        "id": repo.id,
-        "instructions": repo.instructions,
-        "strictness": strictness(repo.strictness).name,
-        "checklists": checklists_enabled(session, repo.id),
-        "test_files": reviews_test_files(session, repo.id),
-        "effort": review_effort(session, repo.id, services.settings.default_repo_effort),
-    }
+    return _repo_settings(session, services, repo)
+
+
+@router.get("/settings/review-defaults")
+def get_review_defaults(session: SessionDep, services: ServicesDep) -> dict[str, Any]:
+    """How repositories are reviewed unless they choose otherwise."""
+    return {**_defaults_view(session, services), **_levels()}
+
+
+@router.put("/settings/review-defaults")
+def put_review_defaults(
+    body: ReviewDefaultsBody, session: SessionDep, services: ServicesDep
+) -> dict[str, Any]:
+    try:
+        save_review_defaults(
+            session,
+            instructions=body.instructions,
+            strictness=body.strictness,
+            effort=body.effort,
+            checklists=body.checklists,
+            test_files=body.test_files,
+        )
+    except SettingsError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    session.commit()
+    _changed(services)
+    return {**_defaults_view(session, services), **_levels()}
 
 
 @router.get("/notes")

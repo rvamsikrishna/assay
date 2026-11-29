@@ -20,7 +20,7 @@ from assay.analysis.context_pack import (
 )
 from assay.analysis.conventions import read_conventions
 from assay.analysis.paths import is_test_path
-from assay.app_settings import checklists_enabled, review_effort
+from assay.app_settings import checklists_enabled, review_effort, review_instructions
 from assay.db.models import AnalysisRun, KnowledgeNote, PrSnapshot, PullRequest, Repo, RunStatus
 from assay.git.diff_parse import DiffFile, DiffSide
 from assay.git.mirror import Mirror
@@ -91,7 +91,7 @@ def load_snapshot_view(session: Session, snapshot_id: int) -> SnapshotView:
         repo_owner=repo.owner,
         repo_name=repo.name,
         remote_url=repo.remote_url,
-        instructions=repo.instructions,
+        instructions=review_instructions(session, repo),
         number=pr.number,
         title=pr.title,
         body=pr.body,

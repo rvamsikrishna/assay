@@ -1114,16 +1114,41 @@ export interface StrictnessLevel {
   draft_nits: boolean;
 }
 
+/** How every repository is reviewed unless it chooses otherwise (Settings > Reviews). */
+export interface ReviewDefaults {
+  /** Added before each repository's own instructions. */
+  instructions: string;
+  strictness: StrictnessLevel["name"];
+  effort: EffortLevel["name"];
+  checklists: boolean;
+  test_files: boolean;
+}
+
+export interface ReviewDefaultsView extends ReviewDefaults {
+  strictness_levels: StrictnessLevel[];
+  effort_levels: EffortLevel[];
+}
+
 export interface RepoDetail {
   id: number;
   full_name: string;
+  /** The repository's own instructions; the default ones are in defaults. */
   instructions: string;
+  /** What reviews of the repository use: its own choice, else the default. */
   strictness: StrictnessLevel["name"];
   strictness_levels: StrictnessLevel[];
   checklists: boolean;
   test_files: boolean;
   effort: EffortLevel["name"];
   effort_levels: EffortLevel[];
+  /** What the repository chose itself; null follows the default. */
+  own: {
+    strictness: StrictnessLevel["name"] | null;
+    effort: EffortLevel["name"] | null;
+    checklists: boolean | null;
+    test_files: boolean | null;
+  };
+  defaults: ReviewDefaults;
   notes: Note[];
 }
 

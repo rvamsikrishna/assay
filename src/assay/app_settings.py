@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import re
 from collections.abc import Collection
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from typing import Any, Final
 
 from sqlalchemy.orm import Session
 
-from assay.db.models import AppSetting
+from assay.db.models import AppSetting, Repo
+from assay.review.strictness import DEFAULT_STRICTNESS
+from assay.review.strictness import LEVELS as STRICTNESS_LEVELS
 
 SPENDING_KEY: Final = "spending"
 UPDATES_KEY: Final = "updates"
@@ -216,80 +218,197 @@ def save_model_choices(session: Session, choices: dict[str, str | None]) -> dict
     return saved
 
 
-CHECKLISTS_KEY: Final = "checklists"
-
-
-def checklists_enabled(session: Session, repo_id: int) -> bool:
-    """Whether reviews of this repository use the language checklists; on unless turned off."""
-    row = session.get(AppSetting, CHECKLISTS_KEY)
-    off = row.value.get("off_repos", []) if row is not None else []
-    return not (isinstance(off, list) and repo_id in off)
-
-
-def save_checklists_enabled(session: Session, repo_id: int, enabled: bool) -> bool:
-    row = session.get(AppSetting, CHECKLISTS_KEY)
-    current = row.value.get("off_repos", []) if row is not None else []
-    off = sorted({int(r) for r in current if isinstance(r, int)} - {repo_id})
-    if not enabled:
-        off = sorted([*off, repo_id])
-    if row is None:
-        session.add(AppSetting(key=CHECKLISTS_KEY, value={"off_repos": off}))
-    else:
-        row.value = {**row.value, "off_repos": off}
-    session.flush()
-    return enabled
-
-
-TEST_FILES_KEY: Final = "test_files"
-
-
-def reviews_test_files(session: Session, repo_id: int) -> bool:
-    """Whether reviews of this repository read test and spec files; off unless turned on.
-    Off, they are still listed with the PR's files, so reviewers know tests were changed."""
-    row = session.get(AppSetting, TEST_FILES_KEY)
-    on = row.value.get("on_repos", []) if row is not None else []
-    return isinstance(on, list) and repo_id in on
-
-
-def save_reviews_test_files(session: Session, repo_id: int, reviewed: bool) -> bool:
-    row = session.get(AppSetting, TEST_FILES_KEY)
-    current = row.value.get("on_repos", []) if row is not None else []
-    on = sorted({int(r) for r in current if isinstance(r, int)} - {repo_id})
-    if reviewed:
-        on = sorted([*on, repo_id])
-    if row is None:
-        session.add(AppSetting(key=TEST_FILES_KEY, value={"on_repos": on}))
-    else:
-        row.value = {**row.value, "on_repos": on}
-    session.flush()
-    return reviewed
-
-
-EFFORT_KEY: Final = "review_effort"
+DEFAULTS_KEY: Final = "review_defaults"
 # Auto picks one of the others for each PR (review.effort.auto_level).
 EFFORT_LEVELS: Final = ("low", "medium", "high", "auto")
 
 
-def review_effort(session: Session, repo_id: int, default: str = "medium") -> str:
-    """The repository's review effort (review.effort): low, medium, high or auto."""
-    row = session.get(AppSetting, EFFORT_KEY)
-    repos = row.value.get("repos", {}) if row is not None else {}
-    level = repos.get(str(repo_id)) if isinstance(repos, dict) else None
-    return level if level in EFFORT_LEVELS else default
+@dataclass(frozen=True)
+class ReviewDefaults:
+    """How every repository is reviewed unless its own settings say otherwise (Settings >
+    Reviews). Instructions add to a repository's own; the rest are replaced by its choice."""
+
+    instructions: str = ""
+    strictness: str = DEFAULT_STRICTNESS
+    # None follows the app's configuration (config.default_repo_effort).
+    effort: str | None = None
+    checklists: bool = True
+    test_files: bool = False
+
+    def to_json(self) -> dict[str, Any]:
+        return asdict(self)
 
 
-def save_review_effort(session: Session, repo_id: int, level: str) -> str:
-    if level not in EFFORT_LEVELS:
-        raise SettingsError(f"unknown effort {level!r}; choose low, medium, high or auto")
-    row = session.get(AppSetting, EFFORT_KEY)
-    current = row.value.get("repos", {}) if row is not None else {}
-    repos = {str(k): v for k, v in current.items()} if isinstance(current, dict) else {}
-    repos[str(repo_id)] = level
+def review_defaults(session: Session) -> ReviewDefaults:
+    row = session.get(AppSetting, DEFAULTS_KEY)
+    value = row.value if row is not None else {}
+    fallback = ReviewDefaults()
+    strict = value.get("strictness")
+    effort = value.get("effort")
+    return ReviewDefaults(
+        instructions=str(value.get("instructions") or ""),
+        strictness=strict if strict in STRICTNESS_LEVELS else fallback.strictness,
+        effort=effort if effort in EFFORT_LEVELS else None,
+        checklists=bool(value.get("checklists", fallback.checklists)),
+        test_files=bool(value.get("test_files", fallback.test_files)),
+    )
+
+
+def save_review_defaults(
+    session: Session,
+    *,
+    instructions: str | None = None,
+    strictness: str | None = None,
+    effort: str | None = None,
+    checklists: bool | None = None,
+    test_files: bool | None = None,
+) -> ReviewDefaults:
+    """Change some of the defaults; the ones left as None keep their value."""
+    if strictness is not None and strictness not in STRICTNESS_LEVELS:
+        raise SettingsError(f"unknown strictness {strictness!r}")
+    if effort is not None and effort not in EFFORT_LEVELS:
+        raise SettingsError(f"unknown effort {effort!r}; choose low, medium, high or auto")
+    value = review_defaults(session)
+    if instructions is not None:
+        value = replace(value, instructions=instructions)
+    if strictness is not None:
+        value = replace(value, strictness=strictness)
+    if effort is not None:
+        value = replace(value, effort=effort)
+    if checklists is not None:
+        value = replace(value, checklists=checklists)
+    if test_files is not None:
+        value = replace(value, test_files=test_files)
+    row = session.get(AppSetting, DEFAULTS_KEY)
     if row is None:
-        session.add(AppSetting(key=EFFORT_KEY, value={"repos": repos}))
+        session.add(AppSetting(key=DEFAULTS_KEY, value=value.to_json()))
     else:
-        row.value = {**row.value, "repos": repos}
+        row.value = value.to_json()
     session.flush()
+    return value
+
+
+def repo_strictness(session: Session, repo: Repo) -> str:
+    """The repository's strictness (review.strictness): its own choice, else the default."""
+    own = repo.strictness
+    return own if own in STRICTNESS_LEVELS else review_defaults(session).strictness
+
+
+def review_instructions(session: Session, repo: Repo) -> str:
+    """The instructions reviews of this repository follow: the default ones for every
+    repository, then the repository's own."""
+    common = review_defaults(session).instructions.strip()
+    own = repo.instructions.strip()
+    if common and own:
+        return f"For every repository:\n{common}\n\nFor this repository:\n{own}"
+    return common or own
+
+
+# A repository's own choices are stored by repository id under "repos"; an id that is absent
+# follows the default. Older versions kept checklists as a list of repositories turned off
+# ("off_repos") and test files as a list turned on ("on_repos"); those still count as choices.
+CHECKLISTS_KEY: Final = "checklists"
+TEST_FILES_KEY: Final = "test_files"
+EFFORT_KEY: Final = "review_effort"
+_LEGACY_LISTS: Final = {CHECKLISTS_KEY: ("off_repos", False), TEST_FILES_KEY: ("on_repos", True)}
+
+
+def _repo_choice(session: Session, key: str, repo_id: int) -> object | None:
+    row = session.get(AppSetting, key)
+    if row is None:
+        return None
+    repos = row.value.get("repos", {})
+    if isinstance(repos, dict) and str(repo_id) in repos:
+        chosen: object = repos[str(repo_id)]
+        return chosen
+    if key in _LEGACY_LISTS:
+        name, value = _LEGACY_LISTS[key]
+        listed = row.value.get(name, [])
+        if isinstance(listed, list) and repo_id in listed:
+            return value
+    return None
+
+
+def _save_repo_choice(session: Session, key: str, repo_id: int, value: object | None) -> None:
+    """Store a repository's choice, or with None go back to the default."""
+    row = session.get(AppSetting, key)
+    stored: dict[str, Any] = dict(row.value) if row is not None else {}
+    current = stored.get("repos", {})
+    repos = {str(k): v for k, v in current.items()} if isinstance(current, dict) else {}
+    repos.pop(str(repo_id), None)
+    if value is not None:
+        repos[str(repo_id)] = value
+    stored["repos"] = repos
+    if key in _LEGACY_LISTS:
+        name, _ = _LEGACY_LISTS[key]
+        listed = stored.get(name, [])
+        stored[name] = [r for r in listed if r != repo_id] if isinstance(listed, list) else []
+    if row is None:
+        session.add(AppSetting(key=key, value=stored))
+    else:
+        row.value = stored
+    session.flush()
+
+
+def checklists_choice(session: Session, repo_id: int) -> bool | None:
+    """The repository's own choice about the language checklists, or None for the default."""
+    value = _repo_choice(session, CHECKLISTS_KEY, repo_id)
+    return value if isinstance(value, bool) else None
+
+
+def checklists_enabled(session: Session, repo_id: int) -> bool:
+    """Whether reviews of this repository use the language checklists (on by default)."""
+    own = checklists_choice(session, repo_id)
+    return review_defaults(session).checklists if own is None else own
+
+
+def save_checklists_enabled(session: Session, repo_id: int, enabled: bool | None) -> bool:
+    """Turn the checklists on or off for the repository, or with None follow the default."""
+    _save_repo_choice(session, CHECKLISTS_KEY, repo_id, enabled)
+    return checklists_enabled(session, repo_id)
+
+
+def reviews_test_files_choice(session: Session, repo_id: int) -> bool | None:
+    """The repository's own choice about reviewing test files, or None for the default."""
+    value = _repo_choice(session, TEST_FILES_KEY, repo_id)
+    return value if isinstance(value, bool) else None
+
+
+def reviews_test_files(session: Session, repo_id: int) -> bool:
+    """Whether reviews of this repository read test and spec files (off by default).
+    Off, they are still listed with the PR's files, so reviewers know tests were changed."""
+    own = reviews_test_files_choice(session, repo_id)
+    return review_defaults(session).test_files if own is None else own
+
+
+def save_reviews_test_files(session: Session, repo_id: int, reviewed: bool | None) -> bool:
+    """Review test files in the repository or not, or with None follow the default."""
+    _save_repo_choice(session, TEST_FILES_KEY, repo_id, reviewed)
+    return reviews_test_files(session, repo_id)
+
+
+def review_effort_choice(session: Session, repo_id: int) -> str | None:
+    """The repository's own review effort, or None for the default."""
+    value = _repo_choice(session, EFFORT_KEY, repo_id)
+    return value if isinstance(value, str) and value in EFFORT_LEVELS else None
+
+
+def default_effort(session: Session, fallback: str = "medium") -> str:
+    """The review effort of repositories that have not chosen one."""
+    return review_defaults(session).effort or fallback
+
+
+def review_effort(session: Session, repo_id: int, default: str = "medium") -> str:
+    """The repository's review effort (review.effort): low, medium, high or auto. `default`
+    is the app's configured one, used when no default was chosen in Settings either."""
+    return review_effort_choice(session, repo_id) or default_effort(session, default)
+
+
+def save_review_effort(session: Session, repo_id: int, level: str | None) -> str | None:
+    """Set the repository's review effort, or with None follow the default."""
+    if level is not None and level not in EFFORT_LEVELS:
+        raise SettingsError(f"unknown effort {level!r}; choose low, medium, high or auto")
+    _save_repo_choice(session, EFFORT_KEY, repo_id, level)
     return level
 
 
