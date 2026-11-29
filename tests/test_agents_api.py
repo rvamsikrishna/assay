@@ -9,7 +9,18 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 
-from assay.db.models import AgentRun, Finding
+from assay.agent_stats import comment_outcome
+from assay.db.engine import session_scope
+from assay.db.models import (
+    AgentRun,
+    DraftComment,
+    Finding,
+    FindingState,
+    PostedComment,
+    PostedReview,
+    ReviewEvent,
+    Side,
+)
 from assay.jobs import DEFAULT_HANDLERS, claim_next, run_job
 from assay.review.agents import AGENT_TEMPLATE, DEFAULTS_BY_SLUG
 from assay.web.app import create_app
@@ -273,14 +284,18 @@ class TestStats:
         agents = _agents(client)
         correctness = agents["correctness"]["stats"]
         # Raised: the merged injection, the KeyError and the invented one.
-        assert correctness == {
+        assert {k: correctness[k] for k in ("raised", "drafted", "posted", "dismissed")} == {
             "raised": 3,
             "drafted": 2,
             "posted": 0,
             "dismissed": 1,
-            "rejected": 0,
-            "accept_rate": 0.667,
         }
+        assert (correctness["rejected"], correctness["accept_rate"]) == (0, 0.667)
+        # Nothing posted yet, so nothing addressed; the dismissal gave no reason.
+        assert (correctness["addressed"], correctness["address_rate"]) == (0, None)
+        assert correctness["cost_per_addressed"] is None
+        assert correctness["dismissed_because"] == {}
+        assert correctness["cost_usd"] > 0
         assert agents["design"]["stats"]["accept_rate"] is None
 
         # Re-analysing does not count the same PR twice.
@@ -371,3 +386,72 @@ class TestDismissReason:
             "reason": "",
         }
         assert client.post(url, json={"state": "dismissed", "reason": "boring"}).status_code == 422
+
+
+class TestOutcomes:
+    def test_posted_comments_count_as_addressed_or_pushed_back(
+        self, client: TestClient, h: Harness
+    ) -> None:
+        pr_id = _analyse(client, h)
+        assert client.post(f"/api/prs/{pr_id}/review/generate").status_code == 200
+        _drain(h)
+        with session_scope(h.sessions) as session:
+            drafts = [
+                d
+                for d in session.scalars(select(DraftComment).where(DraftComment.pr_id == pr_id))
+                if d.source_finding_id is not None
+            ]
+            assert len(drafts) >= 2
+            review = PostedReview(
+                pr_id=pr_id, head_sha=h.head_sha, event=ReviewEvent.COMMENT, github_review_id=1
+            )
+            session.add(review)
+            session.flush()
+            changed, accepted = drafts[0], drafts[1]
+            for draft, extra in (
+                (changed, {"anchored_lines_changed": True}),
+                (accepted, {"settled": "reply_accepted"}),
+            ):
+                session.add(
+                    PostedComment(
+                        posted_review_id=review.id,
+                        draft_id=draft.id,
+                        path=draft.path or "api.py",
+                        side=Side.RIGHT,
+                        line=draft.end_line or 1,
+                        body="x",
+                        **extra,
+                    )
+                )
+            finding = session.get(Finding, changed.source_finding_id)
+            assert finding is not None
+            agents = {str(s["agent"]) for s in finding.sources}
+            dismissed = session.scalars(
+                select(Finding).where(
+                    Finding.pr_id == pr_id, Finding.id.not_in([d.source_finding_id for d in drafts])
+                )
+            ).first()
+            if dismissed is not None:
+                dismissed.state = FindingState.DISMISSED
+                dismissed.dismiss_reason = "wrong"
+
+        stats = {a["slug"]: a["stats"] for a in client.get("/api/agents").json()["agents"]}
+        for agent in agents:
+            assert stats[agent]["addressed"] >= 1
+            assert stats[agent]["address_rate"] is not None
+            assert stats[agent]["cost_per_addressed"] is not None
+        assert sum(s["pushed_back"] for s in stats.values()) >= 1
+        if dismissed is not None:
+            assert any(s["dismissed_because"].get("wrong") for s in stats.values())
+
+
+def test_comment_outcome() -> None:
+    def comment(**values: object) -> PostedComment:
+        return PostedComment(**values)
+
+    assert comment_outcome(comment(anchored_lines_changed=True)) == "addressed"
+    assert comment_outcome(comment(thread_resolved=True)) == "addressed"
+    assert comment_outcome(comment(settled="reply_accepted")) == "pushed_back"
+    assert comment_outcome(comment(reply_check={"verdict": "reply_holds"})) == "pushed_back"
+    assert comment_outcome(comment(reply_check={"verdict": "comment_stands"})) == "waiting"
+    assert comment_outcome(comment()) == "waiting"

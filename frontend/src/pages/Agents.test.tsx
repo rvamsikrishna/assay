@@ -8,10 +8,18 @@ import type { AgentDetail, AgentList, AgentSummary, Trial, TrialItem, TrialList 
 import { AgentPage, Agents, NewAgentPage } from "./Agents";
 
 const CATEGORIES = { security: "Security risks", tests: "Tests", correctness: "Correctness" };
+const NO_OUTCOMES = {
+  addressed: 0,
+  pushed_back: 0,
+  address_rate: null,
+  dismissed_because: {},
+  cost_usd: 0,
+  cost_per_addressed: null,
+};
 
 function summary(overrides: Partial<AgentSummary> = {}): AgentSummary {
   return {
-    stats: { raised: 0, drafted: 0, posted: 0, dismissed: 0, rejected: 0, accept_rate: null },
+    stats: { raised: 0, drafted: 0, posted: 0, dismissed: 0, rejected: 0, accept_rate: null, ...NO_OUTCOMES },
     misses: {},
     slug: "testing",
     name: "Testing",
@@ -48,7 +56,20 @@ const LIST: AgentList = {
     summary({
       modified: true,
       version: 3,
-      stats: { raised: 10, drafted: 6, posted: 4, dismissed: 2, rejected: 1, accept_rate: 0.75 },
+      stats: {
+        raised: 10,
+        drafted: 6,
+        posted: 4,
+        dismissed: 2,
+        rejected: 1,
+        accept_rate: 0.75,
+        addressed: 3,
+        pushed_back: 1,
+        address_rate: 0.75,
+        dismissed_because: { wrong: 1 },
+        cost_usd: 0.6,
+        cost_per_addressed: 0.2,
+      },
       misses: { tests: 2 },
     }),
     summary({ slug: "payments", name: "Payments", built_in: false, enabled: false, categories: ["correctness"], rules: [] }),
@@ -110,7 +131,7 @@ describe("Agents list", () => {
     expect(testing).toHaveTextContent("Tests");
     expect(testing).toHaveTextContent("code changes and no test file does; triage");
     expect(testing).toHaveTextContent("v3edited");
-    expect(testing).toHaveTextContent("10 raised · 75% kept · 2 dismissed · 1 rejected · 2 missed");
+    expect(testing).toHaveTextContent("10 raised · 75% kept · 2 dismissed · 1 rejected · 75% addressed · 2 missed");
     expect(screen.getByTestId("agent-row-security")).toHaveTextContent("always");
     expect(screen.getByTestId("agent-row-security")).toHaveTextContent("no findings yet");
     const payments = screen.getByTestId("agent-row-payments");
@@ -238,7 +259,20 @@ describe("AgentPage", () => {
   it("shows the agent's results and misses", async () => {
     vi.spyOn(agentsApi, "get").mockResolvedValue(
       detail({
-        stats: { raised: 4, drafted: 1, posted: 1, dismissed: 3, rejected: 0, accept_rate: 0.25 },
+        stats: {
+          raised: 4,
+          drafted: 1,
+          posted: 1,
+          dismissed: 3,
+          rejected: 0,
+          accept_rate: 0.25,
+          addressed: 1,
+          pushed_back: 1,
+          address_rate: 0.5,
+          dismissed_because: { wrong: 2, style: 1 },
+          cost_usd: 0.3,
+          cost_per_addressed: 0.3,
+        },
         misses: { tests: 2 },
       }),
     );
@@ -246,6 +280,9 @@ describe("AgentPage", () => {
     const stats = await screen.findByTestId("agent-stats");
     expect(stats).toHaveTextContent("Kept1 (25%), 1 posted");
     expect(stats).toHaveTextContent("Missed2 under Tests");
+    expect(screen.getByTestId("agent-addressed")).toHaveTextContent("1 (50%), 1 pushed back");
+    expect(stats).toHaveTextContent("Cost per addressed comment$0.300");
+    expect(stats).toHaveTextContent("Dismissed3 (2 wrong, 1 style)");
   });
 
   it("tries the editor's text on a past PR and shows what changed", async () => {

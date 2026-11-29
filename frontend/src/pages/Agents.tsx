@@ -6,6 +6,8 @@ import { errorMessage, locationLabel, percent } from "../lib/format";
 import { navigate, useResource } from "../lib/hooks";
 import { lineDiff } from "../lib/lineDiff";
 import type {
+  AgentStats,
+  DismissReason,
   AgentChanges,
   AgentDetail,
   AgentList,
@@ -187,6 +189,20 @@ function missTotal(agent: AgentSummary): number {
   return Object.values(agent.misses).reduce((sum, n) => sum + n, 0);
 }
 
+const REASON_LABELS: Record<DismissReason, string> = {
+  wrong: "wrong",
+  not_worth_raising: "not worth raising",
+  duplicate: "duplicate",
+  style: "style",
+};
+
+function dismissReasons(counts: AgentStats["dismissed_because"]): string {
+  const parts = (Object.keys(REASON_LABELS) as DismissReason[])
+    .filter((reason) => (counts[reason] ?? 0) > 0)
+    .map((reason) => `${String(counts[reason])} ${REASON_LABELS[reason]}`);
+  return parts.length > 0 ? ` (${parts.join(", ")})` : "";
+}
+
 function StatsLine({ agent }: { agent: AgentSummary }) {
   const s = agent.stats;
   const misses = missTotal(agent);
@@ -194,6 +210,7 @@ function StatsLine({ agent }: { agent: AgentSummary }) {
   return (
     <span>
       {s.raised} raised · {percent(s.accept_rate)} kept · {s.dismissed} dismissed · {s.rejected} rejected
+      {s.address_rate !== null && <> · {percent(s.address_rate)} addressed</>}
       {misses > 0 && <> · {misses} missed</>}
     </span>
   );
@@ -206,7 +223,8 @@ function StatsSection({ agent, categories }: { agent: AgentDetail; categories: R
       <h3>Results</h3>
       <p className="muted small">
         Over each PR&apos;s latest assessment. Kept means drafted into a review rather than dismissed; rejected means the
-        verifier refuted it. Misses are comments you wrote by hand under this agent&apos;s headings on lines no finding
+        verifier refuted it. Addressed means the lines a posted comment was on changed afterwards, or its thread was
+        resolved; both signals are rough. Misses are comments you wrote by hand under this agent&apos;s headings on lines no finding
         covered.
       </p>
       <dl className="stats" data-testid="agent-stats">
@@ -216,8 +234,17 @@ function StatsSection({ agent, categories }: { agent: AgentDetail; categories: R
         <dd>
           {s.drafted} ({percent(s.accept_rate)}), {s.posted} posted
         </dd>
+        <dt>Addressed after posting</dt>
+        <dd data-testid="agent-addressed">
+          {s.addressed} ({percent(s.address_rate)}){s.pushed_back > 0 && <>, {s.pushed_back} pushed back</>}
+        </dd>
+        <dt>Cost per addressed comment</dt>
+        <dd>{s.cost_per_addressed === null ? "none addressed yet" : `$${s.cost_per_addressed.toFixed(3)}`}</dd>
         <dt>Dismissed</dt>
-        <dd>{s.dismissed}</dd>
+        <dd>
+          {s.dismissed}
+          {dismissReasons(s.dismissed_because)}
+        </dd>
         <dt>Rejected by verification</dt>
         <dd>{s.rejected}</dd>
         <dt>Missed</dt>

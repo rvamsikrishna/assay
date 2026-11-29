@@ -500,6 +500,17 @@ export interface AgentStats {
   rejected: number;
   /** Drafted out of drafted plus dismissed; null before any decision. */
   accept_rate: number | null;
+  /** Posted comments whose lines changed or whose thread was resolved. */
+  addressed: number;
+  /** Posted comments where the author's reply held. */
+  pushed_back: number;
+  /** Addressed out of its posted comments; null before any was posted. */
+  address_rate: number | null;
+  /** Dismissals by the reason you gave. */
+  dismissed_because: Partial<Record<DismissReason, number>>;
+  cost_usd: number;
+  /** Its spend over its addressed comments: the number to judge a change by. */
+  cost_per_addressed: number | null;
 }
 
 export interface AgentSummary {
