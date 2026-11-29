@@ -150,6 +150,38 @@ def test_a_repository_left_on_strict_follows_the_default_after_upgrading(tmp_pat
     assert [tuple(r) for r in rows] == [("api", "relaxed"), ("shop", None)]
 
 
+def test_a_pr_with_two_active_runs_keeps_the_newest_after_upgrading(tmp_path: Path) -> None:
+    engine = make_engine(tmp_path / "db.sqlite3")
+    cfg = alembic_config()
+    with engine.begin() as conn:
+        cfg.attributes["connection"] = conn
+        command.upgrade(cfg, "0031")
+    with engine.begin() as conn:
+        repo = _insert(conn, "repos", {"owner": "acme", "name": "shop"})
+        pr = _insert(conn, "pull_requests", {"repo_id": repo, "number": 1})
+        other = _insert(conn, "pull_requests", {"repo_id": repo, "number": 2})
+        older = _insert(conn, "analysis_runs", {"pr_id": pr, "status": "running"})
+        newer = _insert(conn, "analysis_runs", {"pr_id": pr, "status": "queued"})
+        done = _insert(conn, "analysis_runs", {"pr_id": pr, "status": "done"})
+        alone = _insert(conn, "analysis_runs", {"pr_id": other, "status": "waiting"})
+
+    migrate(engine)
+
+    with engine.connect() as conn:
+        rows: dict[int, str] = {
+            int(r[0]): str(r[1])
+            for r in conn.execute(text("SELECT id, status FROM analysis_runs")).all()
+        }
+        error = conn.execute(
+            text("SELECT error FROM analysis_runs WHERE id = :id"), {"id": older}
+        ).scalar()
+    assert rows == {older: "failed", newer: "queued", done: "done", alone: "waiting"}
+    assert error == "replaced by a newer analysis of the same PR"
+    # The index now refuses a second active run for a PR.
+    with pytest.raises(IntegrityError), engine.begin() as conn:
+        _insert(conn, "analysis_runs", {"pr_id": pr, "status": "running"})
+
+
 def test_file_database_uses_wal_and_foreign_keys(tmp_path: Path) -> None:
     engine = make_engine(tmp_path / "db.sqlite3")
     with engine.connect() as conn:

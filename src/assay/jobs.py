@@ -12,11 +12,11 @@ import threading
 from collections.abc import Callable
 from typing import Any
 
-from sqlalchemy import select, update
+from sqlalchemy import case, select, update
 
 from assay.chat.conversation import CHAT_JOB, answer
 from assay.db.engine import session_scope
-from assay.db.models import Job, JobStatus
+from assay.db.models import ACTIVE_RUN_STATUSES, AnalysisRun, Job, JobStatus, RunStatus
 from assay.db.types import utcnow
 from assay.features import OVERVIEW_JOB, coordinate_run, write_overview
 from assay.follow_up.points import POINTS_JOB, check_points
@@ -24,6 +24,7 @@ from assay.follow_up.replies import FOLLOW_UP_JOB, after_analysis, run_follow_up
 from assay.intake import take_in
 from assay.pipeline.analysis import ANALYSE_JOB, run_analysis
 from assay.pipeline.drafts import GENERATE_JOB, generate_drafts
+from assay.pipeline.progress import stop_unfinished
 from assay.pipeline.trial import TRIAL_JOB, run_trial
 from assay.probe.planner import PROBE_INTERPRET_JOB, PROBE_SUGGEST_JOB, interpret, suggest
 from assay.probe.service import PROBE_RUN_JOB, queue_reruns, run_probe
@@ -34,6 +35,11 @@ log = logging.getLogger(__name__)
 
 MAX_ATTEMPTS = 3
 Handler = Callable[[Services, dict[str, Any]], None]
+
+# Long jobs nobody is waiting on in the moment. Every other job (a chat answer, drafts, a probe,
+# a check for new commits) is something the user just asked for, so it goes first, and one
+# worker thread takes only those, so a queue of analyses never makes a chat answer wait.
+BACKGROUND_JOBS: frozenset[str] = frozenset({ANALYSE_JOB, TRIAL_JOB, OVERVIEW_JOB, FOLLOW_UP_JOB})
 
 
 def _check(services: Services, payload: dict[str, Any]) -> None:
@@ -78,7 +84,12 @@ DEFAULT_HANDLERS: dict[str, Handler] = {
 
 
 def requeue_interrupted(services: Services) -> int:
-    """Put jobs left running back in the queue; give up on ones that keep crashing."""
+    """Put jobs left running back in the queue; give up on ones that keep crashing.
+
+    An analysis given up on fails its run too: a run left "running" with no job behind it would
+    block every later analysis of the PR (queue_analysis returns the active run).
+    """
+    given_up: list[int] = []
     with session_scope(services.sessions) as session:
         count = 0
         for job in session.scalars(select(Job).where(Job.status == JobStatus.RUNNING)):
@@ -87,21 +98,64 @@ def requeue_interrupted(services: Services) -> int:
                 job.status = JobStatus.FAILED
                 job.error = "interrupted too many times"
                 job.finished_at = utcnow()
+                if job.type == ANALYSE_JOB and "run_id" in job.payload:
+                    given_up.append(int(job.payload["run_id"]))
             else:
                 job.status = JobStatus.QUEUED
+    for run_id in given_up:
+        _fail_run(services, run_id, "the analysis was interrupted too many times")
     return count
 
 
-def claim_next(services: Services) -> tuple[int, str, dict[str, Any]] | None:
-    """Atomically take the oldest queued job."""
-    with session_scope(services.sessions) as session:
-        oldest = (
-            select(Job.id)
-            .where(Job.status == JobStatus.QUEUED)
-            .order_by(Job.id)
-            .limit(1)
-            .scalar_subquery()
+def fail_orphaned_runs(services: Services) -> list[int]:
+    """Fail runs shown as queued or running that no queued or running job will carry on.
+
+    That happens when a job and its run fall out of step: a crash between the two writes, or a
+    job given up on by an older version. A run waiting for the cost go-ahead has no job by design.
+    """
+    with services.sessions() as session:
+        live = session.scalars(
+            select(Job.payload).where(
+                Job.type == ANALYSE_JOB, Job.status.in_([JobStatus.QUEUED, JobStatus.RUNNING])
+            )
         )
+        carried = {int(p["run_id"]) for p in live if "run_id" in p}
+        stuck = [
+            run_id
+            for run_id in session.scalars(
+                select(AnalysisRun.id).where(
+                    AnalysisRun.status.in_([RunStatus.QUEUED, RunStatus.RUNNING])
+                )
+            )
+            if run_id not in carried
+        ]
+    for run_id in stuck:
+        _fail_run(services, run_id, "the analysis stopped without finishing; analyse it again")
+    return stuck
+
+
+def _fail_run(services: Services, run_id: int, reason: str) -> None:
+    with session_scope(services.sessions) as session:
+        run = session.get(AnalysisRun, run_id)
+        if run is None or run.status not in ACTIVE_RUN_STATUSES:
+            return
+        run.status = RunStatus.FAILED
+        run.error = reason
+        run.finished_at = utcnow()
+    stop_unfinished(services, run_id)
+    services.events.bump()
+
+
+def claim_next(
+    services: Services, *, interactive_only: bool = False
+) -> tuple[int, str, dict[str, Any]] | None:
+    """Atomically take the next queued job: the user's requests first, then the oldest."""
+    background = case((Job.type.in_(BACKGROUND_JOBS), 1), else_=0)
+    with session_scope(services.sessions) as session:
+        query = select(Job.id).where(Job.status == JobStatus.QUEUED)
+        if interactive_only:
+            query = query.where(Job.type.not_in(BACKGROUND_JOBS))
+        oldest = query.order_by(background, Job.id).limit(1).scalar_subquery()
         row = session.execute(
             update(Job)
             .where(Job.id == oldest, Job.status == JobStatus.QUEUED)
@@ -145,12 +199,15 @@ class Worker:
         services: Services,
         *,
         threads: int = 2,
+        interactive_threads: int = 1,
         handlers: dict[str, Handler] | None = None,
         poll_seconds: float = 2.0,
     ) -> None:
         self._services = services
         self._handlers = handlers or DEFAULT_HANDLERS
         self._count = threads
+        # Extra threads that take only the user's requests (see BACKGROUND_JOBS).
+        self._interactive = interactive_threads
         self._poll = poll_seconds
         self._wake = threading.Event()
         self._stop = threading.Event()
@@ -158,8 +215,15 @@ class Worker:
 
     def start(self) -> None:
         requeue_interrupted(self._services)
-        for index in range(self._count):
-            thread = threading.Thread(target=self._loop, name=f"assay-worker-{index}", daemon=True)
+        fail_orphaned_runs(self._services)
+        lanes = [False] * self._count + [True] * self._interactive
+        for index, interactive_only in enumerate(lanes):
+            thread = threading.Thread(
+                target=self._loop,
+                args=(interactive_only,),
+                name=f"assay-worker-{index}",
+                daemon=True,
+            )
             thread.start()
             self._threads.append(thread)
 
@@ -173,9 +237,9 @@ class Worker:
             thread.join(timeout)
         self._threads.clear()
 
-    def _loop(self) -> None:
+    def _loop(self, interactive_only: bool) -> None:
         while not self._stop.is_set():
-            claimed = claim_next(self._services)
+            claimed = claim_next(self._services, interactive_only=interactive_only)
             if claimed is None:
                 self._wake.wait(self._poll)
                 self._wake.clear()

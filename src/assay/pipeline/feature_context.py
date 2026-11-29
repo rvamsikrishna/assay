@@ -30,7 +30,15 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from assay.analysis.related import ticket_ids
-from assay.db.models import AnalysisRun, PrGroup, PrGroupMember, PrSnapshot, PullRequest, RunStatus
+from assay.db.models import (
+    ACTIVE_RUN_STATUSES,
+    AnalysisRun,
+    PrGroup,
+    PrGroupMember,
+    PrSnapshot,
+    PullRequest,
+    RunStatus,
+)
 from assay.git.diff_parse import DiffFile
 
 DIGEST_FILES_LISTED: Final = 30
@@ -124,7 +132,6 @@ def _snapshot(session: Session, pr_id: int) -> tuple[PrSnapshot | None, Analysis
     return snapshot, None
 
 
-_ACTIVE: Final = (RunStatus.QUEUED, RunStatus.RUNNING, RunStatus.WAITING)
 # The mode of a run queued because another PR of the same feature changed (assay.features):
 # the contract agent checks this PR against the others again; everything else is kept.
 LINKED_MODE: Final = "cross-check"
@@ -141,7 +148,7 @@ def pending_siblings(session: Session, pr_id: int) -> list[PullRequest]:
     for other in siblings(session, pr_id):
         runs = session.scalars(
             select(AnalysisRun).where(
-                AnalysisRun.pr_id == other.id, AnalysisRun.status.in_(_ACTIVE)
+                AnalysisRun.pr_id == other.id, AnalysisRun.status.in_(ACTIVE_RUN_STATUSES)
             )
         )
         if any(run.config.get("mode") != LINKED_MODE for run in runs):

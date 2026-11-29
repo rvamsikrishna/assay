@@ -14,6 +14,7 @@ from typing import Any
 
 from pydantic import ValidationError
 from sqlalchemy import delete, func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from assay.agent_registry import load_agents
@@ -25,6 +26,7 @@ from assay.analysis.signals import compute_signals
 from assay.app_settings import review_effort, reviews_test_files, spending
 from assay.db.engine import session_scope
 from assay.db.models import (
+    ACTIVE_RUN_STATUSES,
     AgentRun,
     AgentRunStatus,
     AnalysisRun,
@@ -168,12 +170,7 @@ def queue_analysis(
     unless `full` asks for everything to be reviewed again. A `cross_check` keeps everything
     and runs the contract agent again, because another PR of the feature changed.
     """
-    active = session.scalar(
-        select(AnalysisRun).where(
-            AnalysisRun.pr_id == pr.id,
-            AnalysisRun.status.in_([RunStatus.QUEUED, RunStatus.RUNNING, RunStatus.WAITING]),
-        )
-    )
+    active = _active_run(session, pr.id)
     if active is not None:
         return active
     settings = services.settings
@@ -196,10 +193,27 @@ def queue_analysis(
             "review_tests": reviews_test_files(session, pr.repo_id),
         },
     )
-    session.add(run)
-    session.flush()
+    # Two requests at once (the update poller and a click) both pass the check above; the
+    # index uq_analysis_runs_one_active lets only one run in, and the other uses it.
+    try:
+        with session.begin_nested():
+            session.add(run)
+            session.flush()
+    except IntegrityError:
+        active = _active_run(session, pr.id)
+        if active is None:
+            raise
+        return active
     session.add(Job(type=ANALYSE_JOB, payload={"run_id": run.id}))
     return run
+
+
+def _active_run(session: Session, pr_id: int) -> AnalysisRun | None:
+    return session.scalar(
+        select(AnalysisRun).where(
+            AnalysisRun.pr_id == pr_id, AnalysisRun.status.in_(ACTIVE_RUN_STATUSES)
+        )
+    )
 
 
 # --- running --------------------------------------------------------------------------------

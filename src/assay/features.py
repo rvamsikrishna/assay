@@ -39,6 +39,7 @@ from assay.analysis.context_pack import render_file_diff, skip_reason
 from assay.app_settings import repo_strictness
 from assay.db.engine import session_scope
 from assay.db.models import (
+    ACTIVE_RUN_STATUSES,
     AnalysisRun,
     Diagram,
     DraftComment,
@@ -50,7 +51,6 @@ from assay.db.models import (
     JobStatus,
     PrGroup,
     PullRequest,
-    RunStatus,
     Severity,
     Verdict,
 )
@@ -95,7 +95,6 @@ from assay.web.views import (
 log = logging.getLogger(__name__)
 
 OVERVIEW_JOB: Final = "feature-overview"
-_ACTIVE: Final = (RunStatus.QUEUED, RunStatus.RUNNING, RunStatus.WAITING)
 _VERDICT_RANK: Final = {Verdict.NEEDS_CHANGES: 0, Verdict.CAREFUL_LOOK: 1, Verdict.SAFE: 2}
 _FINDINGS_PER_PR: Final = 12
 _FILES_PER_PR: Final = 40
@@ -117,7 +116,7 @@ def _active(session: Session, pr_id: int) -> bool:
     return (
         session.scalar(
             select(AnalysisRun.id)
-            .where(AnalysisRun.pr_id == pr_id, AnalysisRun.status.in_(_ACTIVE))
+            .where(AnalysisRun.pr_id == pr_id, AnalysisRun.status.in_(ACTIVE_RUN_STATUSES))
             .limit(1)
         )
         is not None

@@ -64,9 +64,10 @@ Node 22 is not the global Node (that stays 16 on purpose); put it first on PATH 
 
 The gate is ruff, ruff format, mypy (strict, src and tests), pytest with coverage (90% minimum),
 tsc, ESLint (no warnings), Vitest, the production build, and Playwright in Edge. It takes about
-4 minutes (pytest ~3, on 8 workers with pytest-xdist): run it in the background. The quick check runs ruff and mypy, only the
-test files for the modules changed since `main` (all of them when shared test plumbing changed),
-and the frontend checks when the frontend changed; it takes a few minutes.
+4 minutes (pytest ~3, on 8 workers with pytest-xdist): run it in the background. The quick
+check runs ruff and mypy, the test files for the modules changed since the last commit
+(`--base main` for the whole branch; every test when shared test plumbing changed), and the
+frontend checks when the frontend changed.
 
 ## Code map
 

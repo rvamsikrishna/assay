@@ -13,6 +13,7 @@ from assay.analysis.risk import risk_parts
 from assay.app_settings import repo_strictness
 from assay.chat.conversation import chat_job_active, latest_conversation
 from assay.db.models import (
+    ACTIVE_RUN_STATUSES,
     Agent,
     AgentRun,
     AgentRunStatus,
@@ -93,9 +94,6 @@ def tracking_view(tracking: dict[str, Any] | None) -> dict[str, int] | None:
     return {key: int(tracking.get(key, 0)) for key in ("new", "still_open", "fixed", "rechecked")}
 
 
-_ACTIVE = (RunStatus.QUEUED, RunStatus.RUNNING, RunStatus.WAITING)
-
-
 def review_plan_view(run: AnalysisRun | None) -> dict[str, Any] | None:
     """The run's review plan (pipeline.planning): its summary and risk points, or why it has
     none. None for runs from before plans. The summary and risks are model text."""
@@ -142,7 +140,7 @@ def stages_view(run: AnalysisRun) -> list[dict[str, Any]]:
     """
     stamps: dict[str, Any] = (run.config or {}).get("stages", {})
     last = STAGES.index(run.stage) if run.stage in STAGES else -1
-    active = run.status in _ACTIVE
+    active = run.status in ACTIVE_RUN_STATUSES
     views: list[dict[str, Any]] = []
     for index, name in enumerate(STAGES):
         stamp = stamps.get(name) or {}

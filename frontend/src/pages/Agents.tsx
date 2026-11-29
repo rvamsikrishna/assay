@@ -121,14 +121,17 @@ export function Agents({ version }: { version: number }) {
 
 /** Agents on a model of their own: each writes its own cached copy of the PR. */
 function OwnModels({ list, onCleared }: { list: AgentList; onCleared: () => void }) {
-  const [status, setStatus] = useState<string | null>(null);
+  // The outcome sits outside the notice, so it stays the same element when the reloaded list
+  // no longer needs the notice.
+  const [done, setDone] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
   const count = withOwnModel(list.agents, list.default_model);
-  if (count === 0) return status ? <p className="muted small">{status}</p> : null;
   const clear = (): void => {
+    setError(null);
     agentsApi
       .clearModels()
       .then((result) => {
-        setStatus(
+        setDone(
           result.cleared === 1
             ? `1 agent now uses ${list.default_model}.`
             : `${String(result.cleared)} agents now use ${list.default_model}.`,
@@ -136,21 +139,26 @@ function OwnModels({ list, onCleared }: { list: AgentList; onCleared: () => void
         onCleared();
       })
       .catch((e: unknown) => {
-        setStatus(errorMessage(e));
+        setError(errorMessage(e));
       });
   };
   return (
-    <div className="notice notice-info" data-testid="own-models">
-      <p>
-        {count === 1 ? "One agent has a model of its own." : `${String(count)} agents have a model of their own.`} An agent asked on its own
-        with another model than {list.default_model} cannot reuse the PR the other reviewers cached, so each review sends
-        it again, and a dearer model costs more for every token.
-      </p>
-      <button type="button" onClick={clear}>
-        Use {list.default_model} for all agents
-      </button>
-      {status && <p className="error">{status}</p>}
-    </div>
+    <>
+      {count > 0 && (
+        <div className="notice notice-info" data-testid="own-models">
+          <p>
+            {count === 1 ? "One agent has a model of its own." : `${String(count)} agents have a model of their own.`} An agent asked on its own
+            with another model than {list.default_model} cannot reuse the PR the other reviewers cached, so each review sends
+            it again, and a dearer model costs more for every token.
+          </p>
+          <button type="button" onClick={clear}>
+            Use {list.default_model} for all agents
+          </button>
+          {error && <p className="error">{error}</p>}
+        </div>
+      )}
+      {done && <p className="muted small">{done}</p>}
+    </>
   );
 }
 

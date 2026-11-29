@@ -1,13 +1,13 @@
 """The quick check: run after each step, instead of the full gate.
 
-It looks at what changed against a base (main by default, plus uncommitted
-work) and runs only the checks that change can affect: ruff and mypy when any
-Python changed, the test files for the changed modules, and the frontend
-checks when the frontend changed. The full gate (scripts/check.sh) still runs
+It looks at what changed since the last commit (or since --base) and runs only
+the checks that change can affect: ruff and mypy when any Python changed, the
+test files for the changed modules, and the frontend checks when the frontend
+changed. The full gate (scripts/check.sh) still runs
 once per feature, before the commit.
 
-    uv run python scripts/quick.py            # against main
-    uv run python scripts/quick.py --base HEAD # only uncommitted work
+    uv run python scripts/quick.py             # uncommitted work
+    uv run python scripts/quick.py --base main # everything on the branch
     uv run python scripts/quick.py --e2e       # also build and run Playwright
 """
 
@@ -111,7 +111,7 @@ def run(label: str, command: list[str], cwd: Path = ROOT) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--base", default="main", help="compare against this ref (default main)")
+    parser.add_argument("--base", default="HEAD", help="compare against this ref (default HEAD)")
     parser.add_argument("--e2e", action="store_true", help="also build and run Playwright")
     parser.add_argument("--all-tests", action="store_true", help="run the whole pytest suite")
     args = parser.parse_args()

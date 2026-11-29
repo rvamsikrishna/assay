@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 from sqlalchemy import select
+from sqlalchemy.orm import Session
 
 from assay.db.engine import session_scope
 from assay.db.models import (
@@ -45,8 +46,10 @@ from assay.github.posting import (
     with_suggestion,
 )
 from assay.github.urls import parse_pr_ref
-from assay.jobs import Worker, claim_next, requeue_interrupted, run_job
+from assay.jobs import Worker, claim_next, fail_orphaned_runs, requeue_interrupted, run_job
+from assay.pipeline import analysis as analysis_module
 from assay.pipeline.analysis import (
+    ANALYSE_JOB,
     get_or_create_pr,
     order_walkthrough,
     queue_analysis,
@@ -845,6 +848,87 @@ class TestJobs:
             job = session.scalar(select(Job))
             assert job is not None
             assert (job.status, job.error) == (JobStatus.FAILED, "interrupted too many times")
+            # Its run fails too, so the next Re-analyse starts a new one instead of returning it.
+            run = session.scalar(select(AnalysisRun))
+            assert run is not None
+            assert run.status is RunStatus.FAILED
+            assert run.error == "the analysis was interrupted too many times"
+        _, again = _queue(h)
+        assert again != run.id
+
+    def test_a_run_with_no_job_behind_it_fails_at_start(self, h: Harness) -> None:
+        pr_id, stuck = _queue(h)
+        with session_scope(h.sessions) as session:
+            for job in session.scalars(select(Job)):
+                job.status = JobStatus.DONE
+            run = session.get(AnalysisRun, stuck)
+            assert run is not None
+            run.status = RunStatus.RUNNING
+            pr = session.get(PullRequest, pr_id)
+            assert pr is not None
+            second = PullRequest(repo_id=pr.repo_id, number=pr.number + 1, url=pr.url + "0")
+            session.add(second)
+            session.flush()
+            other = AnalysisRun(pr_id=second.id, status=RunStatus.WAITING)
+            session.add(other)
+            session.flush()
+            waiting = other.id
+        assert fail_orphaned_runs(h.services) == [stuck]
+        with h.sessions() as session:
+            run = session.get(AnalysisRun, stuck)
+            assert run is not None
+            assert run.status is RunStatus.FAILED
+            # Waiting for the cost go-ahead has no job by design: it stays.
+            left = session.get(AnalysisRun, waiting)
+            assert left is not None
+            assert left.status is RunStatus.WAITING
+
+    def test_a_run_with_its_job_still_queued_is_left_alone(self, h: Harness) -> None:
+        _queue(h)
+        assert fail_orphaned_runs(h.services) == []
+
+    def test_the_users_requests_go_before_analyses(self, h: Harness) -> None:
+        _queue(h)
+        with session_scope(h.sessions) as session:
+            session.add(Job(type="chat", payload={"conversation_id": 1}))
+        claimed = claim_next(h.services)
+        assert claimed is not None
+        assert claimed[1] == "chat"
+        claimed = claim_next(h.services)
+        assert claimed is not None
+        assert claimed[1] == ANALYSE_JOB
+
+    def test_the_interactive_lane_never_takes_an_analysis(self, h: Harness) -> None:
+        _queue(h)
+        assert claim_next(h.services, interactive_only=True) is None
+        assert claim_next(h.services) is not None
+
+    def test_a_second_queue_request_returns_the_active_run(self, h: Harness) -> None:
+        _, first = _queue(h)
+        _, second = _queue(h)
+        assert first == second
+        with h.sessions() as session:
+            assert len(list(session.scalars(select(Job)))) == 1
+
+    def test_two_requests_at_once_share_one_run(
+        self, h: Harness, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _, first = _queue(h)
+        # The other request checked before this run was written, so it saw none.
+        real = analysis_module._active_run
+        calls: list[int] = []
+
+        def missed_once(session: Session, pr_id: int) -> AnalysisRun | None:
+            calls.append(pr_id)
+            return None if len(calls) == 1 else real(session, pr_id)
+
+        monkeypatch.setattr(analysis_module, "_active_run", missed_once)
+        _, second = _queue(h)
+        assert second == first
+        assert len(calls) == 2
+        with h.sessions() as session:
+            assert len(list(session.scalars(select(AnalysisRun)))) == 1
+            assert len(list(session.scalars(select(Job)))) == 1
 
     def test_failures_are_recorded(self, h: Harness) -> None:
         _queue(h)

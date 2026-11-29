@@ -7,9 +7,19 @@ from __future__ import annotations
 
 from datetime import date, datetime
 from enum import StrEnum
-from typing import Any, ClassVar
+from typing import Any, ClassVar, Final
 
-from sqlalchemy import JSON, Enum, ForeignKey, Index, Integer, String, Text, UniqueConstraint
+from sqlalchemy import (
+    JSON,
+    Enum,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+    text,
+)
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 from assay.db.types import UTCDateTime, utcnow
@@ -64,6 +74,10 @@ class RunStatus(StrEnum):
     FAILED = "failed"
     # Skipped by the user at the estimate.
     CANCELLED = "cancelled"
+
+
+# A run that is not over: at most one per PR (the index uq_analysis_runs_one_active).
+ACTIVE_RUN_STATUSES: Final = (RunStatus.QUEUED, RunStatus.RUNNING, RunStatus.WAITING)
 
 
 class AgentRunStatus(StrEnum):
@@ -307,6 +321,15 @@ class PrThread(Base):
 
 class AnalysisRun(Base):
     __tablename__ = "analysis_runs"
+    __table_args__ = (
+        Index("ix_analysis_runs_pr", "pr_id", "status", "id"),
+        Index(
+            "uq_analysis_runs_one_active",
+            "pr_id",
+            unique=True,
+            sqlite_where=text("status IN ('queued', 'running', 'waiting')"),
+        ),
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     pr_id: Mapped[int] = mapped_column(ForeignKey("pull_requests.id"))
@@ -401,6 +424,7 @@ class AgentRun(Base):
     """Separates "checked and clean" from "not checked"."""
 
     __tablename__ = "agent_runs"
+    __table_args__ = (Index("ix_agent_runs_run", "run_id"),)
 
     id: Mapped[int] = mapped_column(primary_key=True)
     run_id: Mapped[int] = mapped_column(ForeignKey("analysis_runs.id"))
@@ -452,6 +476,7 @@ class Conversation(Base):
     """A chat about one PR (feature 7). It reads the code of one snapshot."""
 
     __tablename__ = "conversations"
+    __table_args__ = (Index("ix_conversations_pr", "pr_id"),)
 
     id: Mapped[int] = mapped_column(primary_key=True)
     user_id: Mapped[int] = mapped_column(default=LOCAL_USER_ID)
@@ -472,6 +497,7 @@ class ChatMessage(Base):
     """
 
     __tablename__ = "chat_messages"
+    __table_args__ = (Index("ix_chat_messages_conversation", "conversation_id"),)
 
     id: Mapped[int] = mapped_column(primary_key=True)
     conversation_id: Mapped[int] = mapped_column(ForeignKey("conversations.id"))
@@ -568,6 +594,7 @@ class RawFinding(Base):
     """An agent's output before anchoring, kept for audit."""
 
     __tablename__ = "raw_findings"
+    __table_args__ = (Index("ix_raw_findings_agent_run", "agent_run_id"),)
 
     id: Mapped[int] = mapped_column(primary_key=True)
     agent_run_id: Mapped[int] = mapped_column(ForeignKey("agent_runs.id"))
@@ -753,6 +780,7 @@ class DismissalRule(Base):
 
 class DraftComment(Base):
     __tablename__ = "draft_comments"
+    __table_args__ = (Index("ix_draft_comments_pr", "pr_id", "snapshot_id"),)
 
     id: Mapped[int] = mapped_column(primary_key=True)
     pr_id: Mapped[int] = mapped_column(ForeignKey("pull_requests.id"))
@@ -778,6 +806,7 @@ class DraftComment(Base):
 
 class PostedReview(Base):
     __tablename__ = "posted_reviews"
+    __table_args__ = (Index("ix_posted_reviews_pr", "pr_id"),)
 
     id: Mapped[int] = mapped_column(primary_key=True)
     pr_id: Mapped[int] = mapped_column(ForeignKey("pull_requests.id"))
@@ -793,6 +822,7 @@ class PostedReview(Base):
 
 class PostedComment(Base):
     __tablename__ = "posted_comments"
+    __table_args__ = (Index("ix_posted_comments_review", "posted_review_id"),)
 
     id: Mapped[int] = mapped_column(primary_key=True)
     posted_review_id: Mapped[int] = mapped_column(ForeignKey("posted_reviews.id"))
@@ -826,6 +856,7 @@ class CommentReply(Base):
     """Your answer in the thread of a comment you posted, sent with your next post."""
 
     __tablename__ = "comment_replies"
+    __table_args__ = (Index("ix_comment_replies_comment", "posted_comment_id"),)
 
     id: Mapped[int] = mapped_column(primary_key=True)
     posted_comment_id: Mapped[int] = mapped_column(ForeignKey("posted_comments.id"))
@@ -861,6 +892,10 @@ class ReviewPoints(Base):
 
 class LlmCall(Base):
     __tablename__ = "llm_calls"
+    __table_args__ = (
+        Index("ix_llm_calls_run", "run_id"),
+        Index("ix_llm_calls_agent_run", "agent_run_id"),
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     run_id: Mapped[int | None] = mapped_column(ForeignKey("analysis_runs.id"))
