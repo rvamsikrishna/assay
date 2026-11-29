@@ -63,6 +63,8 @@ class SnapshotView:
     ci: dict[str, Any] | None = None
     linked_issues: list[dict[str, Any]] = field(default_factory=list)
     linked_issues_problem: str | None = None
+    # Files that usually change with the changed ones but are not in the PR (co_change).
+    co_change: list[dict[str, Any]] = field(default_factory=list)
     # The repository's setting "Use language checklists" (review.checklists).
     use_checklists: bool = True
 
@@ -106,6 +108,7 @@ def load_snapshot_view(session: Session, snapshot_id: int) -> SnapshotView:
         ci=snapshot.signals.get("ci"),
         linked_issues=list(snapshot.signals.get("linked_issues", [])),
         linked_issues_problem=snapshot.signals.get("linked_issues_problem"),
+        co_change=list(snapshot.signals.get("co_change", [])),
         use_checklists=checklists_enabled(session, repo.id),
     )
 
@@ -197,6 +200,7 @@ def context_pack_for(
             ci=view.ci,
             linked_issues=view.linked_issues,
             linked_issues_problem=view.linked_issues_problem,
+            co_change=view.co_change,
             review_focus=focus,
             related_changes=related,
         ),

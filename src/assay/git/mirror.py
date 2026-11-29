@@ -344,6 +344,29 @@ class Mirror:
                 commits.append(CommitInfo(parts[0], parts[1], parts[2], parts[3]))
         return commits
 
+    def history_files(self, sha: str, limit: int) -> list[list[str]]:
+        """The files each commit changed, newest first, for `limit` commits up to `sha`.
+
+        Merges are left out: their file lists repeat what their parents changed.
+        """
+        out = run_git(
+            [
+                "log",
+                "--no-merges",
+                "--name-only",
+                "--format=%x00",
+                f"--max-count={limit}",
+                check_sha(sha),
+                "--",
+            ],
+            git_dir=self.path,
+        ).stdout.decode("utf-8", errors="replace")
+        return [
+            [line for line in block.splitlines() if line.strip()]
+            for block in out.split("\x00")
+            if block.strip()
+        ]
+
     def commit_diff(self, sha: str) -> list[DiffFile]:
         """One commit's own changes, against its first parent."""
         return self.diff(git_text(["rev-parse", f"{check_sha(sha)}^1"], git_dir=self.path), sha)

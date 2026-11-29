@@ -14,6 +14,7 @@ from typing import Any
 
 from assay.analysis.call_sites import render as render_call_sites
 from assay.analysis.ci_context import render_ci, render_issues
+from assay.analysis.co_change import render as render_co_change
 from assay.analysis.conventions import Convention
 from assay.analysis.conventions import render as render_conventions
 from assay.analysis.paths import generated_reason, is_secret_path
@@ -402,6 +403,8 @@ class PackExtras:
     review_focus: str = ""
     # The other PRs of the same feature, summarised (assay.features.related_digest): data.
     related_changes: str = ""
+    # Files that usually change with the changed ones but are not in this PR (co_change).
+    co_change: list[dict[str, Any]] = field(default_factory=list)
 
 
 def _render_diffs(
@@ -570,6 +573,14 @@ def build_context_pack(  # noqa: PLR0913 - one pack, narrowed in several ways
             "<call_sites>",
             neutralise_tags(render_call_sites(call_sites)),
             "</call_sites>",
+        ]
+    if extras.co_change and only is None:
+        sections += [
+            "<usually_changed_together>",
+            "Files that changed together with this PR's files in earlier commits, but are not "
+            "in this PR. A missing companion edit can be a bug; often it is fine.",
+            neutralise_tags(render_co_change(extras.co_change)),
+            "</usually_changed_together>",
         ]
     return ContextPack(
         text="\n".join(sections) + "\n",

@@ -45,6 +45,7 @@ SECTION_TAGS: Final = frozenset(
         "reviewer_instructions",
         "surrounding_code",
         "team_knowledge",
+        "usually_changed_together",
     }
 )
 _TAG_RE: Final = re.compile(

@@ -21,6 +21,7 @@ from sqlalchemy.orm import Session
 
 from assay.agent_registry import load_agents
 from assay.analysis.call_sites import TOO_COMMON, find_call_sites
+from assay.analysis.co_change import HISTORY_COMMITS, companions
 from assay.analysis.context_pack import reduces_coverage
 from assay.analysis.risk import risk_score
 from assay.analysis.secret_scan import mask_secrets
@@ -372,6 +373,9 @@ def stage_ingest(services: Services, run_id: int) -> None:
         files = mirror.diff(merge_base, info.head_sha)
         mirror.pin(info.head_sha)
         call_sites = call_sites_at_head(mirror, files, info.head_sha)
+        co_change = companions(
+            mirror.history_files(merge_base, HISTORY_COMMITS), [f.path for f in files]
+        )
         # A pinned run reviews a past commit: the PR's threads were written later, and for the
         # benchmark they are the answers, so they are left out.
         comments = reader.review_comments(ref) if pin is None else []
@@ -379,6 +383,7 @@ def stage_ingest(services: Services, run_id: int) -> None:
 
     signals = compute_signals(files, ci_status)
     signals["call_sites"] = call_sites
+    signals["co_change"] = co_change
     signals.update(context)
     with session_scope(services.sessions) as session:
         run = _get_run(session, run_id)
