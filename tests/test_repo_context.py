@@ -34,6 +34,23 @@ class TestConventions:
         assert found[2].truncated
         assert len(found[2].text) == MAX_FILE_CHARS
 
+    def test_review_rules_for_other_bots_come_first(self) -> None:
+        files = {
+            "CONTRIBUTING.md": b"Contribute.",
+            ".github/copilot-instructions.md": b"Copilot rules.",
+            ".cursor/BUGBOT.md": b"Bugbot rules.",
+            "REVIEW.md": b"Review rules.",
+            ".gemini/styleguide.md": b"Gemini rules.",
+        }
+        found = read_conventions(files.get)
+        assert [c.path for c in found] == [
+            "REVIEW.md",
+            ".cursor/BUGBOT.md",
+            ".gemini/styleguide.md",
+            ".github/copilot-instructions.md",
+            "CONTRIBUTING.md",
+        ]
+
     def test_total_budget(self) -> None:
         big = b"y" * MAX_FILE_CHARS
         files = dict.fromkeys(["CONTRIBUTING.md", "AGENTS.md", "CLAUDE.md"], big)

@@ -11,8 +11,13 @@ from dataclasses import dataclass
 
 # Looked up in this order; the first ones are the most useful. Written guidance only: lint,
 # format and editor configs are enforced by their tools, and sending them whole to every
-# reviewer cost tokens without telling it much.
+# reviewer cost tokens without telling it much. Review rules written for other review bots come
+# first, being about review, so a repository tuned for one of them works here as it is.
 CANDIDATES = (
+    "REVIEW.md",
+    ".cursor/BUGBOT.md",
+    ".gemini/styleguide.md",
+    ".github/copilot-instructions.md",
     "CONTRIBUTING.md",
     ".github/CONTRIBUTING.md",
     "docs/CONTRIBUTING.md",
