@@ -164,6 +164,13 @@ def _add_bench_parser(commands: argparse._SubParsersAction[argparse.ArgumentPars
     )
     score.set_defaults(handler=_cmd_bench_score)
 
+    compare = bench_commands.add_parser(
+        "compare", help="the change between two scored runs, with how sure it is"
+    )
+    compare.add_argument("before", type=Path, help="the earlier run's results.json")
+    compare.add_argument("after", type=Path, help="the later run's results.json")
+    compare.set_defaults(handler=_cmd_bench_compare)
+
 
 def _add_model_options(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
@@ -307,6 +314,22 @@ def _cmd_bench_score(args: argparse.Namespace) -> int:
         f"F1 {overall['f1']:.3f}. Report: "
         f"{runner.slice_dir(data_dir, args.slice) / scoring.REPORT}"
     )
+    return 0
+
+
+def _cmd_bench_compare(args: argparse.Namespace) -> int:
+    from assay.bench import stats  # noqa: PLC0415 - only this command needs it
+    from assay.bench.dataset import read_json  # noqa: PLC0415
+
+    for path in (args.before, args.after):
+        if not path.is_file():
+            print(f"error: no results file at {path}; score the slice first", file=sys.stderr)
+            return 1
+    comparison = stats.compare_results(read_json(args.before), read_json(args.after))
+    if not comparison["prs"]:
+        print("error: the two runs have no PR in common", file=sys.stderr)
+        return 1
+    print(stats.render_comparison(comparison))
     return 0
 
 

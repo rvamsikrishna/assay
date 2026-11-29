@@ -270,7 +270,18 @@ your own Claude Code unless `--source api` is given, using the default model per
 out unless `--allow-unknown-size` is given. `score` leaves out unanchored findings
 (their quote was not found in the code) unless `--include-unanchored` is given. Both `run` and
 `score` resume where they stopped. Results go to `<scratch>\bench\<slice>\results.json` and
-`report.md`.
+`report.md`, with each number's 95% interval over the slice's PRs, the score of only what the PR
+page shows by default, duplicates, and each half of the slice (tune on one, report on the
+other). `unmatched.md` lists findings that matched no reference, for you to mark as real issues
+or not, since the references are incomplete.
+
+A slice of 20 PRs moves F1 by about ±0.06 between runs, so compare two runs with:
+
+```powershell
+uv run assay bench compare $before\bench\small-20\results.json $after\bench\small-20\results.json
+```
+
+It pairs the runs PR by PR and says whether the change is clear or within the noise.
 
 ## Live checks with the sandbox
 

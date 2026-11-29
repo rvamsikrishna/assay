@@ -29,6 +29,17 @@ agents raised counts for each), against all the PR's references.
 
 Judgements are cached in <slice>/judgements/<key>.json by what they depend on (prompt version,
 model, texts), so a score interrupted or repeated asks only for what is missing.
+
+Alongside the scores, results.json holds what a number alone hides:
+- an interval for each overall number (assay.bench.stats), as a slice this size moves F1 by a few
+  hundredths between runs, and `assay bench compare` for the change between two runs;
+- the score of only the findings the PR page shows by default ("as shown");
+- duplicates: findings that covered only references an earlier finding had covered;
+- each half of the slice (tune and test), fixed by PR key;
+- each finding's facts and outcome, so a ranking or cut-off can be tried on the cached
+  judgements without a new run.
+report.md shows the numbers, and unmatched.md lists the findings that matched nothing, for a
+person to judge: the references are incomplete, so some of those are real issues.
 """
 
 from __future__ import annotations
@@ -45,10 +56,14 @@ from assay.bench.dataset import BenchPr, Reference, read_json, write_json
 from assay.bench.guard import BenchError
 from assay.bench.judge import Generated, JudgeError, Judgement, cache_key, judge
 from assay.bench.runner import SLICE_MANIFEST, run_file, run_usage, slice_dir
+from assay.bench.stats import PrCounts, half, intervals
 from assay.services import Services
 
 RESULTS: Final = "results.json"
 REPORT: Final = "report.md"
+UNMATCHED: Final = "unmatched.md"
+# How many unmatched findings unmatched.md lists, picked evenly across the slice.
+UNMATCHED_LISTED: Final = 40
 Log = Callable[[str], None]
 
 
@@ -233,6 +248,10 @@ def score_slice(
     manifest = read_json(manifest_path)
     by_key = {pr.key: pr for pr in prs}
     overall = Counts()
+    shown = Counts()
+    halves: dict[str, Counts] = defaultdict(Counts)
+    duplicates = 0
+    unmatched: list[dict[str, Any]] = []
     languages: dict[str, Counts] = defaultdict(Counts)
     agents: dict[str, Counts] = defaultdict(Counts)
     rows: list[dict[str, Any]] = []
@@ -258,6 +277,23 @@ def score_slice(
         expected = len(pr.references)
         score = score_pr(expected, judged.matches)
         overall.add(score.counts)
+        halves[half(key)].add(score.counts)
+        shown_score = score_pr(
+            expected, [m for g, m in zip(generated, judged.matches, strict=True) if g.shown]
+        )
+        shown.add(shown_score.counts)
+        referenced = references_by_path(pr.references)
+        findings = [
+            finding_record(g, matched, new, bool(referenced.get(g.path)))
+            for g, matched, new in zip(generated, judged.matches, score.hit_new, strict=True)
+        ]
+        pr_duplicates = sum(1 for f in findings if f["duplicate"])
+        duplicates += pr_duplicates
+        unmatched += [
+            {"url": pr.url, **f, "text": g.text}
+            for g, f in zip(generated, findings, strict=True)
+            if not f["covered"]
+        ]
         languages[pr.language].add(score.counts)
         for agent, counts in by_agent(generated, judged.matches, expected).items():
             agents[agent].add(counts)
@@ -277,6 +313,10 @@ def score_slice(
                 "wall_seconds": record.get("wall_seconds"),
                 "judge_cost_usd": judged.judge_cost_usd,
                 "judge_calls": judged.judge_calls,
+                "half": half(key),
+                "duplicates": pr_duplicates,
+                "shown": shown_score.counts.to_json(),
+                "findings": findings,
             }
         )
     results = {
@@ -290,6 +330,11 @@ def score_slice(
         "evaluated": len(rows),
         "missing": missing,
         "overall": overall.to_json(),
+        "overall_interval": intervals([PrCounts.from_json(r) for r in rows]),
+        "shown": shown.to_json(),
+        "shown_interval": intervals([PrCounts.from_json(r["shown"]) for r in rows]),
+        "duplicates": duplicates,
+        "by_half": {k: v.to_json() for k, v in sorted(halves.items())},
         "by_language": {k: v.to_json() for k, v in sorted(languages.items())},
         "by_agent": {k: v.to_json() for k, v in sorted(agents.items())},
         "prs": rows,
@@ -298,7 +343,61 @@ def score_slice(
     }
     write_json(directory / RESULTS, results)
     (directory / REPORT).write_bytes(render_report(results).encode("utf-8"))
+    (directory / UNMATCHED).write_bytes(render_unmatched(name, unmatched).encode("utf-8"))
     return results
+
+
+def finding_record(
+    generated: Generated, matched: Sequence[int], hit_new: bool, has_references: bool
+) -> dict[str, Any]:
+    """One finding's facts and outcome, for trying a ranking or cut-off on cached judgements."""
+    return {
+        "path": generated.path,
+        "lines": generated.lines,
+        "severity": generated.severity,
+        "confidence": generated.confidence,
+        "verification": generated.verification,
+        "has_fix": generated.has_fix,
+        "agents": list(generated.agents),
+        "shown": generated.shown,
+        "has_references": has_references,
+        "covered": bool(matched),
+        "hit_new": hit_new,
+        # It matched, but only references an earlier finding had already covered.
+        "duplicate": bool(matched) and not hit_new,
+    }
+
+
+def render_unmatched(name: str, unmatched: Sequence[dict[str, Any]]) -> str:
+    """Findings that matched no reference, for a person to judge whether each is a real issue.
+
+    Picked evenly across the slice in generation order, so every PR is represented.
+    """
+    step = max(1, len(unmatched) / UNMATCHED_LISTED) if unmatched else 1
+    picked = [unmatched[int(i * step)] for i in range(min(UNMATCHED_LISTED, len(unmatched)))]
+    lines = [
+        f"# Unmatched findings: {name}",
+        "",
+        f"{len(unmatched)} finding(s) matched no reference; {len(picked)} are listed. The "
+        "references are incomplete, so mark each one: a real issue, not worth raising, or wrong. "
+        "The share of real issues estimates how much the strict precision understates.",
+        "",
+    ]
+    for number, f in enumerate(picked, 1):
+        where = f"{f['path']}:{f['lines']}" if f["lines"] else f["path"]
+        no_refs = "" if f["has_references"] else " (no references on this file)"
+        lines += [
+            f"## {number}. {where}{no_refs}",
+            "",
+            f"{f['url']} · {f['severity']} · {f['confidence'] or 'no confidence'} · "
+            f"verifier: {f['verification'] or 'not checked'} · {', '.join(f['agents'])}",
+            "",
+            *(f"> {line}" if line else ">" for line in f["text"].splitlines()),
+            "",
+            "Verdict: [ ] real issue  [ ] not worth raising  [ ] wrong",
+            "",
+        ]
+    return "\n".join(lines) + "\n"
 
 
 def _metric_row(label: str, m: dict[str, Any]) -> str:
@@ -314,7 +413,20 @@ _METRIC_HEAD: Final = (
 )
 
 
+def _interval_row(label: str, m: dict[str, Any], ci: dict[str, list[float]] | None) -> str:
+    if not ci:
+        return _metric_row(label, m)
+    return (
+        f"| {label} | {m['precision']:.3f} ({ci['precision'][0]:.3f}-{ci['precision'][1]:.3f}) | "
+        f"{m['recall']:.3f} ({ci['recall'][0]:.3f}-{ci['recall'][1]:.3f}) | "
+        f"{m['f1']:.3f} ({ci['f1'][0]:.3f}-{ci['f1'][1]:.3f}) | "
+        f"{m['matched_generated']}/{m['generated']} | {m['covered']}/{m['expected']} |"
+    )
+
+
 def render_report(results: dict[str, Any]) -> str:
+    generated = results["overall"]["generated"]
+    duplicates = results.get("duplicates", 0)
     lines = [
         f"# Benchmark: {results['slice']}",
         "",
@@ -328,8 +440,28 @@ def render_report(results: dict[str, Any]) -> str:
             else f"Unanchored findings are left out ({results['unanchored_excluded']} in all)."
         ),
         "",
+        "In brackets: the 95% interval over the slice's PRs. Two runs whose intervals overlap "
+        "may not differ at all; use `assay bench compare` for the change between them.",
+        "",
         _METRIC_HEAD,
-        _metric_row("Overall", results["overall"]),
+        _interval_row("Overall", results["overall"], results.get("overall_interval")),
+        *(
+            [_interval_row("As shown", results["shown"], results.get("shown_interval"))]
+            if "shown" in results
+            else []
+        ),
+        "",
+        "As shown: only the findings the PR page shows by default (not speculative, not below "
+        f"the strictness). Duplicates: {duplicates} of {generated} finding(s) covered only "
+        "references an earlier finding had covered; they count against precision.",
+        "",
+        "## By half",
+        "",
+        "Tune on one half and report on the other: a gain found and measured on the same PRs "
+        "is partly luck.",
+        "",
+        _METRIC_HEAD,
+        *(_metric_row(k, v) for k, v in results.get("by_half", {}).items()),
         "",
         "## By language",
         "",

@@ -88,6 +88,14 @@ class Generated:
     severity: str = ""
     # False when the finding's quote was not found in the code (AnchorStatus.UNANCHORED).
     anchored: bool = True
+    # What else the app knew about the finding, so a ranking or cut-off can be tried on cached
+    # judgements without a new run. None of these reach the judge.
+    confidence: str = ""
+    # The verifier's status ("confirmed", "plausible", "not_run", ...), or "" when not checked.
+    verification: str = ""
+    has_fix: bool = False
+    # Whether the PR page shows it by default: not speculative, and not below the strictness.
+    shown: bool = True
 
     @property
     def lines(self) -> str:
@@ -102,6 +110,10 @@ class Generated:
             "agents": list(self.agents),
             "severity": self.severity,
             "anchored": self.anchored,
+            "confidence": self.confidence,
+            "verification": self.verification,
+            "has_fix": self.has_fix,
+            "shown": self.shown,
         }
 
     @classmethod
@@ -114,6 +126,10 @@ class Generated:
             agents=tuple(data.get("agents", [])),
             severity=str(data.get("severity", "")),
             anchored=bool(data.get("anchored", True)),
+            confidence=str(data.get("confidence", "")),
+            verification=str(data.get("verification", "")),
+            has_fix=bool(data.get("has_fix", False)),
+            shown=bool(data.get("shown", True)),
         )
 
 

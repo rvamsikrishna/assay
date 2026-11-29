@@ -12,7 +12,7 @@ import pytest
 
 from assay import cli, secrets
 from assay.app_settings import model_source, save_model_source
-from assay.bench import dataset, guard, runner, scoring
+from assay.bench import dataset, guard, runner, scoring, stats
 from assay.bench.dataset import BenchPr, Reference
 from assay.bench.guard import BenchError
 from assay.bench.judge import Generated, build_prompt, parse_matched
@@ -300,6 +300,120 @@ class TestJudge:
     def test_generated_round_trip(self) -> None:
         g = Generated("a.py", 1, 2, "text", ("security",), "high")
         assert Generated.from_json(g.to_json()) == g
+        full = Generated(
+            "a.py",
+            1,
+            2,
+            "text",
+            ("security",),
+            "high",
+            confidence="likely",
+            verification="confirmed",
+            has_fix=True,
+            shown=False,
+        )
+        assert Generated.from_json(full.to_json()) == full
+
+    def test_runs_recorded_before_the_extra_facts_still_load(self) -> None:
+        old = {"path": "a.py", "start_line": 1, "end_line": 1, "text": "t"}
+        g = Generated.from_json(old)
+        assert (g.confidence, g.verification, g.has_fix, g.shown) == ("", "", False, True)
+
+
+class TestStats:
+    @staticmethod
+    def _rows(*counts: tuple[int, int, int, int]) -> list[stats.PrCounts]:
+        return [stats.PrCounts(*c) for c in counts]
+
+    def test_metrics_sum_counts_across_prs(self) -> None:
+        m = stats.metrics(self._rows((4, 2, 2, 1), (6, 8, 3, 3)))
+        assert m["precision"] == pytest.approx(4 / 10)
+        assert m["recall"] == pytest.approx(5 / 10)
+        assert m["f1"] == pytest.approx(2 * 0.4 * 0.5 / 0.9)
+
+    def test_intervals_hold_the_number_and_repeat(self) -> None:
+        rows = self._rows(*[(4, 3, 1 + i % 3, i % 3) for i in range(20)])
+        ci = stats.intervals(rows, resamples=300)
+        value = stats.metrics(rows)
+        for name in ("precision", "recall", "f1"):
+            low, high = ci[name]
+            assert low <= value[name] <= high
+            assert low < high
+        assert stats.intervals(rows, resamples=300) == ci
+
+    def test_one_identical_pr_has_no_spread(self) -> None:
+        ci = stats.intervals(self._rows((2, 2, 1, 1)), resamples=50)
+        assert ci["precision"] == [0.5, 0.5]
+        assert stats.intervals([]) == {n: [0.0, 0.0] for n in ("precision", "recall", "f1")}
+
+    def test_compare_pairs_prs_and_sees_a_clear_gain(self) -> None:
+        before = {f"pr{i}": stats.PrCounts(4, 4, 1, 1) for i in range(30)}
+        after = {f"pr{i}": stats.PrCounts(4, 2, 2, 2) for i in range(30)}
+        after["extra"] = stats.PrCounts(1, 1, 1, 1)
+        result = stats.compare(before, after, resamples=200)
+        assert result["prs"] == 30
+        assert result["only_after"] == ["extra"]
+        f1 = result["metrics"]["f1"]
+        assert f1["change"] > 0
+        assert f1["interval"][0] > 0
+        assert f1["better"] == 1.0
+        text = stats.render_comparison(result)
+        assert "f1" in text
+        assert ": better" in text
+        assert "after only: extra" in text
+
+    def test_compare_of_a_run_with_itself_shows_no_change(self) -> None:
+        runs = {f"pr{i}": stats.PrCounts(4, 3, i % 4, i % 3) for i in range(12)}
+        result = stats.compare(runs, runs, resamples=100)
+        assert result["metrics"]["f1"]["interval"] == [0.0, 0.0]
+        assert "no clear change" in stats.render_comparison(result)
+        assert stats.compare(runs, {}, resamples=10)["metrics"] == {}
+
+    def test_halves_are_fixed_by_key_and_both_used(self) -> None:
+        keys = [f"owner/repo#{n}" for n in range(40)]
+        halves = [stats.half(k) for k in keys]
+        assert set(halves) == {"tune", "test"}
+        assert [stats.half(k) for k in keys] == halves
+
+    def test_finding_record_marks_duplicates(self) -> None:
+        g = Generated("a.py", 3, 4, "t", ("security",), "high", verification="confirmed")
+        first = scoring.finding_record(g, [0], True, True)
+        again = scoring.finding_record(g, [0], False, True)
+        missed = scoring.finding_record(g, [], False, False)
+        assert (first["covered"], first["duplicate"]) == (True, False)
+        assert (again["covered"], again["duplicate"]) == (True, True)
+        assert (missed["covered"], missed["duplicate"], missed["has_references"]) == (
+            False,
+            False,
+            False,
+        )
+        assert first["lines"] == "3-4"
+        assert first["verification"] == "confirmed"
+
+    def test_unmatched_lists_at_most_the_limit_spread_over_the_slice(self) -> None:
+        rows = [
+            {
+                "url": f"https://x/{i}",
+                "path": "a.py",
+                "lines": "",
+                "severity": "low",
+                "confidence": "",
+                "verification": "",
+                "agents": ["testing"],
+                "has_references": i % 2 == 0,
+                "text": f"finding {i}\n\nmore",
+            }
+            for i in range(100)
+        ]
+        text = scoring.render_unmatched("tiny", rows)
+        assert "100 finding(s) matched no reference; 40 are listed" in text
+        assert text.count("Verdict: [ ] real issue") == 40
+        assert "https://x/0 " in text
+        assert "https://x/97 " in text
+        assert "(no references on this file)" in text
+        assert "> finding 0\n>\n> more" in text
+        empty = scoring.render_unmatched("t", [])
+        assert "0 finding(s) matched no reference; 0 are listed" in empty
 
 
 # --- the scratch-folder guard ---------------------------------------------------------------
@@ -491,6 +605,37 @@ class TestEndToEnd:
         before = h.judged
         assert scoring.score_slice(services, data_dir, "tiny", chosen, said.append) == results
         assert h.judged == before
+
+    def test_score_keeps_each_finding_with_intervals_and_halves(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        h, data_dir, chosen = _prepare(monkeypatch, tmp_path)
+        services = runner.lock_down(h.services)
+        runner.run_slice(services, data_dir, "tiny", chosen, print)
+        results = scoring.score_slice(services, data_dir, "tiny", chosen, print)
+        overall = results["overall"]
+        # What the app knew about each finding is kept, with its outcome.
+        findings = results["prs"][0]["findings"]
+        assert len(findings) == overall["generated"]
+        assert {f["severity"] for f in findings} >= {"high"}
+        assert any(f["verification"] for f in findings)
+        assert sum(f["hit_new"] for f in findings) == overall["matched_generated"]
+        assert results["duplicates"] == sum(f["duplicate"] for f in findings)
+        assert results["shown"]["generated"] == sum(f["shown"] for f in findings)
+        assert results["prs"][0]["half"] in ("tune", "test")
+        assert set(results["by_half"]) == {results["prs"][0]["half"]}
+        low, high = results["overall_interval"]["f1"]
+        assert low <= overall["f1"] <= high
+        report = (data_dir / "bench" / "tiny" / "report.md").read_text(encoding="utf-8")
+        assert "| As shown |" in report
+        assert "## By half" in report
+        unmatched = (data_dir / "bench" / "tiny" / "unmatched.md").read_text(encoding="utf-8")
+        assert unmatched.startswith("# Unmatched findings: tiny")
+
+        # Compared with itself, the run shows no change.
+        path = data_dir / "bench" / "tiny" / "results.json"
+        assert cli.main(["bench", "compare", str(path), str(path)]) == 0
+        assert cli.main(["bench", "compare", str(path), str(tmp_path / "none.json")]) == 1
 
     def test_unanchored_findings_are_left_out_unless_asked(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

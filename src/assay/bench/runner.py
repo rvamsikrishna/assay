@@ -27,6 +27,7 @@ from sqlalchemy import func, select
 from assay import secrets
 from assay.app_settings import (
     MODEL_SOURCE_KEY,
+    repo_strictness,
     save_model_choices,
     save_model_source,
     save_spending,
@@ -42,16 +43,19 @@ from assay.db.models import (
     AnalysisRun,
     AnchorStatus,
     AppSetting,
+    ConfidenceTier,
     Finding,
     FindingState,
     Job,
     JobStatus,
     LlmCall,
+    PullRequest,
     RunStatus,
 )
 from assay.github.rest import GitHubError, GitHubRest
 from assay.jobs import run_job
 from assay.pipeline.analysis import ANALYSE_JOB, get_or_create_pr, queue_analysis, run_analysis
+from assay.review.strictness import strictness
 from assay.services import GITHUB_ETAGS, Services, build_services
 
 log = logging.getLogger(__name__)
@@ -208,6 +212,10 @@ def collect(services: Services, run_id: int) -> list[Generated]:
             .where(Finding.run_id == run_id, Finding.state == FindingState.OPEN)
             .order_by(Finding.id)
         ).all()
+        run = session.get(AnalysisRun, run_id)
+        pr = session.get(PullRequest, run.pr_id) if run is not None else None
+        repo = pr.repo if pr is not None else None
+        level = strictness(repo_strictness(session, repo) if repo is not None else None)
         generated: list[Generated] = []
         for finding in findings:
             if not finding.path:
@@ -229,6 +237,11 @@ def collect(services: Services, run_id: int) -> list[Generated]:
                     agents=agents,
                     severity=finding.severity.value,
                     anchored=finding.anchor_status is not AnchorStatus.UNANCHORED,
+                    confidence=finding.confidence_tier.value,
+                    verification=str((finding.verification or {}).get("status", "")),
+                    has_fix=bool(finding.suggested_fix),
+                    shown=finding.confidence_tier is not ConfidenceTier.SPECULATIVE
+                    and level.shows(finding.severity, finding.confidence_tier),
                 )
             )
     return generated
