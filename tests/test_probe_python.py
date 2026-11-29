@@ -110,13 +110,25 @@ def test_the_python_version_comes_from_the_repository() -> None:
 def test_requirements_leave_out_what_cannot_install_from_manifests_alone() -> None:
     text = (
         "# comment\nrequests==2.32.0  # pinned\n-e .\n-r dev.txt\n./local\n"
-        "--index-url https://pypi.org/simple\n--no-binary :all:\nlib @ file:///x\nflask\n"
+        "--no-binary :all:\nlib @ file:///x\nflask\n"
     )
-    assert requirement_lines(text) == [
-        "requests==2.32.0",
-        "--index-url https://pypi.org/simple",
-        "flask",
-    ]
+    assert requirement_lines(text) == ["requests==2.32.0", "flask"]
+
+
+def test_requirements_cannot_choose_where_packages_come_from() -> None:
+    # The install has network access while the image is built: only names from the public index.
+    text = (
+        "--index-url https://evil.test/simple\n"
+        "--extra-index-url https://evil.test/simple\n"
+        "-i https://evil.test/simple\n"
+        "--trusted-host evil.test\n"
+        "git+https://evil.test/pkg.git\n"
+        "pkg @ https://evil.test/pkg-1.0.tar.gz\n"
+        "https://evil.test/other.whl\n"
+        "Hg+ssh://evil.test/x\n"
+        "urllib3>=2; python_version >= '3.8'\n"
+    )
+    assert requirement_lines(text) == ["urllib3>=2; python_version >= '3.8'"]
 
 
 def test_requirements_come_from_requirements_and_pyproject() -> None:
@@ -147,7 +159,9 @@ def test_the_environment_installs_what_the_repository_names() -> None:
     assert env.base_image == "python:3.12-slim"
     assert env.files == {"assay-requirements.txt": b"requests\n"}
     assert "pip install" in env.install[0]
-    assert env.summary == "Python 3.12, 1 package from requirements.txt"
+    # Built wheels only: a source package would run its own setup code with network access.
+    assert "--only-binary=:all:" in env.install[0]
+    assert env.summary == "Python 3.12, 1 package from requirements.txt (built wheels only)"
     bare = adapter.environment(Files({".python-version": "3.11"}))
     assert bare.install == ()
     assert bare.summary == "Python 3.11, no dependencies found"

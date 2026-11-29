@@ -71,16 +71,25 @@ def _pyproject(repo: RepoFiles) -> dict[str, object]:
         return {}
 
 
+# A version-control requirement: "git+https://...", "hg+ssh://..." and the like.
+_VCS_RE: Final = re.compile(r"^(git|hg|svn|bzr)\+", re.IGNORECASE)
+
+
 def requirement_lines(text: str) -> list[str]:
-    """Requirement lines that can be installed from a folder holding only the manifests."""
+    """Requirement lines that are safe to install: packages by name from the public index.
+
+    The install runs while the image is built, with network access, so the PR must not choose
+    where packages come from: options (an --index-url of its own, among others), version-control
+    and direct-URL requirements, and local paths are all left out.
+    """
     kept = []
     for raw in text.splitlines():
         line = raw.split(" #", 1)[0].strip()
         if not line or line.startswith("#") or line.startswith(_REQUIREMENT_SKIP):
             continue
-        if line.startswith("--") and not line.startswith(("--index-url", "--extra-index-url")):
+        if line.startswith("-") or "://" in line or line.startswith("file:"):
             continue
-        if line.startswith("file:") or "@ file:" in line:
+        if _VCS_RE.match(line) or "@" in line.split(";", 1)[0]:
             continue
         kept.append(line)
     return kept
@@ -260,12 +269,15 @@ class PythonAdapter:
         if lines:
             build_files["assay-requirements.txt"] = ("\n".join(lines) + "\n").encode()
             install = (
-                "pip install --no-cache-dir --disable-pip-version-check --prefer-binary "
+                # Built wheels only: a source package runs its own setup code to install.
+                "pip install --no-cache-dir --disable-pip-version-check --only-binary=:all: "
                 "-r /work/assay-requirements.txt",
             )
         packages = f"{len(lines)} package{'' if len(lines) == 1 else 's'}"
         summary = f"Python {version}" + (
-            f", {packages} from {' and '.join(sources)}" if lines else ", no dependencies found"
+            f", {packages} from {' and '.join(sources)} (built wheels only)"
+            if lines
+            else ", no dependencies found"
         )
         return EnvSpec(
             base_image=f"python:{version}-slim",
