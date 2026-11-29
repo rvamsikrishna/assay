@@ -101,7 +101,16 @@ export function FindingCard({ finding, onChanged, onShowInDiff, compact = false,
     <article ref={card} className={classes.join(" ")} data-testid={`finding-${finding.id}`}>
       <div className="finding-rank">
         <SeverityBadge severity={finding.severity} />
-        <ConfidenceBadge confidence={finding.confidence} />
+        <ConfidenceBadge
+          confidence={finding.confidence}
+          by={
+            verification.status === "deterministic"
+              ? "scan"
+              : verification.status === "confirmed"
+                ? "verifier"
+                : undefined
+          }
+        />
         {agents.size > 1 && (
           <span className="xs sub" title="Raised independently by more than one check">
             {agents.size} checks agree

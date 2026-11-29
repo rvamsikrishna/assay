@@ -2,7 +2,7 @@ import { useState } from "react";
 
 import { ApiError, api } from "../api";
 import { pendingReplies, replyKey } from "../lib/followUp";
-import { errorMessage, EVENT_VERDICT, locationLabel, REVIEW_EVENTS } from "../lib/format";
+import { errorMessage, EVENT_VERDICT, locationLabel, REVIEW_EVENTS, suggestedEvent } from "../lib/format";
 import type { Draft, PostedCommentView, PrDetail, ReviewEvent, ReviewPlanResponse } from "../types";
 import { SeverityBadge, VerdictBadge } from "./Badges";
 import { Icon } from "./Icon";
@@ -103,6 +103,18 @@ function DraftEditor({ draft, onChanged, pending, setPending }: DraftEditorProps
     if (!(await patch({ state: value ? "selected" : "draft" }))) setPending(null);
   };
 
+  // The editor stays open when saving fails, so the text and the error stay in view.
+  const save = (): void => {
+    if (!text.trim()) return;
+    void patch({ body: text }).then((saved) => {
+      if (saved) setEditing(false);
+    });
+  };
+  const cancel = (): void => {
+    setText(draft.body);
+    setEditing(false);
+  };
+
   return (
     <li className={`card draft state-${draft.state}${selected ? " is-selected" : ""}`} data-testid={`draft-${draft.id}`}>
       <input
@@ -136,30 +148,24 @@ function DraftEditor({ draft, onChanged, pending, setPending }: DraftEditorProps
               onChange={(e) => {
                 setText(e.target.value);
               }}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
+                  e.preventDefault();
+                  save();
+                } else if (e.key === "Escape") {
+                  e.preventDefault();
+                  cancel();
+                }
+              }}
             />
             <div className="row">
-              <button
-                type="button"
-                className="btn btn-sm btn-primary"
-                disabled={!text.trim()}
-                onClick={() => {
-                  void patch({ body: text }).then(() => {
-                    setEditing(false);
-                  });
-                }}
-              >
+              <button type="button" className="btn btn-sm btn-primary" disabled={!text.trim()} onClick={save}>
                 Save
               </button>
-              <button
-                type="button"
-                className="btn btn-sm btn-quiet"
-                onClick={() => {
-                  setText(draft.body);
-                  setEditing(false);
-                }}
-              >
+              <button type="button" className="btn btn-sm btn-quiet" onClick={cancel}>
                 Cancel
               </button>
+              <span className="xs muted">Ctrl+Enter saves, Esc cancels</span>
             </div>
           </div>
         ) : (
@@ -209,7 +215,12 @@ interface Props {
 
 export function ReviewPanel({ detail, onChanged }: Props) {
   const prId = detail.pr.id;
-  const [event, setEvent] = useState<ReviewEvent>("COMMENT");
+  const suggestion = suggestedEvent(detail);
+  // Starts on what the follow-up or the verdict suggests, except Approve, which is always your
+  // own choice. Nothing is posted until you press Post.
+  const [event, setEvent] = useState<ReviewEvent>(
+    suggestion && suggestion.event !== "APPROVE" ? suggestion.event : "COMMENT",
+  );
   // The user's edit of the summary; null shows the stored (possibly generated) summary.
   const [editedBody, setEditedBody] = useState<string | null>(null);
   const [unsaved, setUnsaved] = useState(false);
@@ -294,8 +305,7 @@ export function ReviewPanel({ detail, onChanged }: Props) {
   const blocked = plan !== null && plan.problems.length > 0;
   const inlineCount = drafts.filter((d) => d.state === "selected" && d.start_line !== null).length;
   const replyCount = pendingReplies(detail.follow_up);
-  const readiness = detail.follow_up.readiness;
-  const suggested = readiness?.event ? REVIEW_EVENTS.find((e) => e.value === readiness.event) : undefined;
+  const suggested = suggestion ? REVIEW_EVENTS.find((e) => e.value === suggestion.event) : undefined;
 
   const removeMine = (draftId: number): Promise<void> =>
     run(async () => {
@@ -627,10 +637,10 @@ export function ReviewPanel({ detail, onChanged }: Props) {
         </div>
         <fieldset className="stack events">
           <legend className="field-label">Verdict on GitHub</legend>
-          {suggested && (
+          {suggested && suggestion && (
             <p className="xs row wrap" data-testid="suggested-event">
               <span>
-                The follow-up suggests <b>{suggested.label}</b>.
+                {suggestion.why} suggests <b>{suggested.label}</b>.
               </span>
               {event !== suggested.value && (
                 <button

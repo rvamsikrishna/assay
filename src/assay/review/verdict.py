@@ -12,6 +12,7 @@ from assay.db.models import (
     LIVE_FINDING_STATES,
     AgentRunStatus,
     ConfidenceTier,
+    Finding,
     FindingState,
     Severity,
     Verdict,
@@ -109,6 +110,16 @@ _NOT_COUNTED = (
     FindingState.SUPPRESSED,
     FindingState.FOLDED,
 )
+
+
+def risk_severities(findings: Iterable[Finding]) -> list[str]:
+    """The severities the risk score and the severity counts add up: findings still in the code
+    (open or posted) that the PR page shows by default, so not speculative ones."""
+    return [
+        f.severity.value
+        for f in findings
+        if f.state in LIVE_FINDING_STATES and f.confidence_tier is not ConfidenceTier.SPECULATIVE
+    ]
 
 
 def heading_states(

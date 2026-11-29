@@ -217,7 +217,8 @@ class TestVerification:
             # The rejected injection no longer counts. What is left: the plausible medium, and
             # the security agent's claim about a token that is not in this PR (unanchored).
             assert run.verdict is Verdict.CAREFUL_LOOK
-            assert pr.severity_counts == {"high": 1, "medium": 1, "low": 1}
+            # The speculative one is left out, as the PR page hides it by default.
+            assert pr.severity_counts == {"medium": 1}
             token = session.scalar(
                 select(Finding).where(Finding.title == "Hard-coded GitHub token")
             )

@@ -237,6 +237,51 @@ describe("ReviewPanel", () => {
     expect(onChanged).toHaveBeenCalledTimes(4);
   });
 
+  it("saves a draft with Ctrl+Enter, cancels with Escape, and stays open when saving fails", async () => {
+    const user = userEvent.setup();
+    const patchSpy = vi.spyOn(api, "patchDraft").mockRejectedValueOnce(new Error("offline")).mockResolvedValue({});
+    render(<ReviewPanel detail={makeDetail({ drafts: [makeDraft()] })} onChanged={vi.fn()} />);
+    await user.click(screen.getByRole("button", { name: "Edit" }));
+    const text = screen.getByLabelText("Comment text");
+    await user.clear(text);
+    await user.type(text, "Sharper.");
+    await user.keyboard("{Control>}{Enter}{/Control}");
+    expect(patchSpy).toHaveBeenLastCalledWith(10, { body: "Sharper." });
+    // The save failed: the text and the error are still there.
+    expect(await screen.findByText("offline")).toBeInTheDocument();
+    expect(screen.getByLabelText("Comment text")).toHaveValue("Sharper.");
+    await user.keyboard("{Control>}{Enter}{/Control}");
+    await waitFor(() => {
+      expect(screen.queryByLabelText("Comment text")).not.toBeInTheDocument();
+    });
+
+    await user.click(screen.getByRole("button", { name: "Edit" }));
+    await user.type(screen.getByLabelText("Comment text"), " more");
+    await user.keyboard("{Escape}");
+    expect(screen.queryByLabelText("Comment text")).not.toBeInTheDocument();
+    expect(patchSpy).toHaveBeenCalledTimes(2);
+  });
+
+  it("starts on Request changes when Assay's verdict is Needs changes, and says why", () => {
+    const base = makeDetail();
+    const run = base.done_run;
+    if (run === null) throw new Error("fixture has no run");
+    render(<ReviewPanel detail={makeDetail({ done_run: { ...run, verdict: "needs_changes" } })} onChanged={vi.fn()} />);
+    expect(screen.getByLabelText("Request changes")).toBeChecked();
+    expect(screen.getByTestId("suggested-event")).toHaveTextContent(
+      "Assay's verdict, Needs changes, suggests Request changes.",
+    );
+  });
+
+  it("never starts on Approve, even when the verdict is safe", () => {
+    const base = makeDetail();
+    const run = base.done_run;
+    if (run === null) throw new Error("fixture has no run");
+    render(<ReviewPanel detail={makeDetail({ done_run: { ...run, verdict: "safe" } })} onChanged={vi.fn()} />);
+    expect(screen.getByLabelText("Comment")).toBeChecked();
+    expect(screen.getByTestId("suggested-event")).toHaveTextContent("suggests Approve.");
+  });
+
   it("generates a review and says when a draft goes in the body", async () => {
     const user = userEvent.setup();
     const generateSpy = vi.spyOn(api, "generateReview").mockResolvedValue({});

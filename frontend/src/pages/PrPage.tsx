@@ -21,7 +21,7 @@ import { Related } from "../components/Related";
 import { ReviewPanel } from "../components/ReviewPanel";
 import { RunProgress } from "../components/RunProgress";
 import { UpdateNotice } from "../components/UpdateNotice";
-import { inView, verdictTone } from "../lib/format";
+import { pageTitle, shownByDefault, verdictTone } from "../lib/format";
 import { navigate, useResource } from "../lib/hooks";
 import { useKeys } from "../lib/keys";
 import { localToday } from "../lib/prList";
@@ -95,6 +95,18 @@ export function PrPage({ prId, version }: { prId: number; version: number }) {
   useEffect(() => {
     rememberTab(prId, tab);
   }, [prId, tab]);
+  // The tab's title says when a run is going, so you can work elsewhere and see it finish.
+  const loaded = detail.data;
+  const titleText = loaded ? `${loaded.pr.repo}#${String(loaded.pr.number)} ${loaded.pr.title}` : null;
+  const runStatus = loaded?.pr.run?.status;
+  useEffect(() => {
+    if (titleText === null) return;
+    const before = document.title;
+    document.title = pageTitle(titleText, runStatus);
+    return () => {
+      document.title = before;
+    };
+  }, [titleText, runStatus]);
   useKeys({
     ...Object.fromEntries(
       PR_TABS.map((name, index) => [
@@ -134,7 +146,7 @@ export function PrPage({ prId, version }: { prId: number; version: number }) {
   const { pr } = data;
   const latest = pr.run;
   const working = latest?.status === "queued" || latest?.status === "running";
-  const openFindings = data.findings.filter(inView).length;
+  const openFindings = data.findings.filter(shownByDefault).length;
   const pendingDrafts = data.drafts.filter((d) => d.state !== "posted").length;
   const fileCount = data.snapshot?.paths.length ?? pr.changed_files;
   const verdict = data.done_run?.verdict ?? null;
@@ -270,8 +282,6 @@ export function PrPage({ prId, version }: { prId: number; version: number }) {
                   </span>
                 )}
                 <RunState status={latest?.status} stage={latest?.stage} stages={latest?.stages} progress={latest?.progress} job={pr.job} />
-                {data.done_run && <span className="mono xs muted">${data.done_run.cost_usd.toFixed(3)}</span>}
-                {data.done_run && data.token_usage && <TokenBreakdown usage={data.token_usage} />}
               </div>
               {pr.body && (
                 <details className="pr-body">
@@ -285,8 +295,24 @@ export function PrPage({ prId, version }: { prId: number; version: number }) {
                 </details>
               )}
               <FocusNote key={pr.id} pr={pr} onChanged={detail.reload} />
-              <PriorityFields pr={pr} today={localToday()} onChanged={detail.reload} />
-              <TagEditor pr={pr} onChanged={detail.reload} />
+              {/* Set once in a while, so they wait behind one click and the findings start higher. */}
+              <details className="pr-more">
+                <summary className="row small">
+                  <Icon name="chevron-right" size="sm" className="disclosure-icon" />
+                  Priority, tags, export and cost
+                </summary>
+                <div className="stack pr-more-body">
+                  <PriorityFields pr={pr} today={localToday()} onChanged={detail.reload} />
+                  <TagEditor pr={pr} onChanged={detail.reload} />
+                  <div className="row wrap">
+                    <ExportButtons prId={prId} />
+                    {data.done_run && (
+                      <span className="mono xs muted">This run: ${data.done_run.cost_usd.toFixed(3)}</span>
+                    )}
+                    {data.done_run && data.token_usage && <TokenBreakdown usage={data.token_usage} />}
+                  </div>
+                </div>
+              </details>
               <div className="row wrap pr-actions">
                 <span className="btn-group">
                   <button type="button" className="btn" onClick={() => void reanalyse()} disabled={working}>
@@ -312,8 +338,6 @@ export function PrPage({ prId, version }: { prId: number; version: number }) {
                   <Icon name="commit" />
                   Check for new commits
                 </button>
-                <span className="divider-v" aria-hidden="true" />
-                <ExportButtons prId={prId} />
                 {actionError && <span className="error small">{actionError}</span>}
               </div>
             </div>

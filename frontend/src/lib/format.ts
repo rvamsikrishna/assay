@@ -44,6 +44,21 @@ export function inView(finding: { state: string; below_strictness: boolean }): b
   return !isSetAside(finding) && !finding.below_strictness;
 }
 
+/**
+ * Listed by default on the Assessment, and so counted on its tab: in view and not speculative.
+ * Speculative findings stay one click away there, so a count must not include them.
+ */
+export function shownByDefault(finding: { state: string; below_strictness: boolean; confidence: string }): boolean {
+  return inView(finding) && finding.confidence !== "speculative";
+}
+
+/** The browser tab's title: the PR, with the run's state in front while it is not finished. */
+export function pageTitle(title: string, runStatus: string | null | undefined): string {
+  const state =
+    runStatus === "queued" ? "Queued · " : runStatus === "running" ? "Running · " : runStatus === "waiting" ? "Waiting · " : "";
+  return `${state}${title} · Assay`;
+}
+
 export function errorMessage(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
@@ -90,3 +105,19 @@ export const REVIEW_EVENTS: { value: ReviewEvent; label: string; hint: string }[
 
 /** The verdict badge each one shows as; a comment carries none. */
 export const EVENT_VERDICT = { COMMENT: null, APPROVE: "safe", REQUEST_CHANGES: "needs_changes" } as const;
+
+const FROM_VERDICT: Record<Verdict, { event: ReviewEvent; label: string }> = {
+  needs_changes: { event: "REQUEST_CHANGES", label: "Needs changes" },
+  careful_look: { event: "COMMENT", label: "Needs a careful look" },
+  safe: { event: "APPROVE", label: "Safe to approve" },
+};
+
+/** The GitHub verdict to suggest: the follow-up's when it has one, else from Assay's verdict. */
+export function suggestedEvent(detail: PrDetail): { event: ReviewEvent; why: string } | null {
+  const readiness = detail.follow_up.readiness;
+  if (readiness?.event) return { event: readiness.event, why: "The follow-up" };
+  const verdict = detail.done_run?.verdict;
+  if (!verdict) return null;
+  const { event, label } = FROM_VERDICT[verdict];
+  return { event, why: `Assay's verdict, ${label},` };
+}

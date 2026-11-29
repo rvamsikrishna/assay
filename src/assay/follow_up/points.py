@@ -57,7 +57,7 @@ from assay.pipeline.common import (
 from assay.pipeline.drafts import latest_done_run, suggestion_allowed
 from assay.review.prompts import POINTS, POINTS_TASK_INTRO, SHARED_PREAMBLE
 from assay.review.schema import POINTS_SCHEMA, PointResult, PointsOutput, RawFindingModel
-from assay.review.verdict import FindingFacts, compute_verdict
+from assay.review.verdict import FindingFacts, compute_verdict, risk_severities
 from assay.services import Services
 
 POINTS_JOB: Final = "check_points"
@@ -275,7 +275,7 @@ def recount(session: Session, run: AnalysisRun) -> None:
     if pr is None:  # pragma: no cover - foreign key
         return
     pr.verdict = verdict
-    open_severities = [f.severity.value for f in live]
+    open_severities = risk_severities(findings)
     pr.severity_counts = dict(Counter(open_severities))
     snapshot = session.get(PrSnapshot, run.snapshot_id) if run.snapshot_id else None
     pr.risk_score = risk_score(snapshot.signals if snapshot else {}, open_severities)

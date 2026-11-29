@@ -2,7 +2,7 @@ import { Fragment, useEffect, useMemo, useState, type ReactNode } from "react";
 
 import { api } from "../api";
 import { expandGap, filePath, gaps, gapSize, hunkRows, inOneHunk, rowSide, toSplit, type Gap, type LineRow } from "../lib/diff";
-import { HEADINGS, inView } from "../lib/format";
+import { HEADINGS, inView, shownByDefault } from "../lib/format";
 import { highlightLines, languageForPath, type Token } from "../lib/highlight";
 import type { ChatContext, DiffFileData, DiffHunk, Draft, Finding, Side, Thread } from "../types";
 import { FindingAnnotation, FindingCard } from "./FindingCard";
@@ -546,7 +546,7 @@ export function DiffFileView({
   };
 
   const title = file.status === "renamed" && file.old_path ? `${file.old_path} → ${path}` : path;
-  const unanchoredHere = readOnly ? [] : findings.filter((f) => !f.in_diff && inView(f));
+  const unanchoredHere = readOnly ? [] : findings.filter((f) => !f.in_diff && shownByDefault(f));
 
   return (
     <section className={`file diff-file${current ? " is-current" : ""}`} data-path={path} aria-label={path}>

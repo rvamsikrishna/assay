@@ -110,7 +110,7 @@ from assay.review.schema import (
     parse_items,
 )
 from assay.review.untrusted import HiddenText, hidden_text, strip_invisible
-from assay.review.verdict import AgentFacts, FindingFacts, compute_verdict
+from assay.review.verdict import AgentFacts, FindingFacts, compute_verdict, risk_severities
 from assay.rules import settle_after_verification, stage_rules
 from assay.services import Services
 from assay.updates import queue_check
@@ -1042,7 +1042,7 @@ def stage_verdict(services: Services, run_id: int) -> None:
         if pr is None:  # pragma: no cover - foreign key
             raise PipelineError("pull request missing")
         pr.verdict = verdict
-        open_severities = [f.severity.value for f in run.findings if f.state in LIVE_FINDING_STATES]
+        open_severities = risk_severities(run.findings)
         pr.severity_counts = dict(Counter(open_severities))
         snapshot = session.get(PrSnapshot, run.snapshot_id) if run.snapshot_id else None
         pr.risk_score = risk_score(snapshot.signals if snapshot else {}, open_severities)

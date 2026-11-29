@@ -37,11 +37,14 @@ export function SeverityBadge({ severity, count }: { severity: Severity; count?:
   );
 }
 
-export function ConfidenceBadge({ confidence }: { confidence: Confidence }) {
+/** How sure the app is. "Confirmed" says by what: the verifier read the code, or a scan matched. */
+export function ConfidenceBadge({ confidence, by }: { confidence: Confidence; by?: "verifier" | "scan" | undefined }) {
+  const label =
+    confidence === "confirmed" && by ? `Confirmed by ${by === "scan" ? "a scan" : "the verifier"}` : capitalise(confidence);
   return (
     <span className={`conf conf-${confidence}`} title="How sure the app is">
       <Icon name={CONFIDENCE_ICON[confidence]} />
-      {capitalise(confidence)}
+      {label}
     </span>
   );
 }

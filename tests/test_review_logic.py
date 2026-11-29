@@ -8,6 +8,7 @@ from assay.db.models import (
     AgentRunStatus,
     AnchorStatus,
     ConfidenceTier,
+    Finding,
     FindingState,
     Severity,
     Verdict,
@@ -24,7 +25,13 @@ from assay.review.schema import (
     RawFindingModel,
     parse_items,
 )
-from assay.review.verdict import AgentFacts, FindingFacts, compute_verdict, heading_states
+from assay.review.verdict import (
+    AgentFacts,
+    FindingFacts,
+    compute_verdict,
+    heading_states,
+    risk_severities,
+)
 
 FILE = [
     "import os",
@@ -267,6 +274,20 @@ class TestVerdict:
         verdict, reasons = compute_verdict([posted], [_agent()])
         assert verdict is Verdict.NEEDS_CHANGES
         assert reasons == ["confirmed critical finding: critical issue"]
+
+    def test_risk_counts_what_the_page_shows_and_what_was_posted(self) -> None:
+        def row(state: FindingState, tier: ConfidenceTier, severity: Severity) -> Finding:
+            return Finding(state=state, confidence_tier=tier, severity=severity)
+
+        findings = [
+            row(FindingState.OPEN, ConfidenceTier.LIKELY, Severity.HIGH),
+            row(FindingState.CONVERTED, ConfidenceTier.CONFIRMED, Severity.CRITICAL),
+            # Hidden by default, set aside, or folded: not counted.
+            row(FindingState.OPEN, ConfidenceTier.SPECULATIVE, Severity.MEDIUM),
+            row(FindingState.DISMISSED, ConfidenceTier.CONFIRMED, Severity.HIGH),
+            row(FindingState.FOLDED, ConfidenceTier.LIKELY, Severity.LOW),
+        ]
+        assert risk_severities(findings) == ["high", "critical"]
 
     def test_dismissed_findings_do_not_count(self) -> None:
         verdict, _ = compute_verdict(

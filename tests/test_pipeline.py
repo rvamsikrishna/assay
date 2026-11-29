@@ -120,7 +120,8 @@ class TestAnalysis:
             assert run.summary == "Adds sorting to the orders list."
             assert run.cost_usd > 0
             assert pr.verdict is Verdict.NEEDS_CHANGES
-            assert pr.severity_counts == {"high": 1, "medium": 1, "low": 1, "critical": 1}
+            # Speculative findings are left out, as the PR page hides them by default.
+            assert pr.severity_counts == {"high": 1, "medium": 1, "critical": 1}
 
             snapshot = session.get(PrSnapshot, run.snapshot_id)
             assert snapshot is not None

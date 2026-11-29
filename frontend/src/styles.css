@@ -1215,3 +1215,7 @@ details.run-progress > summary .run-progress-meta, details.run-progress > summar
 .fu-points-list { list-style: none; padding-left: 0; gap: var(--sp-5); }
 .fu-point { gap: var(--sp-2); }
 .fu-points-text { white-space: pre-wrap; margin: 0; }
+
+/* Priority, tags, export and cost: one closed disclosure under the title, like .pr-body. */
+.pr-more > summary { color: var(--accent); gap: var(--sp-2); }
+.pr-more-body { margin-top: var(--sp-4); }

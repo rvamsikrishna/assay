@@ -75,7 +75,7 @@ test.describe.serial("review a pull request end to end", () => {
     await expect(sql.getByText("2 checks agree")).toBeVisible();
     await expect(sql.locator(".finding-meta .tag")).toHaveText(["security", "correctness"]);
     // The verifier read the code and confirmed it, quoting the line.
-    await expect(sql.locator(".conf-confirmed")).toHaveText("Confirmed");
+    await expect(sql.locator(".conf-confirmed")).toHaveText("Confirmed by the verifier");
     await expect(sql.getByText("Verifier confirmed", { exact: true })).toBeVisible();
     await expect(security.getByText("GitHub token committed in config.py")).toBeVisible();
     // Headings without findings are accounted for in the coverage card.
@@ -390,6 +390,7 @@ test.describe.serial("review a pull request end to end", () => {
     await page.getByLabel("Show").selectOption("done");
     await page.getByRole("row", { name: /acme\/shop#1/ }).locator(".pr-link").click();
     const downloading = page.waitForEvent("download");
+    await page.getByText("Priority, tags, export and cost").click();
     await page.getByRole("button", { name: "Download .md" }).click();
     const download = await downloading;
     expect(download.suggestedFilename()).toBe("acme-shop-1-review.md");
@@ -653,6 +654,7 @@ test.describe.serial("review a pull request end to end", () => {
     // Reviewed by now (an earlier test posted on it), so "To review" hides it.
     await page.getByLabel("Show").selectOption("all");
     await page.getByRole("row", { name: /acme\/shop#1/ }).locator(".pr-link").click();
+    await page.getByText("Priority, tags, export and cost").click();
     await page.getByLabel("Add a tag").fill("Back  Merge");
     await page.getByLabel("Add a tag").press("Enter");
     await expect(page.getByRole("button", { name: "Remove tag back merge" })).toBeVisible();

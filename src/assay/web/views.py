@@ -54,7 +54,7 @@ from assay.review.agents import REQUIRED_SLUGS
 from assay.review.categories import CATEGORIES
 from assay.review.checklists import label as checklist_label
 from assay.review.strictness import Strictness, strictness
-from assay.review.verdict import FindingFacts, heading_states
+from assay.review.verdict import FindingFacts, heading_states, risk_severities
 from assay.rules import describe
 
 
@@ -880,7 +880,7 @@ def pr_detail(session: Session, pr: PullRequest) -> dict[str, Any]:
             {"reason": part.reason, "points": part.points}
             for part in risk_parts(
                 snapshot.signals if snapshot else {},
-                [f.severity.value for f in findings if f.state is FindingState.OPEN],
+                risk_severities(findings),
             )
         ],
         "snapshot": {
