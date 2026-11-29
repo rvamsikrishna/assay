@@ -493,20 +493,21 @@ def file_content(
     path: Annotated[str, Query(min_length=1)],
     side: Annotated[Literal["LEFT", "RIGHT"], Query()] = "RIGHT",
 ) -> dict[str, Any]:
-    _get_pr(session, pr_id)
+    pr = _get_pr(session, pr_id)
     snapshot = review_snapshot(session, pr_id)
     if snapshot is None:
         raise HTTPException(404, "not analysed yet")
-    # Only files in this PR's diff can be read, and never secret-bearing ones.
-    files = [DiffFile.from_json(f) for f in snapshot.files]
-    allowed = {f.old_path if side == "LEFT" else f.new_path for f in files} - {None}
-    if path not in allowed:
+    # Only files in this PR's diff can be read, and never secret-bearing ones. Checked on the
+    # stored JSON: the diff tab asks for every file, and parsing the whole diff for each request
+    # cost tens of milliseconds on a large PR.
+    key = "old_path" if side == "LEFT" else "new_path"
+    if not any(f.get(key) == path for f in snapshot.files):
         raise HTTPException(404, "file is not part of this PR on that side")
     if is_secret_path(path):
         raise HTTPException(403, "secret-bearing file")
-    view = load_snapshot_view(session, snapshot.id)
-    sha = view.head_sha if side == "RIGHT" else view.merge_base_sha
-    content = local_mirror(services, view).read_file(sha, path, max_bytes=MAX_FILE_BYTES)
+    sha = snapshot.head_sha if side == "RIGHT" else snapshot.merge_base_sha
+    mirror = services.mirror(pr.repo.owner, pr.repo.name, pr.repo.remote_url)
+    content = mirror.read_file(sha, path, max_bytes=MAX_FILE_BYTES)
     if content is None:
         raise HTTPException(404, "file not available")
     binary = b"\x00" in content[:8000]

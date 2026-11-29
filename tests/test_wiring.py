@@ -235,6 +235,8 @@ class TestLogging:
             text = (tmp_path / "logs" / "assay.log").read_text(encoding="utf-8")
             assert "leak [REDACTED GitHub token]" in text
             assert GH_TOKEN not in text
+            # Each request is not logged: the page polls and streams.
+            assert logging.getLogger("uvicorn.access").level == logging.WARNING
         finally:
             for handler in list(root.handlers):
                 handler.close()

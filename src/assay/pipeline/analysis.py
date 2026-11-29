@@ -7,6 +7,8 @@ stage, so a run interrupted by a crash resumes instead of restarting.
 from __future__ import annotations
 
 import json
+import logging
+import time
 from collections import Counter
 from collections.abc import Callable
 from dataclasses import replace
@@ -131,6 +133,7 @@ STAGES = (
     "verdict",
 )
 ANALYSE_JOB = "analyse"
+log = logging.getLogger(__name__)
 
 
 # --- queueing -------------------------------------------------------------------------------
@@ -232,10 +235,13 @@ def run_analysis(services: Services, run_id: int) -> None:
     services.events.bump()
 
     start = STAGES.index(done) + 1 if done in STAGES else 0
+    began = time.monotonic()
     try:
         for stage in STAGES[start:]:
             stage_started(services, run_id, stage)
+            stage_began = time.monotonic()
             _STAGE_FUNCTIONS[stage](services, run_id)
+            log.info("run %s: %s took %.1fs", run_id, stage, time.monotonic() - stage_began)
             stage_finished(services, run_id, stage)
             with session_scope(services.sessions) as session:
                 _get_run(session, run_id).stage = stage
@@ -243,6 +249,7 @@ def run_analysis(services: Services, run_id: int) -> None:
             if stage == "ingest" and _waits_for_approval(services, run_id):
                 services.events.bump()
                 return
+        log.info("run %s: finished in %.1fs", run_id, time.monotonic() - began)
     except Exception as exc:
         with session_scope(services.sessions) as session:
             run = _get_run(session, run_id)

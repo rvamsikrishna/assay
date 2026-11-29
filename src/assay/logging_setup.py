@@ -46,3 +46,6 @@ def configure_logging(logs_dir: Path, level: int = logging.INFO) -> None:
         handler.setFormatter(formatter)
         handler.addFilter(RedactingFilter())
         root.addHandler(handler)
+    # One line per request (the page polls and streams) was 93% of the log; failed requests
+    # still log through uvicorn.error.
+    logging.getLogger("uvicorn.access").setLevel(logging.WARNING)
