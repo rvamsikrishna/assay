@@ -48,8 +48,37 @@ describe("Overview", () => {
     expect(section).toHaveTextContent("value (api.py): 99 references, too common to list");
   });
 
+  it("checks the PR against what its description says", () => {
+    const base = makeDetail();
+    const explanation = base.explanation;
+    if (explanation === null) throw new Error("fixture has no explanation");
+    const detail = makeDetail({
+      explanation: {
+        ...explanation,
+        claims: [
+          { claim: "Sort the orders list", status: "done", where: "api.py" },
+          { claim: "Document the parameter", status: "missing", where: "" },
+        ],
+        beyond: ["Adds a token to config.py."],
+      },
+    });
+    render(<Overview detail={detail} onOpenFile={vi.fn()} />);
+    const intent = screen.getByTestId("intent");
+    expect(intent).toHaveTextContent("Does it do what it says");
+    expect(intent).toHaveTextContent("DoneSort the orders listapi.py");
+    expect(intent).toHaveTextContent("MissingDocument the parameter");
+    expect(intent).toHaveTextContent("Not mentioned in the description:Adds a token to config.py.");
+  });
+
+  it("leaves the check out when there is nothing to say", () => {
+    render(<Overview detail={makeDetail()} onOpenFile={vi.fn()} />);
+    expect(screen.queryByTestId("intent")).not.toBeInTheDocument();
+  });
+
   it("says why there is no explanation", () => {
-    const failed = makeDetail({ explanation: { why: "", how: "", walkthrough: [], error: "rate limited" } });
+    const failed = makeDetail({
+      explanation: { why: "", how: "", walkthrough: [], claims: [], beyond: [], error: "rate limited" },
+    });
     render(<Overview detail={failed} onOpenFile={vi.fn()} />);
     expect(screen.getByText("No explanation: rate limited")).toBeInTheDocument();
   });

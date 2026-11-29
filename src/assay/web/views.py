@@ -632,6 +632,8 @@ def explanation_view(session: Session, run: AnalysisRun | None) -> dict[str, Any
         "why": explanation.why,
         "how": explanation.how,
         "walkthrough": explanation.walkthrough,
+        "claims": list((explanation.intent or {}).get("claims", [])),
+        "beyond": list((explanation.intent or {}).get("beyond", [])),
         "error": explanation.error,
     }
 

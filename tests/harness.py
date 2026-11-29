@@ -619,6 +619,12 @@ class Harness:
                         {"path": "invented.py", "summary": "Not in the diff."},
                     ],
                     "reading_order": ["config.py", "invented.py", "api.py", "config.py"],
+                    "claims": [
+                        {"claim": "Sort the orders list", "status": "done", "where": "api.py"},
+                        {"claim": "Document the parameter", "status": "missing", "where": ""},
+                        {"claim": "  ", "status": "unclear", "where": ""},
+                    ],
+                    "beyond": ["Adds a GitHub token to config.py.", " "],
                 },
                 cache_read=5000,
             )

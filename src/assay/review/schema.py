@@ -339,6 +339,17 @@ EXPLANATION_SCHEMA = _strict_object(
         "how": _STRING,
         "files": {"type": "array", "items": _strict_object({"path": _STRING, "summary": _STRING})},
         "reading_order": _STRINGS,
+        "claims": {
+            "type": "array",
+            "items": _strict_object(
+                {
+                    "claim": _STRING,
+                    "status": {"type": "string", "enum": ["done", "partly", "missing", "unclear"]},
+                    "where": _STRING,
+                }
+            ),
+        },
+        "beyond": _STRINGS,
     }
 )
 
@@ -459,12 +470,22 @@ class FileNote(_Model):
     summary: str = ""
 
 
+class ClaimCheck(_Model):
+    claim: str = ""
+    status: Literal["done", "partly", "missing", "unclear"] = "unclear"
+    where: str = ""
+
+
 class ExplanationOutput(_Model):
     summary: str = ""
     why: str = ""
     how: str = ""
     files: list[FileNote] = Field(default_factory=list)
     reading_order: list[str] = Field(default_factory=list)
+    # Does it do what it says: each thing the PR's description or linked issue says it does, and
+    # whether the diff does it; then changes neither mentions.
+    claims: list[ClaimCheck] = Field(default_factory=list)
+    beyond: list[str] = Field(default_factory=list)
 
 
 class WriterOutput(_Model):

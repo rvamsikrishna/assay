@@ -24,6 +24,9 @@ function FileBadges({ counts }: { counts: Partial<Record<Severity, number>> | un
   );
 }
 
+
+const CLAIM_LABEL = { done: "Done", partly: "Partly", missing: "Missing", unclear: "Unclear" } as const;
+
 export function Overview({ detail, onOpenFile, related }: Props) {
   const explanation = detail.explanation;
   const summary = detail.done_run?.summary;
@@ -68,6 +71,39 @@ export function Overview({ detail, onOpenFile, related }: Props) {
             </div>
           )}
         </article>
+
+        {explanation && !explanation.error && (explanation.claims.length > 0 || explanation.beyond.length > 0) && (
+          <section className="card section-card" aria-labelledby="does-what-it-says" data-testid="intent">
+            <div className="section-title">
+              <h3 id="does-what-it-says" className="row">
+                <Icon name="check" className="muted" />
+                Does it do what it says
+              </h3>
+            </div>
+            {explanation.claims.length > 0 && (
+              <ul className="stack claims">
+                {explanation.claims.map((c) => (
+                  <li key={c.claim} className="row wrap">
+                    <span className={`tag claim-${c.status}`}>{CLAIM_LABEL[c.status]}</span>
+                    <span className="small">{c.claim}</span>
+                    {c.where && <span className="mono xs muted">{c.where}</span>}
+                  </li>
+                ))}
+              </ul>
+            )}
+            {explanation.beyond.length > 0 && (
+              <div className="stack">
+                <p className="xs muted">Not mentioned in the description:</p>
+                <ul className="small beyond">
+                  {explanation.beyond.map((b) => (
+                    <li key={b}>{b}</li>
+                  ))}
+                </ul>
+              </div>
+            )}
+            <p className="xs muted section-foot">Read by the model from the description, linked issues and the diff.</p>
+          </section>
+        )}
 
         {explanation && !explanation.error && (
           <section className="card section-card" aria-labelledby="reading-order">

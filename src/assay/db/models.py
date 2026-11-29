@@ -475,6 +475,8 @@ class Explanation(Base):
     how: Mapped[str] = mapped_column(Text, default="")
     # [{"path": ..., "summary": ...}] in reading order; only files in the diff.
     walkthrough: Mapped[list[Any]] = mapped_column(default=list)
+    # Does it do what it says: {"claims": [{claim, status, where}], "beyond": [str]}.
+    intent: Mapped[dict[str, Any]] = mapped_column(default=dict, server_default="{}")
     error: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(default=utcnow)
 

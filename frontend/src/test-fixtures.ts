@@ -153,6 +153,8 @@ export function makeDetail(overrides: Partial<PrDetail> = {}): PrDetail {
         { path: "api.py", summary: "Adds sorting." },
         { path: "package-lock.json", summary: "", skipped: "lock file" },
       ],
+      claims: [],
+      beyond: [],
       error: null,
     },
     snapshot: null,

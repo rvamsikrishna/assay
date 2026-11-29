@@ -174,6 +174,14 @@ reading, for someone about to read it.
 - reading_order: the reviewed files in the order to read them. Start where the change in \
 behaviour begins (entry points, public interfaces, schemas and migrations), then the code \
 those call, then tests, then configuration.
+- claims: does the PR do what it says? List each thing the description or a linked issue says \
+the PR does or must do (acceptance criteria count), at most 8, in their words, shortened. For \
+each, status is done (the diff does it), partly, missing (nothing in the diff does it) or \
+unclear, and where names the file (and function) that does it, or is empty. An empty \
+description gives no claims.
+- beyond: changes in the diff that neither the description nor a linked issue mentions and a \
+reviewer would want to know about (a new dependency, a changed default, an unrelated \
+refactor), one short sentence each, at most 5. Leave it empty when everything is covered.
 
 Use file paths exactly as they appear in <changed_files>.
 """

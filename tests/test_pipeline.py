@@ -357,6 +357,14 @@ class TestExplanation:
                 {"path": "api.py", "summary": "Adds the sort parameter."},
                 {"path": "package-lock.json", "summary": "", "skipped": "lock file"},
             ]
+            # Does it do what it says: blank claims and remarks are dropped.
+            assert explanation.intent == {
+                "claims": [
+                    {"claim": "Sort the orders list", "status": "done", "where": "api.py"},
+                    {"claim": "Document the parameter", "status": "missing", "where": ""},
+                ],
+                "beyond": ["Adds a GitHub token to config.py."],
+            }
         # The explanation reuses the cached context pack.
         (explain,) = [r for r in h.anthropic.requests if "reading_order" in json.dumps(r)]
         assert explain["system"][0] == h.agent_requests()["security"]["system"][0]

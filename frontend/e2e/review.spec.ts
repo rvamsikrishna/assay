@@ -108,7 +108,7 @@ test.describe.serial("review a pull request end to end", () => {
   test("renders untrusted PR text safely", async ({ page }) => {
     await page.goto("/");
     await page.getByRole("row", { name: /acme\/shop#1/ }).locator(".pr-link").click();
-    await page.getByText("Description").click();
+    await page.getByText("Description", { exact: true }).click();
     await expect(page.getByText("[image: tracking pixel]")).toBeVisible();
     expect(await page.locator(".pr-body img").count()).toBe(0);
     expect(await page.evaluate(() => (window as unknown as { __pwned?: boolean }).__pwned)).toBeUndefined();

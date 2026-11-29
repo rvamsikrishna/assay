@@ -494,6 +494,10 @@ def order_walkthrough(
     return walkthrough
 
 
+_MAX_CLAIMS = 8
+_MAX_BEYOND = 5
+
+
 def stage_explain(services: Services, run_id: int) -> None:
     """Never fails the run: without an explanation the review is still complete."""
     if _keep_explanation(services, run_id):
@@ -537,6 +541,10 @@ def stage_explain(services: Services, run_id: int) -> None:
             explanation.walkthrough = order_walkthrough(
                 output, pack.files_included, pack.files_skipped
             )
+            explanation.intent = {
+                "claims": [c.model_dump() for c in output.claims[:_MAX_CLAIMS] if c.claim.strip()],
+                "beyond": [b.strip() for b in output.beyond[:_MAX_BEYOND] if b.strip()],
+            }
     with session_scope(services.sessions) as session:
         session.execute(delete(Explanation).where(Explanation.run_id == run_id))
         session.add(explanation)

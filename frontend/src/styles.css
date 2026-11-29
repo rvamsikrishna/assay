@@ -1222,3 +1222,11 @@ details.run-progress > summary .run-progress-meta, details.run-progress > summar
 
 /* After a dismissal: why, or undo. */
 .dismissed-notice { gap: var(--sp-2); align-items: center; }
+
+/* Does it do what it says: each claim's status as a tag. */
+.claims { list-style: none; padding: 0; margin: 0; gap: var(--sp-2); }
+.claims li { gap: var(--sp-2); align-items: baseline; }
+.claim-done { color: var(--ok); }
+.claim-partly, .claim-unclear { color: var(--warn); }
+.claim-missing { color: var(--error); }
+.beyond { margin: 0; padding-left: 1.2em; }

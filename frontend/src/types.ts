@@ -976,6 +976,10 @@ export interface PrDetail {
     how: string;
     /** Files in reading order; skipped ones last, with the reason. */
     walkthrough: { path: string; summary: string; skipped?: string }[];
+    /** Does it do what it says: what the description and linked issues claim, checked. */
+    claims: { claim: string; status: "done" | "partly" | "missing" | "unclear"; where: string }[];
+    /** Changes neither the description nor a linked issue mentions. */
+    beyond: string[];
     error: string | null;
   } | null;
   snapshot: {
