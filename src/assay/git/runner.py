@@ -56,23 +56,19 @@ def token_auth_env(token: str, host: str = "github.com") -> dict[str, str]:
     }
 
 
-def run_git(
-    args: Sequence[str],
-    *,
-    git_dir: Path | None = None,
-    cwd: Path | None = None,
-    env: Mapping[str, str] | None = None,
-    timeout: float = _DEFAULT_TIMEOUT,
-    ok_codes: Sequence[int] = (0,),
-) -> subprocess.CompletedProcess[bytes]:
-    """Run git and return the completed process. Raises GitError for codes not in `ok_codes`."""
+def git_command(args: Sequence[str], git_dir: Path | None = None) -> list[str]:
+    """The full git command line, with the options that keep output stable."""
     command = ["git"]
     for option in _STABLE_CONFIG:
         command += ["-c", option]
     if git_dir is not None:
         command += ["--git-dir", str(git_dir)]
     command += list(args)
+    return command
 
+
+def git_env(env: Mapping[str, str] | None = None) -> dict[str, str]:
+    """The environment for a git call: never prompt, never take optional locks."""
     full_env = dict(os.environ)
     full_env.update(
         {
@@ -84,11 +80,23 @@ def run_git(
     )
     if env:
         full_env.update(env)
+    return full_env
 
+
+def run_git(
+    args: Sequence[str],
+    *,
+    git_dir: Path | None = None,
+    cwd: Path | None = None,
+    env: Mapping[str, str] | None = None,
+    timeout: float = _DEFAULT_TIMEOUT,
+    ok_codes: Sequence[int] = (0,),
+) -> subprocess.CompletedProcess[bytes]:
+    """Run git and return the completed process. Raises GitError for codes not in `ok_codes`."""
     result = subprocess.run(  # noqa: S603 - fixed executable, argument list (no shell)
-        command,
+        git_command(args, git_dir),
         cwd=cwd,
-        env=full_env,
+        env=git_env(env),
         capture_output=True,
         timeout=timeout,
         check=False,

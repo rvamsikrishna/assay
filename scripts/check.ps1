@@ -13,7 +13,8 @@ function Step([string]$label, [scriptblock]$block) {
 Step "ruff check" { uv run ruff check }
 Step "ruff format" { uv run ruff format --check }
 Step "mypy" { uv run mypy }
-Step "pytest" { uv run pytest -q --cov }
+# Eight workers: about 7 times faster than one process (pytest-xdist); coverage merges across them.
+Step "pytest" { uv run pytest -q --cov -n 8 }
 Set-Location frontend
 Step "typecheck" { npm run typecheck }
 Step "eslint" { npm run lint }

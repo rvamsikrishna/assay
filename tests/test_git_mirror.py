@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pytest
 
+from assay.git import blobs
 from assay.git.diff_parse import FileStatus
 from assay.git.mirror import Mirror, MirrorError, check_branch, check_sha
 from assay.git.runner import GitError, git_text, redact, run_git, token_auth_env
@@ -190,3 +191,93 @@ class TestRunner:
             },
         )
         assert out == "yes"
+
+
+class TestBlobReads:
+    """Mirror.read_file goes through one git process and a cache (assay.git.blobs)."""
+
+    @pytest.fixture(autouse=True)
+    def _empty_cache(self) -> None:
+        blobs.clear()
+
+    def test_reads_are_cached(
+        self, mirror: Mirror, remote: Remote, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        mirror.fetch_pull(7, "main")
+        assert mirror.read_file(remote.head_sha, "src/app.py") == b"def f():\n    return 2\n"
+        calls: list[str] = []
+        real = blobs._read
+
+        def counting(git_dir: Path, spec: str, max_bytes: int) -> object:
+            calls.append(spec)
+            return real(git_dir, spec, max_bytes)
+
+        monkeypatch.setattr(blobs, "_read", counting)
+        assert mirror.read_file(remote.head_sha, "src/app.py") == b"def f():\n    return 2\n"
+        assert mirror.read_file(remote.head_sha, "nope.txt") is None
+        assert mirror.read_file(remote.head_sha, "nope.txt") is None
+        assert calls == [f"{remote.head_sha}:nope.txt"]
+
+    def test_size_limit_applies_to_cached_files(self, mirror: Mirror, remote: Remote) -> None:
+        mirror.fetch_pull(7, "main")
+        assert mirror.read_file(remote.head_sha, "src/app.py") is not None
+        assert mirror.read_file(remote.head_sha, "src/app.py", max_bytes=5) is None
+        assert mirror.read_file(remote.head_sha, "src/app.py", max_bytes=100) is not None
+
+    def test_a_large_file_is_read_when_asked_for_after_a_small_limit(
+        self, mirror: Mirror, remote: Remote
+    ) -> None:
+        mirror.fetch_pull(7, "main")
+        assert mirror.read_file(remote.head_sha, "src/app.py", max_bytes=5) is None
+        assert mirror.read_file(remote.head_sha, "src/app.py") == b"def f():\n    return 2\n"
+
+    def test_a_directory_is_not_a_file(self, mirror: Mirror, remote: Remote) -> None:
+        mirror.fetch_pull(7, "main")
+        assert mirror.read_file(remote.head_sha, "src") is None
+
+    def test_paths_with_spaces(self, mirror: Mirror, remote: Remote) -> None:
+        remote.repo.checkout("feature")
+        remote.repo.write("docs/read me.md", "spaced\n")
+        sha = remote.repo.commit("spaces")
+        remote.repo.git("update-ref", "refs/pull/7/head", sha)
+        mirror.fetch_pull(7, "main")
+        assert mirror.read_file(sha, "docs/read me.md") == b"spaced\n"
+        assert mirror.read_file(sha, "docs/read me missing.md") is None
+
+    def test_a_fetch_forgets_misses_from_before_the_commit_arrived(
+        self, mirror: Mirror, remote: Remote
+    ) -> None:
+        # Before the fetch the mirror lacks the commit, so the file reads as absent.
+        assert mirror.read_file(remote.head_sha, "src/app.py") is None
+        mirror.fetch_pull(7, "main")
+        assert mirror.read_file(remote.head_sha, "src/app.py") == b"def f():\n    return 2\n"
+
+    def test_a_missing_repository_reads_as_absent(self, tmp_path: Path) -> None:
+        gone = Mirror(tmp_path / "never-created.git", "unused")
+        assert gone.read_file("a" * 40, "x.py") is None
+
+    def test_a_line_break_in_a_path_reads_as_absent(self, mirror: Mirror, remote: Remote) -> None:
+        mirror.fetch_pull(7, "main")
+        assert mirror.read_file(remote.head_sha, "a\nb.py") is None
+
+    def test_the_cache_drops_the_oldest_files_past_its_size(
+        self, mirror: Mirror, remote: Remote, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        mirror.fetch_pull(7, "main")
+        monkeypatch.setattr(blobs, "_CACHE_BYTES", 30)
+        mirror.read_file(remote.head_sha, "src/app.py")  # 22 bytes
+        mirror.read_file(remote.head_sha, "README.md")  # 6 bytes: both fit
+        assert len(blobs._cache) == 2
+        mirror.read_file(remote.main_sha, "README.md")  # 12 more: the oldest goes
+        keys = [key[1:] for key in blobs._cache]
+        assert (remote.head_sha, "src/app.py") not in keys
+        assert blobs._cached_bytes <= 30
+
+    def test_files_over_the_cache_limit_keep_only_their_size(
+        self, mirror: Mirror, remote: Remote, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        mirror.fetch_pull(7, "main")
+        monkeypatch.setattr(blobs, "_CACHE_FILE_LIMIT", 10)
+        assert mirror.read_file(remote.head_sha, "src/app.py") == b"def f():\n    return 2\n"
+        assert blobs._cached_bytes == 0
+        assert mirror.read_file(remote.head_sha, "src/app.py") == b"def f():\n    return 2\n"

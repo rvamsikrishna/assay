@@ -12,6 +12,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
+from assay.git.blobs import forget_misses, read_blob
 from assay.git.diff_parse import DiffFile, parse_diff
 from assay.git.runner import GitError, git_text, run_git
 
@@ -136,6 +137,7 @@ class Mirror:
             ],
             git_dir=self.path,
         )
+        forget_misses(self.path)
 
     def fetch_pull(self, number: int, base_branch: str) -> None:
         """Fetch a PR head and its base branch from the remote."""
@@ -154,6 +156,7 @@ class Mirror:
             git_dir=self.path,
             env=self.env,
         )
+        forget_misses(self.path)
 
     def fetch_commits(self, shas: list[str]) -> None:
         """Fetch commits by SHA, kept under refs/assay/pinned/ so gc cannot drop them.
@@ -169,6 +172,7 @@ class Mirror:
             git_dir=self.path,
             env=self.env,
         )
+        forget_misses(self.path)
 
     def has_commit(self, sha: str) -> bool:
         result = run_git(
@@ -254,11 +258,7 @@ class Mirror:
 
     def read_file(self, sha: str, path: str, max_bytes: int = 2_000_000) -> bytes | None:
         """A file's content at a commit; None if absent or larger than max_bytes."""
-        spec = f"{check_sha(sha)}:{_check_path(path)}"
-        size = run_git(["cat-file", "-s", spec], git_dir=self.path, ok_codes=(0, 128))
-        if size.returncode != 0 or int(size.stdout.strip() or b"0") > max_bytes:
-            return None
-        return run_git(["cat-file", "blob", spec], git_dir=self.path).stdout
+        return read_blob(self.path, check_sha(sha), _check_path(path), max_bytes)
 
     def blob_sha(self, sha: str, path: str) -> str | None:
         result = run_git(
@@ -357,4 +357,5 @@ class Mirror:
             git_dir=self.path,
             env=self.env,
         )
+        forget_misses(self.path)
         return check_sha(git_text(["rev-parse", ref], git_dir=self.path))

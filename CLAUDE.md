@@ -50,7 +50,8 @@ Node 22 is not the global Node (that stays 16 on purpose); put it first on PATH 
 
 | What | Command |
 |---|---|
-| Full gate (run before calling anything done) | `bash scripts/check.sh` (or `scripts/check.ps1`) |
+| Quick check (after each step) | `uv run python scripts/quick.py` (`--e2e` when the UI changed; `--all-tests` for the whole suite) |
+| Full gate (once per feature, before the commit) | `bash scripts/check.sh` (or `scripts/check.ps1`) |
 | Run the app | `uv run assay serve` (port 8765, opens a tab) |
 | Hot reload | `uv run assay serve --dev` + `cd frontend; npm run dev` → http://127.0.0.1:5173 |
 | Backend only | `uv run ruff check`, `uv run ruff format`, `uv run mypy`, `uv run pytest -q tests/test_x.py --no-cov` |
@@ -63,7 +64,9 @@ Node 22 is not the global Node (that stays 16 on purpose); put it first on PATH 
 
 The gate is ruff, ruff format, mypy (strict, src and tests), pytest with coverage (90% minimum),
 tsc, ESLint (no warnings), Vitest, the production build, and Playwright in Edge. It takes about
-20 minutes (pytest ~18): run it in the background.
+4 minutes (pytest ~3, on 8 workers with pytest-xdist): run it in the background. The quick check runs ruff and mypy, only the
+test files for the modules changed since `main` (all of them when shared test plumbing changed),
+and the frontend checks when the frontend changed; it takes a few minutes.
 
 ## Code map
 
@@ -181,9 +184,10 @@ code (`*.test.ts(x)`); e2e in `frontend/e2e/`.
 
 ## How the user works
 
-- One step at a time: build, run the full gate, report real outputs (not claims), and ask
-  before the next step. Verify UI changes visually (screenshots of the e2e test server) as well
-  as with tests.
+- One step at a time: build, run the quick check, report real outputs (not claims), and ask
+  before the next step. Run the full gate once per feature, before its commit, not after every
+  step (agreed 2026-11-29). Verify UI changes visually (screenshots of the e2e test server) as
+  well as with tests.
 - Commit when asked, push when asked.
 - Model source: the user's own Claude Code (Anthropic API credit ran out). Updated on 2026-11-21
   past 2.1.280 (auto-updates stay off), so every model works, including `claude-opus-5-5` for
