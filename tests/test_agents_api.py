@@ -353,3 +353,21 @@ class TestPerPr:
         response = client.put(f"/api/prs/{pr_id}/agents", json=body)
         assert (response.status_code, response.json()["detail"]) == (422, message)
         assert client.put("/api/prs/999/agents", json={}).status_code == 404
+
+
+class TestDismissReason:
+    def test_a_dismissal_keeps_its_reason_and_reopening_clears_it(
+        self, client: TestClient, h: Harness
+    ) -> None:
+        pr_id = _analyse(client, h)
+        finding = client.get(f"/api/prs/{pr_id}").json()["findings"][0]
+        url = f"/api/findings/{finding['id']}"
+        saved = client.post(url, json={"state": "dismissed", "reason": "not_worth_raising"})
+        assert saved.json() == {"state": "dismissed", "reason": "not_worth_raising"}
+        shown = {f["id"]: f for f in client.get(f"/api/prs/{pr_id}").json()["findings"]}
+        assert shown[finding["id"]]["dismiss_reason"] == "not_worth_raising"
+        assert client.post(url, json={"state": "open", "reason": "wrong"}).json() == {
+            "state": "open",
+            "reason": "",
+        }
+        assert client.post(url, json={"state": "dismissed", "reason": "boring"}).status_code == 422

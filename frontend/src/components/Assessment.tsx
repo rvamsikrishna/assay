@@ -7,6 +7,7 @@ import type { AgentView, Finding, PrDetail, Severity, TokenCounts } from "../typ
 import { errorMessage, firstOfSeverity, isSetAside, SEVERITY_ORDER } from "../lib/format";
 import { compactTokens, inOut, NO_TOKENS, remainder, tokenSplit } from "../lib/tokens";
 import { SeverityBadge } from "./Badges";
+import { DismissedNotice } from "./DismissedNotice";
 import { FindingCard } from "./FindingCard";
 import { Icon } from "./Icon";
 import { ReviewPlan } from "./ReviewPlan";
@@ -99,6 +100,8 @@ export function Assessment({ detail, onChanged, onShowInDiff, jumpTo = null, jum
   const [cursor, setCursor] = useState(-1);
   const [jumpPending, setJumpPending] = useState(target !== undefined);
   const [keyError, setKeyError] = useState<string | null>(null);
+  // The last finding you dismissed here: say why, or undo.
+  const [lastDismissed, setLastDismissed] = useState<{ id: number; title: string } | null>(null);
   const allowed = findings.filter((f) => !isSetAside(f) && (showBelow || !f.below_strictness));
   const visible = allowed.filter((f) => showSpeculative || f.confidence !== "speculative");
   const hiddenSpeculative = allowed.filter((f) => f.confidence === "speculative").length;
@@ -146,9 +149,16 @@ export function Assessment({ detail, onChanged, onShowInDiff, jumpTo = null, jum
     d: () => {
       if (!currentFinding) return;
       setKeyError(null);
-      api.setFindingState(currentFinding.id, "dismissed").then(onChanged, (err: unknown) => {
-        setKeyError(errorMessage(err));
-      });
+      const dismissed = { id: currentFinding.id, title: currentFinding.title };
+      api.setFindingState(currentFinding.id, "dismissed").then(
+        () => {
+          setLastDismissed(dismissed);
+          onChanged();
+        },
+        (err: unknown) => {
+          setKeyError(errorMessage(err));
+        },
+      );
     },
   });
 
@@ -283,6 +293,16 @@ export function Assessment({ detail, onChanged, onShowInDiff, jumpTo = null, jum
           </p>
         )}
         {keyError && <p className="error small">{keyError}</p>}
+        {lastDismissed && (
+          <DismissedNotice
+            key={lastDismissed.id}
+            finding={lastDismissed}
+            onChanged={onChanged}
+            onClose={() => {
+              setLastDismissed(null);
+            }}
+          />
+        )}
 
         {withFindings.map(({ heading, items }) => (
           <section
@@ -301,7 +321,14 @@ export function Assessment({ detail, onChanged, onShowInDiff, jumpTo = null, jum
             </div>
             {heading.reason && heading.state === "partial" && <p className="xs muted">{heading.reason}</p>}
             {items.map((f) => (
-              <FindingCard key={f.id} finding={f} onChanged={onChanged} onShowInDiff={onShowInDiff} current={f === currentFinding} />
+              <FindingCard
+                key={f.id}
+                finding={f}
+                onChanged={onChanged}
+                onShowInDiff={onShowInDiff}
+                onDismissed={setLastDismissed}
+                current={f === currentFinding}
+              />
             ))}
           </section>
         ))}

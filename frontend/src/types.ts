@@ -420,6 +420,7 @@ export interface Finding {
     method?: string;
   };
   state: "open" | "dismissed" | "rejected" | "converted" | "fixed" | "outdated" | "suppressed" | "folded";
+  dismiss_reason: DismissReason | "";
   /** You picked it for your review: its draft is written included, whatever the strictness. */
   shortlisted: boolean;
   /** The dismissal rule that hid it (suppressed), or matched it but left a confirmed high finding shown. */
@@ -1517,3 +1518,6 @@ export interface FeatureReviewResult {
   html_url: string;
   error: string | null;
 }
+
+/** Why a finding was dismissed: the cheapest signal of what to flag less. */
+export type DismissReason = "wrong" | "not_worth_raising" | "duplicate" | "style";

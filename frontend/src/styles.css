@@ -1219,3 +1219,6 @@ details.run-progress > summary .run-progress-meta, details.run-progress > summar
 /* Priority, tags, export and cost: one closed disclosure under the title, like .pr-body. */
 .pr-more > summary { color: var(--accent); gap: var(--sp-2); }
 .pr-more-body { margin-top: var(--sp-4); }
+
+/* After a dismissal: why, or undo. */
+.dismissed-notice { gap: var(--sp-2); align-items: center; }

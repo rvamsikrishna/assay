@@ -1,6 +1,7 @@
 // The backend API. Every call carries the per-session token the server put in index.html.
 
 import type {
+  DismissReason,
   AgentChanges,
   AgentDetail,
   AgentList,
@@ -182,8 +183,8 @@ export const api = {
     request<unknown>("POST", `/api/prs/${id}/viewed`, { path, viewed }),
   getFile: (id: number, path: string, side: Side) =>
     request<FileContent>("GET", `/api/prs/${id}/file?path=${encodeURIComponent(path)}&side=${side}`),
-  setFindingState: (id: number, state: "open" | "dismissed") =>
-    request<unknown>("POST", `/api/findings/${id}`, { state }),
+  setFindingState: (id: number, state: "open" | "dismissed", reason: DismissReason | "" = "") =>
+    request<unknown>("POST", `/api/findings/${id}`, { state, reason }),
   /** Draft comments from the findings; with `shortlist`, only from the ones you picked. */
   generateReview: (id: number, shortlist = false) =>
     request<unknown>("POST", `/api/prs/${id}/review/generate${shortlist ? "?shortlist=true" : ""}`),

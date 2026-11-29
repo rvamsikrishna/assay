@@ -39,6 +39,7 @@ export function makeFinding(overrides: Partial<Finding> = {}): Finding {
     below_strictness: false,
     state: "open",
     shortlisted: false,
+    dismiss_reason: "",
     change: null,
     change_reason: null,
     ...overrides,

@@ -326,4 +326,25 @@ describe("Assessment", () => {
     await user.keyboard("i");
     expect(await screen.findByText("offline")).toBeInTheDocument();
   });
+
+  it("asks why after dismissing with d, and after the Dismiss button", async () => {
+    const user = userEvent.setup();
+    const setState = vi.spyOn(api, "setFindingState").mockResolvedValue({});
+    const detail = makeDetail({
+      headings: [{ slug: "security", label: "Security risks", state: "findings", reason: "", finding_count: 1, files_examined: [] }],
+      findings: [makeFinding({ id: 2, title: "Injection", category: "security" })],
+    });
+    render(<Assessment detail={detail} onChanged={vi.fn()} onShowInDiff={vi.fn()} />);
+    await user.keyboard("n");
+    await user.keyboard("d");
+    expect(setState).toHaveBeenCalledWith(2, "dismissed");
+    expect(await screen.findByTestId("dismissed-notice")).toHaveTextContent("Dismissed Injection. Why?");
+    await user.click(screen.getByRole("button", { name: "Duplicate" }));
+    expect(setState).toHaveBeenLastCalledWith(2, "dismissed", "duplicate");
+
+    await user.click(screen.getByRole("button", { name: "Close this notice" }));
+    expect(screen.queryByTestId("dismissed-notice")).not.toBeInTheDocument();
+    await user.click(within(screen.getByTestId("finding-2")).getByRole("button", { name: "Dismiss" }));
+    expect(await screen.findByTestId("dismissed-notice")).toHaveTextContent("Dismissed Injection.");
+  });
 });

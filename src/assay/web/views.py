@@ -496,6 +496,7 @@ def finding_view(finding: Finding, level: Strictness | None = None) -> dict[str,
         "verification": finding.verification,
         "related": finding.related,
         "state": finding.state.value,
+        "dismiss_reason": finding.dismiss_reason,
         "shortlisted": finding.shortlisted,
         # The dismissal rule that hid it, or matched it but left a confirmed high finding shown.
         "rule": {"id": finding.rule.id, "description": describe(finding.rule)}

@@ -645,6 +645,9 @@ class Finding(Base):
     # You picked it for your review while reading it: its draft is written included, even where
     # the repository's strictness would leave it out (pipeline.drafts). Kept across re-analyses.
     shortlisted: Mapped[bool] = mapped_column(default=False, server_default="0")
+    # Why you dismissed it, when you said: "wrong", "not_worth_raising", "duplicate", "style".
+    # The cheapest signal of what to flag less; empty when open or not given.
+    dismiss_reason: Mapped[str] = mapped_column(String(32), default="", server_default="")
     # Re-analysis only: new, still_open or fixed, compared with the run it built on, and why.
     change: Mapped[str | None] = mapped_column(String(16))
     change_reason: Mapped[str | None] = mapped_column(Text)

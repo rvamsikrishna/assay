@@ -279,7 +279,7 @@ class TestApi:
         finding = client.get(f"/api/prs/{pr_id}").json()["findings"][0]
         assert client.post(
             f"/api/findings/{finding['id']}", json={"state": "dismissed"}
-        ).json() == {"state": "dismissed"}
+        ).json() == {"state": "dismissed", "reason": ""}
         assert client.post("/api/findings/999", json={"state": "open"}).status_code == 404
 
     def test_review_flow(self, client: TestClient, h: Harness) -> None:

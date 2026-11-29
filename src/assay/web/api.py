@@ -158,6 +158,8 @@ class FeatureMembersBody(BaseModel):
 
 class FindingStateBody(BaseModel):
     state: Literal["open", "dismissed"]
+    # Why it was dismissed, if you said; reopening clears it.
+    reason: Literal["", "wrong", "not_worth_raising", "duplicate", "style"] = ""
 
 
 class ShortlistBody(BaseModel):
@@ -525,9 +527,10 @@ def set_finding_state(
     if finding is None:
         raise HTTPException(404, "finding not found")
     finding.state = FindingState(body.state)
+    finding.dismiss_reason = body.reason if finding.state is FindingState.DISMISSED else ""
     session.commit()
     _changed(services)
-    return {"state": finding.state.value}
+    return {"state": finding.state.value, "reason": finding.dismiss_reason}
 
 
 @router.put("/findings/{finding_id}/shortlist")

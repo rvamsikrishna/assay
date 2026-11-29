@@ -13,6 +13,8 @@ interface Props {
   finding: Finding;
   onChanged: () => void;
   onShowInDiff?: (finding: Finding) => void;
+  /** Called after this card dismissed its finding, so the page can ask why or undo. */
+  onDismissed?: (finding: Finding) => void;
   compact?: boolean;
   /** The keyboard cursor is on this card (n / p on the Assessment tab). */
   current?: boolean;
@@ -54,7 +56,7 @@ function OtherSide({ related }: { related: RelatedSide }) {
 
 const VERIFIER_ICON = { confirmed: "shield-check", plausible: "half-circle", refuted: "x-circle" } as const;
 
-export function FindingCard({ finding, onChanged, onShowInDiff, compact = false, current = false }: Props) {
+export function FindingCard({ finding, onChanged, onShowInDiff, onDismissed, compact = false, current = false }: Props) {
   const speculative = finding.confidence === "speculative";
   const [open, setOpen] = useState(!speculative && !compact);
   const [busy, setBusy] = useState(false);
@@ -78,7 +80,9 @@ export function FindingCard({ finding, onChanged, onShowInDiff, compact = false,
     setBusy(true);
     setError(null);
     try {
-      await api.setFindingState(finding.id, dismissed || rejected || suppressed ? "open" : "dismissed");
+      const reopening = dismissed || rejected || suppressed;
+      await api.setFindingState(finding.id, reopening ? "open" : "dismissed");
+      if (!reopening) onDismissed?.(finding);
       onChanged();
     } catch (err: unknown) {
       setError(errorMessage(err));
