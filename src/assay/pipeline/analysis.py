@@ -27,6 +27,7 @@ from assay.app_settings import review_effort, reviews_test_files, spending
 from assay.db.engine import session_scope
 from assay.db.models import (
     ACTIVE_RUN_STATUSES,
+    LIVE_FINDING_STATES,
     AgentRun,
     AgentRunStatus,
     AnalysisRun,
@@ -953,7 +954,7 @@ def stage_verdict(services: Services, run_id: int) -> None:
         if pr is None:  # pragma: no cover - foreign key
             raise PipelineError("pull request missing")
         pr.verdict = verdict
-        open_severities = [f.severity.value for f in run.findings if f.state is FindingState.OPEN]
+        open_severities = [f.severity.value for f in run.findings if f.state in LIVE_FINDING_STATES]
         pr.severity_counts = dict(Counter(open_severities))
         snapshot = session.get(PrSnapshot, run.snapshot_id) if run.snapshot_id else None
         pr.risk_score = risk_score(snapshot.signals if snapshot else {}, open_severities)
@@ -1002,7 +1003,7 @@ def _verdict_sentence(
     if over_cap(services, run_id):
         return fallback
     top = sorted(
-        (f for f in findings if f.state is FindingState.OPEN),
+        (f for f in findings if f.state in LIVE_FINDING_STATES),
         key=lambda f: -_SEVERITY_ORDER[f.severity],
     )[:8]
     payload = {

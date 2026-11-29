@@ -8,7 +8,14 @@ from __future__ import annotations
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 
-from assay.db.models import AgentRunStatus, ConfidenceTier, FindingState, Severity, Verdict
+from assay.db.models import (
+    LIVE_FINDING_STATES,
+    AgentRunStatus,
+    ConfidenceTier,
+    FindingState,
+    Severity,
+    Verdict,
+)
 from assay.review.categories import CATEGORY_SLUGS
 
 
@@ -46,7 +53,9 @@ def compute_verdict(
     findings: Iterable[FindingFacts], agents: Iterable[AgentFacts]
 ) -> tuple[Verdict, list[str]]:
     """Returns the verdict and the facts that decided it, most important first."""
-    open_findings = [f for f in findings if f.state is FindingState.OPEN]
+    # A finding posted as a comment still counts: the problem is in the code until it is fixed,
+    # so a run that finishes after the review was posted must not read as safer.
+    open_findings = [f for f in findings if f.state in LIVE_FINDING_STATES]
     confirmed_serious = [
         f
         for f in open_findings

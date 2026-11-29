@@ -260,6 +260,14 @@ class TestVerdict:
         assert verdict is Verdict.NEEDS_CHANGES
         assert reasons == ["confirmed high finding: high issue"]
 
+    def test_a_posted_finding_still_needs_changes(self) -> None:
+        # Posting a comment does not fix the code: a run that finishes after the review was
+        # posted must give the same verdict.
+        posted = _finding(Severity.CRITICAL, ConfidenceTier.CONFIRMED, state=FindingState.CONVERTED)
+        verdict, reasons = compute_verdict([posted], [_agent()])
+        assert verdict is Verdict.NEEDS_CHANGES
+        assert reasons == ["confirmed critical finding: critical issue"]
+
     def test_dismissed_findings_do_not_count(self) -> None:
         verdict, _ = compute_verdict(
             [_finding(Severity.CRITICAL, ConfidenceTier.CONFIRMED, state=FindingState.DISMISSED)],

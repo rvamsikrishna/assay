@@ -146,6 +146,10 @@ class FindingState(StrEnum):
     SUPPRESSED = "suppressed"
 
 
+# A problem still in the code: open, or posted as a comment (posting does not fix it).
+LIVE_FINDING_STATES: Final = (FindingState.OPEN, FindingState.CONVERTED)
+
+
 class DraftOrigin(StrEnum):
     FINDING = "finding"
     REVIEW_GENERATION = "review_generation"
