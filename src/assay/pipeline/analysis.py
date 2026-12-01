@@ -1,7 +1,8 @@
 """The assessment run: ingest, triage, specialist review, explain, anchor, merge, verdict.
 
 Every stage writes its result before the next starts, and the run records the last finished
-stage, so a run interrupted by a crash resumes instead of restarting.
+stage, so a run interrupted by a crash resumes instead of restarting. A run that meets the
+plan's usage limit pauses the same way, and carries on after the reset (pipeline.pause).
 """
 
 from __future__ import annotations
@@ -12,6 +13,7 @@ import time
 from collections import Counter
 from collections.abc import Callable
 from dataclasses import replace
+from datetime import datetime
 from typing import Any
 
 from pydantic import ValidationError
@@ -57,7 +59,7 @@ from assay.git.mirror import GrepHit, Mirror, check_sha
 from assay.github.reader import GitHubReader, PullInfo
 from assay.github.urls import PrRef
 from assay.groups import analysed_members
-from assay.llm.gateway import LlmError, LlmRequest, SharedSchema, SystemBlock
+from assay.llm.gateway import LimitReachedError, LlmError, LlmRequest, SharedSchema, SystemBlock
 from assay.outcomes import store_threads
 from assay.pipeline import draft_carry
 from assay.pipeline.budget import OVER_CAP, estimate, over_cap
@@ -79,6 +81,7 @@ from assay.pipeline.feature_context import LINKED_MODE, pending_siblings
 from assay.pipeline.grouping import estimate_groups
 from assay.pipeline.incremental import IncrementalPlan, record_changes, reused_baseline
 from assay.pipeline.merge import stage_merge
+from assay.pipeline.pause import pause_run, resume_run
 from assay.pipeline.planning import stage_plan
 from assay.pipeline.progress import stage_finished, stage_started, stop_unfinished
 from assay.pipeline.relocate import (
@@ -228,20 +231,34 @@ def _active_run(session: Session, pr_id: int) -> AnalysisRun | None:
 def run_analysis(services: Services, run_id: int) -> None:
     with session_scope(services.sessions) as session:
         run = _get_run(session, run_id)
-        if run.status is RunStatus.DONE:
+        # Done, or cancelled while it waited: nothing to carry on.
+        if run.status in (RunStatus.DONE, RunStatus.CANCELLED):
             return
         run.status = RunStatus.RUNNING
         run.error = None
+        resume_run(run)
         done = run.stage
     services.events.bump()
+    # A limit met by an earlier attempt is not this attempt's.
+    services.llm.usage_limit_met(run_id)
 
     start = STAGES.index(done) + 1 if done in STAGES else 0
     began = time.monotonic()
+    current: str | None = None
+    met: datetime | None = None
     try:
         for stage in STAGES[start:]:
+            current = stage
+            if _paused(services, run_id, stage, services.llm.usage_limit_until()):
+                return
             stage_started(services, run_id, stage)
             stage_began = time.monotonic()
-            _STAGE_FUNCTIONS[stage](services, run_id)
+            try:
+                _STAGE_FUNCTIONS[stage](services, run_id)
+            finally:
+                met = services.llm.usage_limit_met(run_id)
+            if _paused(services, run_id, stage, met):
+                return
             log.info("run %s: %s took %.1fs", run_id, stage, time.monotonic() - stage_began)
             stage_finished(services, run_id, stage)
             with session_scope(services.sessions) as session:
@@ -252,6 +269,9 @@ def run_analysis(services: Services, run_id: int) -> None:
                 return
         log.info("run %s: finished in %.1fs", run_id, time.monotonic() - began)
     except Exception as exc:
+        resets_at = _limit_in(exc) or met
+        if current is not None and _paused(services, run_id, current, resets_at):
+            return
         with session_scope(services.sessions) as session:
             run = _get_run(session, run_id)
             run.status = RunStatus.FAILED
@@ -260,6 +280,22 @@ def run_analysis(services: Services, run_id: int) -> None:
         stop_unfinished(services, run_id)
         services.events.bump()
         raise
+
+
+def _paused(services: Services, run_id: int, stage: str, resets_at: datetime | None) -> bool:
+    """Pause the run at `stage` when the usage limit holds until `resets_at` (pipeline.pause):
+    the stage runs again after the reset, keeping what it finished."""
+    if resets_at is None:
+        return False
+    if not pause_run(services, run_id, stage, resets_at, ANALYSE_JOB):
+        return False
+    log.info("run %s: paused at %s until %s by the usage limit", run_id, stage, resets_at)
+    return True
+
+
+def _limit_in(exc: BaseException) -> datetime | None:
+    """When the usage limit resets, if it is what a stage failed on."""
+    return exc.resets_at if isinstance(exc, LimitReachedError) else None
 
 
 def _waits_for_approval(services: Services, run_id: int) -> bool:

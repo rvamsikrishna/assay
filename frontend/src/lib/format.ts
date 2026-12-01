@@ -55,7 +55,15 @@ export function shownByDefault(finding: { state: string; below_strictness: boole
 /** The browser tab's title: the PR, with the run's state in front while it is not finished. */
 export function pageTitle(title: string, runStatus: string | null | undefined): string {
   const state =
-    runStatus === "queued" ? "Queued · " : runStatus === "running" ? "Running · " : runStatus === "waiting" ? "Waiting · " : "";
+    runStatus === "queued"
+      ? "Queued · "
+      : runStatus === "running"
+        ? "Running · "
+        : runStatus === "waiting"
+          ? "Waiting · "
+          : runStatus === "paused"
+            ? "Paused · "
+            : "";
   return `${state}${title} · Assay`;
 }
 

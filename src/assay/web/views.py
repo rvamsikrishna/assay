@@ -49,6 +49,7 @@ from assay.pipeline.common import latest_run, review_snapshot
 from assay.pipeline.diagram import attach_findings
 from assay.pipeline.feature_context import feature_label, group_for, kind_of, members_of
 from assay.pipeline.grouping import GROUPING_KEY, GROUPS_KEY
+from assay.pipeline.pause import paused_view
 from assay.pipeline.verify import DECIDED, SPENDING_REASON, VERIFIER_SLUG
 from assay.review.agents import REQUIRED_SLUGS
 from assay.review.categories import CATEGORIES
@@ -262,6 +263,7 @@ def run_view(run: AnalysisRun | None) -> dict[str, Any] | None:
         "estimate": (run.config or {}).get("estimate"),
         "cost_cap": (run.config or {}).get("cost_cap"),
         "cap_reached": bool((run.config or {}).get("cap_reached")),
+        "paused": paused_view(run),
         "incremental": incremental_view((run.config or {}).get("incremental")),
         "tracking": tracking_view((run.config or {}).get("tracking")),
         "groups": groups_view(run),

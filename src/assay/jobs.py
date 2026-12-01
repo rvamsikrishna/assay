@@ -12,7 +12,7 @@ import threading
 from collections.abc import Callable
 from typing import Any
 
-from sqlalchemy import case, select, update
+from sqlalchemy import case, or_, select, update
 
 from assay.chat.conversation import CHAT_JOB, answer
 from assay.db.engine import session_scope
@@ -111,7 +111,8 @@ def fail_orphaned_runs(services: Services) -> list[int]:
     """Fail runs shown as queued or running that no queued or running job will carry on.
 
     That happens when a job and its run fall out of step: a crash between the two writes, or a
-    job given up on by an older version. A run waiting for the cost go-ahead has no job by design.
+    job given up on by an older version. A run waiting for the cost go-ahead has no job by design;
+    a paused one has its job queued for after the usage limit resets.
     """
     with services.sessions() as session:
         live = session.scalars(
@@ -124,7 +125,7 @@ def fail_orphaned_runs(services: Services) -> list[int]:
             run_id
             for run_id in session.scalars(
                 select(AnalysisRun.id).where(
-                    AnalysisRun.status.in_([RunStatus.QUEUED, RunStatus.RUNNING])
+                    AnalysisRun.status.in_([RunStatus.QUEUED, RunStatus.RUNNING, RunStatus.PAUSED])
                 )
             )
             if run_id not in carried
@@ -149,10 +150,14 @@ def _fail_run(services: Services, run_id: int, reason: str) -> None:
 def claim_next(
     services: Services, *, interactive_only: bool = False
 ) -> tuple[int, str, dict[str, Any]] | None:
-    """Atomically take the next queued job: the user's requests first, then the oldest."""
+    """Atomically take the next queued job: the user's requests first, then the oldest. A job
+    queued for later (a paused analysis) waits for its time."""
     background = case((Job.type.in_(BACKGROUND_JOBS), 1), else_=0)
     with session_scope(services.sessions) as session:
-        query = select(Job.id).where(Job.status == JobStatus.QUEUED)
+        query = select(Job.id).where(
+            Job.status == JobStatus.QUEUED,
+            or_(Job.not_before.is_(None), Job.not_before <= utcnow()),
+        )
         if interactive_only:
             query = query.where(Job.type.not_in(BACKGROUND_JOBS))
         oldest = query.order_by(background, Job.id).limit(1).scalar_subquery()

@@ -278,6 +278,7 @@ function MemberRow({ member, onChanged }: { member: FeatureMember; onChanged: ()
           progress={member.run?.progress}
           job={member.job}
           queuePosition={member.queue_position}
+          pausedUntil={member.run?.paused?.until}
         />
         <VerdictBadge verdict={member.verdict} />
         <button type="button" className="btn btn-sm btn-quiet" onClick={remove}>
