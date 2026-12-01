@@ -156,6 +156,14 @@ def _add_bench_parser(commands: argparse._SubParsersAction[argparse.ArgumentPars
         "give each trial its own folder",
     )
     _add_model_options(run)
+    run.add_argument(
+        "--setting",
+        action="append",
+        default=[],
+        metavar="KEY=VALUE",
+        help="change one of the app's settings for this run, such as default_repo_effort=low "
+        "or reviewer_tools=all (one arm of a comparison)",
+    )
     run.add_argument("--cap-usd", type=float, default=10.0, help="spending cap per PR (default 10)")
     run.set_defaults(handler=_cmd_bench_run)
 
@@ -277,7 +285,8 @@ def _cmd_bench_run(args: argparse.Namespace) -> int:
             allow_unknown_size=args.allow_unknown_size,
         )
         owner = _bench_token_owner(args.github_owner)
-        services = runner.bench_services(Settings(data_dir=data_dir), owner)
+        settings = runner.override_settings(Settings(data_dir=data_dir), args.setting)
+        services = runner.bench_services(settings, owner)
         runner.configure(
             services,
             source=args.source,

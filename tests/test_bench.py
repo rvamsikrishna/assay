@@ -1106,3 +1106,30 @@ class TestRunnerCorners:
         judged = scoring.judge_pr(h.services, pr, generated, tmp_path / "j.json", workers=2)
         assert judged.matches == [[]]
         assert (judged.judge_calls, h.judged) == (0, 0)
+
+
+class TestSettingOverrides:
+    def test_fields_take_their_type(self, tmp_path: Path) -> None:
+        base = Settings(data_dir=tmp_path)
+        changed = runner.override_settings(
+            base,
+            [
+                "default_repo_effort=low",
+                "reviewer_tools=all",
+                "reviewer_tool_turns=4",
+                "combine_reviewers=false",
+            ],
+        )
+        assert changed.default_repo_effort == "low"
+        assert changed.reviewer_tools == "all"
+        assert changed.reviewer_tool_turns == 4
+        assert changed.combine_reviewers is False
+        assert runner.override_settings(base, []) == base
+
+    def test_unknown_or_wrong_values_are_refused(self, tmp_path: Path) -> None:
+        base = Settings(data_dir=tmp_path)
+        for pair in ("nonsense=1", "data_dir=x", "reviewer_tools", "reviewer_tool_turns=many"):
+            with pytest.raises(guard.BenchError):
+                runner.override_settings(base, [pair])
+        with pytest.raises(guard.BenchError):
+            runner.override_settings(base, ["combine_reviewers=maybe"])

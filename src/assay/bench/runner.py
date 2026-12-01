@@ -23,7 +23,7 @@ from __future__ import annotations
 import logging
 import time
 from collections.abc import Callable
-from dataclasses import replace
+from dataclasses import fields, replace
 from pathlib import Path
 from typing import Any, Final
 
@@ -203,6 +203,36 @@ def prepare_slice(
         },
     )
     return chosen, unknown
+
+
+def override_settings(settings: Settings, pairs: list[str]) -> Settings:
+    """Settings with some fields changed, from KEY=VALUE pairs (`bench run --setting`), so one
+    arm of a comparison can try another review effort or switch. A value takes the type of the
+    field it replaces; the data folder cannot be changed this way."""
+    known = {f.name for f in fields(settings)} - {"data_dir"}
+    changes: dict[str, Any] = {}
+    for pair in pairs:
+        key, sep, raw = pair.partition("=")
+        key = key.strip()
+        if not sep or key not in known:
+            raise BenchError(f"unknown setting {key!r}: give one of the settings, as KEY=VALUE")
+        changes[key] = _setting_value(key, getattr(settings, key), raw)
+    return replace(settings, **changes)
+
+
+def _setting_value(key: str, current: object, raw: str) -> object:
+    """`raw` as the type of the setting's current value."""
+    wrong = BenchError(f"setting {key}: {raw!r} is not a {type(current).__name__}")
+    if isinstance(current, bool):
+        if raw.lower() not in ("true", "false"):
+            raise wrong
+        return raw.lower() == "true"
+    if isinstance(current, int | float):
+        try:
+            return type(current)(raw)
+        except ValueError:
+            raise wrong from None
+    return raw
 
 
 def adopt_slice(data_dir: Path, name: str, other: Path) -> None:
