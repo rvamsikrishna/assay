@@ -513,6 +513,48 @@ class TestLeanGroups:
         assert {r["model"] for r in _reviews(h)} == {h.services.model("specialist")}
 
 
+class TestReviewersWithTools:
+    def test_a_group_reviewer_reads_code_then_answers(self, tmp_path: Path) -> None:
+        h = _harness(tmp_path, reviewer_reads="shop/orders.py")
+        run_id = _analyse(h)
+        reviews = _reviews(h)
+        assert reviews
+        assert all({t["name"] for t in r["tools"]} >= {"read_file", "search_code"} for r in reviews)
+        # Each reviewer read once, then answered with the read in its history.
+        answered = [r for r in reviews if "tool_result" in str(r["messages"][-1]["content"])]
+        assert len(answered) == len(reviews) // 2
+        assert "rounds of tool calls" in str(reviews[0]["messages"][0]["content"])
+        security = _rows(h, run_id)["security"]
+        assert security.status is AgentRunStatus.DONE, security.error
+        lines = [line["text"] for line in security.activity]
+        assert any("shop/orders.py" in t for t in lines)
+        with h.sessions() as session:
+            found = session.scalars(
+                select(RawFinding.payload).where(RawFinding.agent_run_id == security.id)
+            ).all()
+        assert len(found) == 2
+
+    def test_off_reviews_groups_without_tools(self, tmp_path: Path) -> None:
+        h = _harness(tmp_path, reviewer_tools="off")
+        _analyse(h)
+        assert _reviews(h)
+        assert not any("tools" in r for r in _reviews(h))
+
+    def test_a_pr_that_fits_one_pack_reads_code_only_when_set_to_all(self, tmp_path: Path) -> None:
+        small = Harness(tmp_path / "groups", Scenario())
+        _analyse(small)
+        assert "tools" not in small.agent_requests()["security"]
+        everywhere = Harness(tmp_path / "all", Scenario(reviewer_tools="all"))
+        _analyse(everywhere)
+        assert "tools" in everywhere.agent_requests()["security"]
+        # The contract agent and PR-Agent never get the tools.
+        assert not reads_code_for_slug(everywhere, "contract")
+
+
+def reads_code_for_slug(h: Harness, slug: str) -> bool:
+    return any("tools" in r for r in h.anthropic.requests if agent_slug(r) == slug)
+
+
 class TestLargePr:
     def test_every_file_is_reviewed_in_groups(self, tmp_path: Path) -> None:
         h = _harness(tmp_path)

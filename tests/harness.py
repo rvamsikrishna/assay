@@ -457,6 +457,11 @@ class Scenario:
     combine: bool = False
     # The combined call's answer; otherwise each agent's answer, together.
     combined_reply: Reply | None = None
+    # A reviewer that may read code (pipeline.tool_review) reads this file once before
+    # it answers; None answers at once.
+    reviewer_reads: str | None = None
+    # Settings.reviewer_tools.
+    reviewer_tools: str = "groups"
     # The answer to medium findings checked together (pipeline.verify.check_together).
     batch_verify_reply: Reply | None = None
     # The small model's grouping of files (pipeline.grouping); by default, one group per folder.
@@ -514,6 +519,7 @@ class Harness:
             default_repo_effort=self.scenario.effort,
             max_context_chars=self.scenario.max_context_chars,
             combine_reviewers=self.scenario.combine,
+            reviewer_tools=self.scenario.reviewer_tools,
         )
         settings.ensure_dirs()
         engine = make_engine(settings.db_path)
@@ -546,12 +552,15 @@ class Harness:
         self.pull.head_sha = sha
         return sha
 
-    def respond(self, body: dict[str, Any]) -> Reply:
-        if "tools" in body and body["system"][1]["text"].startswith("You check one finding"):
+    def tool_reply(self, body: dict[str, Any]) -> Reply:
+        """A request with tools: the verifier, a point check, a reply check, a reviewer that
+        reads code, or else the chat."""
+        role = body["system"][1]["text"]
+        if role.startswith("You check one finding"):
             return self.scenario.verify_reply or self.verifier_reply(body)
-        if "tools" in body and body["system"][1]["text"].startswith("The reviewer has read"):
+        if role.startswith("The reviewer has read"):
             return self.scenario.points_reply or self.points_reply(body)
-        if "tools" in body and body["system"][1]["text"].startswith("You check one conversation"):
+        if role.startswith("You check one conversation"):
             return self.scenario.reply_check_reply or Reply.json(
                 {
                     "verdict": self.scenario.reply_verdict,
@@ -560,8 +569,13 @@ class Harness:
                 },
                 model="claude-opus-5-5",
             )
+        if agent_slug(body) or combined_slugs(body):
+            return self.tool_reviewer_reply(body)
+        return self.chat_reply(body)
+
+    def respond(self, body: dict[str, Any]) -> Reply:
         if "tools" in body:
-            return self.chat_reply(body)
+            return self.tool_reply(body)
         properties = body["output_config"]["format"]["schema"]["properties"]
         # A scripted reply for the request's kind, else the default script for it.
         routes: dict[str, tuple[Reply | None, Callable[[dict[str, Any]], Reply]]] = {
@@ -796,6 +810,23 @@ class Harness:
             cache_write=5000 if slug == "security" else 0,
             cache_read=0 if slug == "security" else 5000,
         )
+
+    def tool_reviewer_reply(self, body: dict[str, Any]) -> Reply:
+        """A reviewer with tools: it reads Scenario.reviewer_reads once, then answers as it
+        would without tools. A scripted failure comes at once."""
+        answer = self.agent_reply(body)
+        last = body["messages"][-1]["content"]
+        read = isinstance(last, list) and any(
+            isinstance(b, dict) and b.get("type") == "tool_result" for b in last
+        )
+        if answer.status != 200 or read or self.scenario.reviewer_reads is None:
+            return answer
+        call = {
+            "id": f"toolu_review_{len(body['messages'])}",
+            "name": "read_file",
+            "input": {"path": self.scenario.reviewer_reads, "version": "head"},
+        }
+        return Reply(blocks=[("tool_use", json.dumps(call))], stop_reason="tool_use")
 
     def combined_reply(self, body: dict[str, Any], members: list[str]) -> Reply:
         """A combined call answers as each agent it asks would, in one answer."""

@@ -19,6 +19,8 @@ from assay.chat.conversation import answer, ask, transcript_prompt
 from assay.chat.tools import TOOL_DEFINITIONS, ToolOutcome
 from assay.db.engine import session_scope
 from assay.db.models import (
+    AgentRun,
+    AgentRunStatus,
     AnalysisRun,
     AppSetting,
     ChatMessage,
@@ -54,7 +56,7 @@ from assay.pipeline.specialists import agent_request
 from assay.review.schema import SHARED_PACK_SCHEMA
 from assay.web.app import create_app
 from assay.web.security import SecurityConfig
-from tests.harness import LEAKED_TOKEN, SQL_QUOTE, Harness
+from tests.harness import LEAKED_TOKEN, SQL_QUOTE, Harness, Scenario
 from tests.llm_fake import Reply
 
 FAKE = Path(__file__).with_name("fake_claude.py")
@@ -627,6 +629,23 @@ class HarnessRunner:
         self.h = h
         self.calls: list[ClaudeCodeCall] = []
 
+    def _reviewer_with_tools(self, call: ClaudeCodeCall) -> ClaudeCodeResult:
+        """A reviewer that may read code: it reads api.py over MCP, then answers as it would
+        without tools."""
+        assert call.mcp is not None
+        _read_api(self, call.mcp["url"])
+        body = {
+            "system": [{"text": call.system}, {"text": call.prompt}],
+            "messages": [{"role": "user", "content": call.prompt}],
+            "output_config": {"format": {"type": "json_schema", "schema": call.schema}},
+        }
+        reply: Reply = self.h.respond(body)
+        text = "".join(t for kind, t in reply.blocks if kind == "text")
+        return _cc_result(structured=json.loads(text), model=call.model)
+
+    def post(self, url: str, message: dict[str, Any]) -> dict[str, Any]:
+        return self._post(url, message)
+
     def _post(self, url: str, message: dict[str, Any]) -> dict[str, Any]:
         request = urllib.request.Request(  # noqa: S310 - the app's own local server
             url, data=json.dumps(message).encode(), method="POST"
@@ -636,6 +655,8 @@ class HarnessRunner:
 
     def __call__(self, call: ClaudeCodeCall) -> ClaudeCodeResult:
         self.calls.append(call)
+        if call.mcp is not None and "rounds of tool calls" in call.prompt:
+            return self._reviewer_with_tools(call)
         if call.mcp is not None:
             # The claim, without the advisor note a verifier with an advisor is given.
             text = call.prompt.split("\n\nYou have an advisor", 1)[0]
@@ -684,6 +705,19 @@ class HarnessRunner:
         return _cc_result(structured={key: answer} if key else answer, model=call.model)
 
 
+def _read_api(runner: HarnessRunner, url: str) -> str:
+    read = runner.post(
+        url,
+        {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": {"name": "read_file", "arguments": {"path": "api.py", "version": "head"}},
+        },
+    )
+    return str(read["result"]["content"][0]["text"])
+
+
 def _shared_key(call: ClaudeCodeCall) -> str | None:
     if call.schema != SHARED_PACK_SCHEMA:
         return None
@@ -705,6 +739,28 @@ class TestPipeline:
         assert security.shared_schema == SharedSchema("review", SHARED_PACK_SCHEMA)
         assert contract.shared_schema is None
         assert "contract" not in SHARED_PACK_SCHEMA["properties"]
+
+    def test_reviewers_read_code_through_claude_code(self, tmp_path: Path) -> None:
+        h = Harness(tmp_path, Scenario(reviewer_tools="all"))
+        runner = HarnessRunner(h)
+        h.services.llm = _gateway(h, runner)
+        with session_scope(h.sessions) as session:
+            save_spending(session, 100.0, 100.0)
+            pr = get_or_create_pr(session, h.services, parse_pr_ref(h.url))
+            run_id = queue_analysis(session, h.services, pr).id
+        run_analysis(h.services, run_id)
+        reviewers = [c for c in runner.calls if c.mcp and "rounds of tool calls" in c.prompt]
+        assert reviewers
+        assert all(c.max_turns == h.services.settings.reviewer_tool_turns + 2 for c in reviewers)
+        with h.sessions() as session:
+            run = session.get(AnalysisRun, run_id)
+            assert run is not None
+            assert run.status is RunStatus.DONE
+            security = session.scalars(
+                select(AgentRun).where(AgentRun.run_id == run_id, AgentRun.agent_slug == "security")
+            ).one()
+            assert security.status is AgentRunStatus.DONE, security.error
+            assert any("api.py" in line["text"] for line in security.activity)
 
     def test_an_analysis_and_a_chat_through_claude_code(self, tmp_path: Path) -> None:
         h = Harness(tmp_path)

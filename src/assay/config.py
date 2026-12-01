@@ -104,6 +104,11 @@ class Settings:
     # high spent far more for the same findings.
     review_effort: str = "medium"
     review_max_tokens: int = 64000
+    # Reviewers that read code with tools (pipeline.tool_review): "groups" for a large PR
+    # reviewed in lean groups, "all" for every reviewer call, "off" for none; and how many
+    # rounds of tool calls each may make.
+    reviewer_tools: str = "groups"
+    reviewer_tool_turns: int = 8
     # The review effort of a repository whose effort the user has not chosen (review.effort).
     default_repo_effort: str = "medium"
     verifier_model: str = DEFAULT_MODELS["verifier"]

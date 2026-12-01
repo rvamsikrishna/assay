@@ -51,7 +51,7 @@ from assay.db.types import utcnow
 from assay.git.diff_parse import DiffFile
 from assay.git.mirror import Mirror
 from assay.groups import analysed_members, chat_scope
-from assay.llm.gateway import LlmError, LlmRequest, SharedSchema, SystemBlock
+from assay.llm.gateway import LlmError, LlmRequest, LlmResult, SharedSchema, SystemBlock
 from assay.llm.json_repair import repair_findings_field
 from assay.pipeline.budget import OVER_CAP, over_cap
 from assay.pipeline.common import (
@@ -92,6 +92,7 @@ from assay.pipeline.incremental import (
 )
 from assay.pipeline.planning import plan_text
 from assay.pipeline.progress import add_activity, notify, requeue, start_agent, with_line
+from assay.pipeline.tool_review import ToolReview, review_with_tools
 from assay.pragent import PR_AGENT_SLUG
 from assay.review.agents import (
     CONTRACT_SPEC,
@@ -482,6 +483,8 @@ class _AgentJob:
     limits: str | None = None
     # A combined job (COMBINED_SLUG): the agents it asks at once, each with its own row.
     members: tuple[_AgentJob, ...] = ()
+    # Whether the reviewer may read code with tools (pipeline.tool_review).
+    tools: bool = False
 
 
 def database_context(mirror: Mirror, view: SnapshotView, signals: dict[str, Any]) -> str | None:
@@ -973,7 +976,11 @@ def _run_jobs(
     review effort (`level`) asks together run as one combined job."""
     if not jobs:
         return
-    jobs = combine_jobs(services, jobs, level, grouped=batch is not None)
+    grouped = batch is not None
+    jobs = [
+        dataclasses.replace(job, tools=True) if reads_code(services, job, level, grouped) else job
+        for job in combine_jobs(services, jobs, level, grouped=grouped)
+    ]
     if batch is None:
         run_in_parallel(
             [partial(_run_agent, services, run_id, job, pack, tally=tally) for job in jobs]
@@ -996,6 +1003,16 @@ def _run_jobs(
         alongside=whole,
         lean=lean,
     )
+
+
+def reads_code(services: Services, job: _AgentJob, level: str, grouped: bool) -> bool:
+    """Whether a reviewer may read code with tools (Settings.reviewer_tools): in a large PR's
+    lean groups, where each call sees only its group's diff, or everywhere when set so. The
+    contract agent reviews the other PRs from its own pack, and PR-Agent runs its own way."""
+    mode = services.settings.reviewer_tools
+    if job.agent.slug in (CONTRACT_SLUG, PR_AGENT_SLUG):
+        return False
+    return mode == "all" or (mode == "groups" and grouped and lean_groups(level))
 
 
 def _batches(
@@ -1791,7 +1808,11 @@ def _ask_agent(
         agent_run_id=job.agent_run_id,
     )
     try:
-        result = services.llm.complete_json(request)
+        result: LlmResult | ToolReview = (
+            review_with_tools(services, request, job.view, services.settings.reviewer_tool_turns)
+            if job.tools
+            else services.llm.complete_json(request)
+        )
     except LlmError as exc:
         return _Answer(None, AgentRunStatus.FAILED, str(exc))
     if result.refused:
