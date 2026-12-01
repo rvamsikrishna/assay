@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, ClassVar
 
@@ -25,7 +26,16 @@ from assay.bench.slicing import (
 )
 from assay.config import Settings
 from assay.db.engine import session_scope
-from assay.db.models import AnalysisRun, Job, JobStatus, LlmCall, PrSnapshot, PrThread, PullRequest
+from assay.db.models import (
+    AnalysisRun,
+    Job,
+    JobStatus,
+    LlmCall,
+    PrSnapshot,
+    PrThread,
+    PullRequest,
+    RunStatus,
+)
 from assay.git.mirror import MirrorError
 from assay.github.rest import GitHubRest
 from assay.github.urls import parse_pr_ref
@@ -1098,6 +1108,39 @@ class TestRunnerCorners:
                 JobStatus.FAILED,
                 JobStatus.DONE,
             ]
+
+    def test_a_run_paused_at_the_usage_limit_is_waited_for(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        h, _data_dir, chosen = _prepare(monkeypatch, tmp_path)
+        services = runner.lock_down(h.services)
+        real = runner.run_analysis
+        calls: list[int] = []
+
+        def pausing(services_: Any, run_id: int) -> None:
+            calls.append(run_id)
+            if len(calls) == 1:
+                # As the app pauses a run at the usage limit, before any stage ran.
+                with session_scope(services_.sessions) as session:
+                    run = session.get(AnalysisRun, run_id)
+                    assert run is not None
+                    until = datetime.now(UTC) + timedelta(seconds=90)
+                    run.status = RunStatus.PAUSED
+                    run.config = {
+                        **run.config,
+                        "paused": {"until": until.isoformat(), "stage": "ingest"},
+                    }
+                return
+            real(services_, run_id)
+
+        monkeypatch.setattr(runner, "run_analysis", pausing)
+        waits: list[float] = []
+        record = runner.run_pr(services, chosen[0], sleep=waits.append)
+        assert record["status"] == "done", record.get("error")
+        assert len(calls) == 2
+        assert calls[0] == calls[1]
+        assert len(waits) == 1
+        assert 120 <= waits[0] <= 151
 
     def test_comments_on_files_without_references_are_not_judged(self, tmp_path: Path) -> None:
         h = BenchHarness(tmp_path / "world")

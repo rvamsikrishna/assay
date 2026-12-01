@@ -24,6 +24,7 @@ import logging
 import time
 from collections.abc import Callable
 from dataclasses import fields, replace
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Final
 
@@ -360,17 +361,27 @@ def _queue(services: Services, pr: BenchPr) -> tuple[int, int, dict[str, Any]]:
         return run.id, job.id, dict(job.payload)
 
 
-def run_pr(services: Services, pr: BenchPr) -> dict[str, Any]:
-    """Analyse one PR at its pinned commits; the outcome as written to its run file."""
+def run_pr(
+    services: Services, pr: BenchPr, sleep: Callable[[float], None] = time.sleep
+) -> dict[str, Any]:
+    """Analyse one PR at its pinned commits; the outcome as written to its run file.
+
+    A run the usage limit pauses (pipeline.pause) is waited for and carried on here, so an
+    unattended benchmark does not record the rest of the slice as failed."""
     started = time.monotonic()
-    run_id, job_id, payload = _queue(services, pr)
-    run_job(
-        services,
-        {ANALYSE_JOB: lambda s, p: run_analysis(s, int(p["run_id"]))},
-        job_id,
-        ANALYSE_JOB,
-        payload,
-    )
+    for _attempt in range(MAX_PAUSES + 1):
+        run_id, job_id, payload = _queue(services, pr)
+        run_job(
+            services,
+            {ANALYSE_JOB: lambda s, p: run_analysis(s, int(p["run_id"]))},
+            job_id,
+            ANALYSE_JOB,
+            payload,
+        )
+        wait = _paused_for(services, run_id)
+        if wait is None:
+            break
+        sleep(wait)
     wall = round(time.monotonic() - started, 1)
     with services.sessions() as session:
         run = session.get(AnalysisRun, run_id)
@@ -402,6 +413,28 @@ def run_pr(services: Services, pr: BenchPr) -> dict[str, Any]:
         "verdict": verdict,
         "generated": [g.to_json() for g in generated],
     }
+
+
+# How many times one PR's run may pause for the usage limit before it counts as failed.
+MAX_PAUSES: Final = 3
+# Wait this much past the reset, as the app's own resume does.
+_PAUSE_MARGIN_SECONDS: Final = 60.0
+
+
+def _paused_for(services: Services, run_id: int) -> float | None:
+    """Seconds to wait for a run paused at the usage limit, or None when it is not paused."""
+    with services.sessions() as session:
+        run = session.get(AnalysisRun, run_id)
+        if run is None or run.status is not RunStatus.PAUSED:
+            return None
+        until = str((run.config.get("paused") or {}).get("until", ""))
+    try:
+        reset = datetime.fromisoformat(until)
+    except ValueError:
+        return _PAUSE_MARGIN_SECONDS * 30
+    if reset.tzinfo is None:
+        reset = reset.replace(tzinfo=UTC)
+    return max(0.0, (reset - datetime.now(UTC)).total_seconds()) + _PAUSE_MARGIN_SECONDS
 
 
 def run_slice(
