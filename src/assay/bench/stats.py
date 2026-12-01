@@ -20,22 +20,37 @@ RESAMPLES: Final = 2000
 # A fixed seed, so the same results give the same intervals.
 SEED: Final = 20261129
 LEVEL: Final = 0.95
+# The review's tokens by kind, as runner.run_usage counts them.
+TOKEN_KINDS: Final = ("input", "cache_write", "cache_read", "output")
 
 
 @dataclass(frozen=True)
 class PrCounts:
-    expected: int
-    generated: int
-    covered: int
-    matched_generated: int
+    """One PR's counts: whole numbers from one run, or their mean over repeated runs."""
+
+    expected: float
+    generated: float
+    covered: float
+    matched_generated: float
 
     @classmethod
     def from_json(cls, row: Mapping[str, Any]) -> PrCounts:
         return cls(
-            int(row["expected"]),
-            int(row["generated"]),
-            int(row["covered"]),
-            int(row["matched_generated"]),
+            float(row["expected"]),
+            float(row["generated"]),
+            float(row["covered"]),
+            float(row["matched_generated"]),
+        )
+
+    @classmethod
+    def mean(cls, runs: Sequence[PrCounts]) -> PrCounts:
+        """The PR's counts averaged over repeated runs of it."""
+        n = len(runs)
+        return cls(
+            sum(r.expected for r in runs) / n,
+            sum(r.generated for r in runs) / n,
+            sum(r.covered for r in runs) / n,
+            sum(r.matched_generated for r in runs) / n,
         )
 
 
@@ -114,14 +129,6 @@ def compare(
         for name in first
     }
     return result
-
-
-def compare_results(before: Mapping[str, Any], after: Mapping[str, Any]) -> dict[str, Any]:
-    """`compare` over two results.json files, matching their PRs by key."""
-    return compare(
-        {r["key"]: PrCounts.from_json(r) for r in before["prs"]},
-        {r["key"]: PrCounts.from_json(r) for r in after["prs"]},
-    )
 
 
 def render_comparison(comparison: Mapping[str, Any]) -> str:

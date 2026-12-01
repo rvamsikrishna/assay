@@ -12,7 +12,7 @@ import pytest
 
 from assay import cli, secrets
 from assay.app_settings import model_source, save_model_source
-from assay.bench import dataset, guard, runner, scoring, stats
+from assay.bench import dataset, guard, runner, scoring, stats, trials
 from assay.bench.dataset import BenchPr, Reference
 from assay.bench.guard import BenchError
 from assay.bench.judge import Generated, build_prompt, parse_matched
@@ -273,6 +273,51 @@ class TestScoring:
         assert agents["security"].covered == 1
         assert agents["design"].expected == 4
 
+    def test_lines_overlap(self) -> None:
+        ref = ref_at("a.py", "r", 10, 12)
+
+        def at(start: int | None, end: int | None, side: str = "right") -> bool:
+            return scoring.lines_overlap(Generated("a.py", start, end, "g", side=side), ref)
+
+        # Both ranges are inclusive.
+        assert at(12, 14)
+        assert at(8, 10)
+        assert at(11, 11)
+        assert at(1, 40)
+        assert not at(13, 20)
+        assert not at(5, 9)
+        # A reversed range, a missing end, a missing or 0 line.
+        assert at(14, 11)
+        assert at(10, None)
+        assert not at(None, None)
+        assert not at(0, 0)
+        # The other diff side never overlaps; an unrecorded side is the new (right) side.
+        assert not at(10, 12, "left")
+        assert at(10, 12, "")
+        left = Reference("a.py", 10, 12, "left", "r", "Code Defect", "Diff Level")
+        assert scoring.lines_overlap(Generated("a.py", 10, 10, "g", side="left"), left)
+        assert not scoring.lines_overlap(Generated("a.py", 10, 10, "g"), left)
+        assert not scoring.lines_overlap(Generated("a.py", 1, 1, "g"), ref_at("a.py", "r", 0, 0))
+
+    def test_line_level_keeps_only_matches_on_the_lines(self) -> None:
+        refs = [ref_at("a.py", "one", 1, 2), ref_at("a.py", "two", 20, 20)]
+        generated = [
+            Generated("a.py", 2, 2, "near one"),
+            Generated("a.py", 5, 5, "between"),
+            Generated("a.py", 20, 21, "on two"),
+        ]
+        file_matches = [[0, 1], [0], [1]]
+        line_m = scoring.line_matches(generated, file_matches, refs)
+        assert line_m == [[0], [], [1]]
+        # The same dedup on what is left: recall never rises, but precision can, as a comment
+        # that only repeated a broader one at file level may be the first on its lines.
+        file_level = scoring.score_pr(2, file_matches)
+        line_level = scoring.score_pr(2, line_m)
+        assert file_level.hit_new == [True, False, False]
+        assert line_level.hit_new == [True, False, True]
+        assert (file_level.counts.matched_generated, line_level.counts.matched_generated) == (1, 2)
+        assert (file_level.counts.covered, line_level.counts.covered) == (2, 2)
+
 
 # --- the judge ------------------------------------------------------------------------------
 
@@ -313,11 +358,14 @@ class TestJudge:
             shown=False,
         )
         assert Generated.from_json(full.to_json()) == full
+        left = Generated("a.py", 1, 2, "text", side="left")
+        assert Generated.from_json(left.to_json()).side == "left"
 
     def test_runs_recorded_before_the_extra_facts_still_load(self) -> None:
         old = {"path": "a.py", "start_line": 1, "end_line": 1, "text": "t"}
         g = Generated.from_json(old)
         assert (g.confidence, g.verification, g.has_fix, g.shown) == ("", "", False, True)
+        assert g.side == ""
 
 
 class TestStats:
@@ -369,6 +417,10 @@ class TestStats:
         assert "no clear change" in stats.render_comparison(result)
         assert stats.compare(runs, {}, resamples=10)["metrics"] == {}
 
+    def test_counts_are_averaged_over_repeated_runs(self) -> None:
+        mean = stats.PrCounts.mean([stats.PrCounts(4, 3, 1, 1), stats.PrCounts(4, 5, 2, 2)])
+        assert mean == stats.PrCounts(4.0, 4.0, 1.5, 1.5)
+
     def test_halves_are_fixed_by_key_and_both_used(self) -> None:
         keys = [f"owner/repo#{n}" for n in range(40)]
         halves = [stats.half(k) for k in keys]
@@ -414,6 +466,141 @@ class TestStats:
         assert "> finding 0\n>\n> more" in text
         empty = scoring.render_unmatched("t", [])
         assert "0 finding(s) matched no reference; 0 are listed" in empty
+
+
+# --- repeated runs and their comparison -----------------------------------------------------
+
+
+def counts_row(expected: int, generated: int, covered: int, matched: int) -> dict[str, int]:
+    return {
+        "expected": expected,
+        "generated": generated,
+        "covered": covered,
+        "matched_generated": matched,
+    }
+
+
+def scored_pr(
+    key: str,
+    file_level: tuple[int, int, int, int],
+    line_level: tuple[int, int, int, int] | None = None,
+    cost: float = 1.0,
+    tokens: int | None = 100,
+) -> dict[str, Any]:
+    """A PR row of results.json as scoring writes it; None leaves a field out, as older files."""
+    row: dict[str, Any] = {"key": key, **counts_row(*file_level), "review_cost_usd": cost}
+    if line_level is not None:
+        row["line"] = counts_row(*line_level)
+    if tokens is not None:
+        row["review_tokens"] = {
+            "input": tokens,
+            "cache_write": tokens * 2,
+            "cache_read": tokens * 10,
+            "output": tokens // 2,
+        }
+    return row
+
+
+def results_of(*rows: dict[str, Any]) -> dict[str, Any]:
+    return {"prs": list(rows)}
+
+
+class TestTrials:
+    def test_two_arms_of_trials_are_averaged_and_paired(self) -> None:
+        keys = [f"pr{i}" for i in range(20)]
+        before = [
+            results_of(*(scored_pr(k, (4, 4, 1, 1), (4, 4, 1, 1), 1.0, 100) for k in keys)),
+            results_of(
+                *(scored_pr(k, (4, 4, 2, 2), (4, 4, 1, 1), 3.0, 300) for k in keys),
+                scored_pr("extra", (1, 1, 1, 1), (1, 1, 1, 1)),
+            ),
+        ]
+        after = [
+            results_of(*(scored_pr(k, (4, 2, 2, 2), (4, 2, 2, 2), 3.0, 300) for k in keys)),
+            results_of(*(scored_pr(k, (4, 2, 3, 2), (4, 2, 2, 2), 3.0, 300) for k in keys)),
+        ]
+        result = trials.compare_arms(before, after, resamples=200)
+        assert result["trials"] == {"before": 2, "after": 2}
+        assert result["prs"] == 20
+        assert result["left_out"] == ["extra"]
+        assert result["unavailable"] == []
+        file_level = result["metrics"]["file"]
+        # Before: each PR averages to 4 references, 4 generated, 1.5 covered and matched.
+        assert file_level["before"]["precision"] == 0.375
+        assert file_level["before"]["recall"] == 0.375
+        assert file_level["before"]["trials_f1"] == [0.25, 0.5]
+        assert file_level["after"]["recall"] == 0.625
+        low, high = file_level["before"]["interval"]["f1"]
+        assert low <= file_level["before"]["f1"] <= high
+        paired = file_level["paired"]["f1"]
+        assert paired["change"] > 0
+        assert paired["interval"][0] > 0
+        expected_pct = (file_level["after"]["f1"] / file_level["before"]["f1"] - 1) * 100
+        assert paired["change_pct"] == pytest.approx(expected_pct, abs=0.2)
+        line_level = result["metrics"]["line"]
+        assert line_level["before"]["recall"] == 0.25
+        assert line_level["after"]["recall"] == 0.5
+        usage = result["usage"]
+        assert usage["before"]["cost_usd"] == 40.0
+        assert usage["before"]["cost_per_pr_usd"] == 2.0
+        assert usage["after"]["cost_usd"] == 60.0
+        assert usage["change_pct"]["cost_usd"] == 50.0
+        assert usage["before"]["findings_per_pr"] == 4.0
+        assert usage["change_pct"]["findings_per_pr"] == -50.0
+        assert usage["before"]["tokens"]["input"] == 4000
+        assert usage["before"]["tokens_per_pr"]["cache_read"] == 2000
+        assert usage["before"]["tokens"]["total"] == 4000 + 8000 + 40000 + 2000
+        assert usage["change_pct"]["tokens"]["output"] == 50.0
+
+        text = trials.render_text(result)
+        assert "Before: 2 trial(s); after: 2 trial(s). 20 PR(s)" in text
+        assert "Left out, not scored in every trial: extra" in text
+        assert "File-level:" in text
+        assert "Line-level:" in text
+        assert ": better" in text
+        assert "each trial's F1: before 0.250, 0.500" in text
+        assert "Review cost: $40.00 -> $60.00 in all (+50.0%)" in text
+        assert "cache read 2,000 -> 3,000 (+50.0%)" in text
+        markdown = trials.render_markdown(result, {"before": ["b1", "b2"], "after": ["a1", "a2"]})
+        assert markdown.startswith("# Benchmark comparison")
+        assert "- Before, 2 trial(s): b1, b2" in markdown
+        assert "## Line-level" in markdown
+        assert "| F1 |" in markdown
+        assert "| Review cost, all PRs | $40.00 | $60.00 | +50.0% |" in markdown
+        assert "| Cache write tokens per PR | 400 | 600 | +50.0% |" in markdown
+
+    def test_one_run_per_arm_compared_with_itself(self) -> None:
+        run = results_of(*(scored_pr(f"pr{i}", (4, 3, i % 4, i % 3)) for i in range(12)))
+        result = trials.compare_arms([run], [run], resamples=50)
+        assert result["metrics"]["file"]["paired"]["f1"]["interval"] == [0.0, 0.0]
+        assert result["metrics"]["file"]["paired"]["f1"]["change_pct"] == 0.0
+        assert "no clear change" in trials.render_text(result)
+
+    def test_older_results_lack_the_line_level_and_tokens(self) -> None:
+        old = results_of(scored_pr("pr1", (2, 2, 1, 1), tokens=None))
+        new = results_of(scored_pr("pr1", (2, 2, 1, 1), (2, 2, 0, 0), cost=0.0))
+        result = trials.compare_arms([old], [new], resamples=10)
+        assert list(result["metrics"]) == ["file"]
+        assert result["unavailable"] == ["line-level", "tokens"]
+        assert result["usage"]["before"]["tokens"] is None
+        assert "tokens" not in result["usage"]["change_pct"]
+        text = trials.render_text(result)
+        assert "Not in every results file: line-level, tokens. Score the older" in text
+        assert "Tokens per PR" not in text
+        assert "| Review cost" in trials.render_markdown(result, {"before": [], "after": []})
+        # A free before arm has no relative change.
+        free = trials.compare_arms([new], [new], resamples=10)
+        assert free["usage"]["change_pct"]["cost_usd"] is None
+        assert "(n/a)" in trials.render_text(free)
+
+    def test_nothing_in_common(self) -> None:
+        result = trials.compare_arms(
+            [results_of(scored_pr("a", (1, 1, 1, 1)))], [results_of(scored_pr("b", (1, 1, 1, 1)))]
+        )
+        assert (result["prs"], result["left_out"], result["metrics"]) == (0, ["a", "b"], {})
+        assert trials.compare_arms([], [])["prs"] == 0
+        assert trials.relative_change(0, 5) is None
+        assert trials.relative_change(2, 3) == 50.0
 
 
 # --- the scratch-folder guard ---------------------------------------------------------------
@@ -596,7 +783,18 @@ class TestEndToEnd:
             judged = session.query(LlmCall).filter(LlmCall.purpose == "bench_judge").count()
         assert judged == h.judged > 0
         report = (data_dir / "bench" / "tiny" / "report.md").read_text(encoding="utf-8")
-        assert "| Overall |" in report
+        assert "| Overall, file-level |" in report
+        assert "| Overall, line-level |" in report
+        assert "| Python, line-level |" in report
+        # The fixture's findings sit on their references' lines, so both metrics agree.
+        assert results["overall_line"] == overall
+        assert results["prs"][0]["line"]["covered"] == 3
+        assert set(results["by_agent_line"]) == set(results["by_agent"])
+        assert all(g["side"] == "right" for g in record["generated"])
+        tokens = results["review_tokens"]
+        assert set(tokens) == {"input", "cache_write", "cache_read", "output"}
+        assert tokens["input"] > 0
+        assert results["prs"][0]["review_tokens"] == tokens
         assert "https://github.com/acme/shop/pull/1" in report
 
         # Both steps resume: nothing is run or judged again.
@@ -627,7 +825,12 @@ class TestEndToEnd:
         low, high = results["overall_interval"]["f1"]
         assert low <= overall["f1"] <= high
         report = (data_dir / "bench" / "tiny" / "report.md").read_text(encoding="utf-8")
-        assert "| As shown |" in report
+        assert "| As shown, file-level |" in report
+        assert "| As shown, line-level |" in report
+        assert results["shown_line"]["generated"] == results["shown"]["generated"]
+        assert all("covered_line" in f and "hit_new_line" in f for f in findings)
+        low, high = results["overall_line_interval"]["f1"]
+        assert low <= results["overall_line"]["f1"] <= high
         assert "## By half" in report
         unmatched = (data_dir / "bench" / "tiny" / "unmatched.md").read_text(encoding="utf-8")
         assert unmatched.startswith("# Unmatched findings: tiny")
@@ -787,6 +990,8 @@ class TestCommandLine:
         assert "Left out 1 repository whose size GitHub did not report (acme/big)" in out
         assert "Slice cli: 1 PR(s). Nothing is posted to GitHub." in out
         assert "1 done, 0 failed, 0 already done" in out
+        assert cli.main([*args, "--same-prs-as", str(scratch)]) == 0
+        assert "0 done, 0 failed, 1 already done" in capsys.readouterr().out
 
         monkeypatch.setattr("assay.services.build_services", lambda _settings: h.services)
         score = ["bench", "score", "--data", str(scratch), "--slice", "cli"]
@@ -812,6 +1017,57 @@ class TestCommandLine:
         args = ["bench", "run", "--data", str(tmp_path), "--slice", "s", "--github-owner", "x"]
         assert cli.main(args) == 1
         assert "is not set" in capsys.readouterr().err
+
+
+class TestCompareCommand:
+    def test_two_files_or_two_arms(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        paths = []
+        for n in range(3):
+            path = tmp_path / f"t{n}" / "results.json"
+            rows = [
+                scored_pr(f"pr{i}", (4, 3, (i + n) % 4, (i + n) % 3), (4, 3, 0, 0))
+                for i in range(6)
+            ]
+            dataset.write_json(path, results_of(*rows))
+            paths.append(path)
+        a, b, c = (str(p) for p in paths)
+        assert cli.main(["bench", "compare", a, b]) == 0
+        out = capsys.readouterr().out
+        assert "Before: 1 trial(s); after: 1 trial(s). 6 PR(s)" in out
+        written = paths[1].parent / "comparison.md"
+        assert f"Written to {written}" in out
+        assert "## File-level" in written.read_text(encoding="utf-8")
+
+        out_file = tmp_path / "reports" / "arms.md"
+        args = ["bench", "compare", "--before", a, b, "--after", c, "--out", str(out_file)]
+        assert cli.main(args) == 0
+        assert "Before: 2 trial(s); after: 1 trial(s)" in capsys.readouterr().out
+        assert f"- Before, 2 trial(s): {a}, {b}" in out_file.read_text(encoding="utf-8")
+
+        for wrong in ([a], [a, b, c], [a, b, "--after", c], ["--before", a]):
+            assert cli.main(["bench", "compare", *wrong]) == 2
+            assert "give two results files" in capsys.readouterr().err
+        assert cli.main(["bench", "compare", a, str(tmp_path / "none.json")]) == 1
+        other = tmp_path / "other.json"
+        dataset.write_json(other, results_of(scored_pr("elsewhere", (1, 1, 1, 1))))
+        assert cli.main(["bench", "compare", a, str(other)]) == 1
+        assert "no PR was scored in every run" in capsys.readouterr().err
+
+    def test_a_trial_takes_the_slice_from_another_folder(self, tmp_path: Path) -> None:
+        first, second = tmp_path / "trial-1", tmp_path / "trial-2"
+        manifest = {"spec": {"name": "s"}, "prs": ["k"], "dataset_sha256": "x"}
+        dataset.write_json(runner.slice_dir(first, "s") / runner.SLICE_MANIFEST, manifest)
+        runner.adopt_slice(second, "s", first)
+        target = runner.slice_dir(second, "s") / runner.SLICE_MANIFEST
+        assert dataset.read_json(target) == manifest
+        # A slice already chosen in the folder is kept.
+        dataset.write_json(target, {**manifest, "prs": ["mine"]})
+        runner.adopt_slice(second, "s", first)
+        assert dataset.read_json(target)["prs"] == ["mine"]
+        with pytest.raises(BenchError, match="no slice named 'other'"):
+            runner.adopt_slice(second, "other", first)
 
 
 class TestRunnerCorners:

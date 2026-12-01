@@ -9,6 +9,11 @@ left out) become the generated comments that `score` judges.
 Each PR's outcome is written to <slice>/runs/<key>.json as soon as it finishes, so an
 interrupted run resumes with the PRs not yet done; failed PRs are tried again.
 
+A repeated run (a trial) needs its own scratch folder. Run again in the same folder, a PR's
+analysis would build on the earlier one: change tracking carries its open findings and their
+verification forward (pipeline.tracking), so the second trial would partly repeat the first
+instead of reviewing afresh. `adopt_slice` gives the new folder the same PRs.
+
 Posting is impossible: the services' GitHub writer is replaced by one that refuses, and
 nothing here calls github.posting anyway.
 """
@@ -200,6 +205,21 @@ def prepare_slice(
     return chosen, unknown
 
 
+def adopt_slice(data_dir: Path, name: str, other: Path) -> None:
+    """Take the slice's PRs from another scratch folder, so a trial reviews the same PRs.
+
+    Choosing anew could pick other PRs, as repository sizes on GitHub change. A slice already
+    chosen here is kept; prepare_slice then checks that the options and dataset agree.
+    """
+    target = slice_dir(data_dir, name) / SLICE_MANIFEST
+    if target.is_file():
+        return
+    source = slice_dir(other.expanduser().resolve(), name) / SLICE_MANIFEST
+    if not source.is_file():
+        raise BenchError(f"no slice named {name!r} in {other}")
+    write_json(target, read_json(source))
+
+
 def collect(services: Services, run_id: int) -> list[Generated]:
     """The run's open findings with a file, in the order they were made.
 
@@ -242,19 +262,26 @@ def collect(services: Services, run_id: int) -> list[Generated]:
                     has_fix=bool(finding.suggested_fix),
                     shown=finding.confidence_tier is not ConfidenceTier.SPECULATIVE
                     and level.shows(finding.severity, finding.confidence_tier),
+                    side=finding.side.value.lower() if finding.side is not None else "",
                 )
             )
     return generated
 
 
 def run_usage(services: Services, run_id: int) -> dict[str, Any]:
-    """Model calls, cost and model time of an analysis run, from its LlmCall rows."""
+    """Model calls, cost, tokens by kind and model time of an analysis run, from its LlmCall
+    rows.
+    """
     with services.sessions() as session:
-        calls, cost, duration_ms = session.execute(
+        calls, cost, duration_ms, fresh, written, read, output = session.execute(
             select(
                 func.count(LlmCall.id),
                 func.coalesce(func.sum(LlmCall.cost_usd), 0.0),
                 func.coalesce(func.sum(LlmCall.duration_ms), 0),
+                func.coalesce(func.sum(LlmCall.input_tokens), 0),
+                func.coalesce(func.sum(LlmCall.cache_write_tokens), 0),
+                func.coalesce(func.sum(LlmCall.cache_read_tokens), 0),
+                func.coalesce(func.sum(LlmCall.output_tokens), 0),
             ).where(LlmCall.run_id == run_id)
         ).one()
         sources = sorted(
@@ -264,6 +291,12 @@ def run_usage(services: Services, run_id: int) -> dict[str, Any]:
         "llm_calls": int(calls),
         "cost_usd": round(float(cost), 6),
         "model_seconds": round(int(duration_ms) / 1000, 1),
+        "tokens": {
+            "input": int(fresh),
+            "cache_write": int(written),
+            "cache_read": int(read),
+            "output": int(output),
+        },
         "sources": sources,
     }
 

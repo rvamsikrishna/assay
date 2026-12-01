@@ -250,6 +250,9 @@ other agents, without access to GitHub, and adds about $0.01–0.02 per PR.
 It reviews each PR with the normal pipeline, pinned to the commits the comments were written
 against, then a judge model decides which reference comments each finding matches, as the
 dataset's own evaluator does (precision, recall and F1, overall, per language and per agent).
+Each number comes twice from the same judgements: file-level (a finding matches a reference
+anywhere in the same file, the evaluator's default) and line-level (it must also overlap the
+reference's lines on the same diff side, the stricter score the AACR-Bench paper reports).
 
 It only ever uses a scratch data folder given with `--data`, and refuses your own
 (`%LOCALAPPDATA%\assay`). Nothing is posted to GitHub. It does use your model usage: every PR
@@ -282,6 +285,32 @@ uv run assay bench compare $before\bench\small-20\results.json $after\bench\smal
 ```
 
 It pairs the runs PR by PR and says whether the change is clear or within the noise.
+
+One run per side often cannot tell, so run each side (arm) several times. Each trial needs its
+own scratch folder: run again in the same folder, a PR's analysis would carry the earlier
+findings forward instead of reviewing afresh. `--same-prs-as` gives a new folder the first
+one's PRs (each folder fetches the dataset and mirrors the repositories again):
+
+```powershell
+foreach ($n in 2, 3) {
+  uv run assay bench fetch --data "$scratch-$n"
+  uv run assay bench run --data "$scratch-$n" --slice small-20 --same-prs-as $scratch `
+    --languages python,typescript,go,java --max-prs 20 --github-owner rvamsikrishna
+  uv run assay bench score --data "$scratch-$n" --slice small-20
+}
+uv run assay bench compare `
+  --before $scratch\bench\small-20\results.json "$scratch-2\bench\small-20\results.json" `
+  --after $after\bench\small-20\results.json "$after-2\bench\small-20\results.json" `
+  --out D:\scratch\comparison.md
+```
+
+`compare` averages each PR over its arm's trials and gives, for both metrics, precision, recall
+and F1 per arm with intervals, the paired change with its interval and in percent, and each
+trial's F1; then review cost, tokens by kind (input, cache write, cache read, output) and
+findings per PR, with the change in percent. It prints this and writes it as markdown (by
+default `comparison.md` beside the first after results). Results scored before the line-level
+metric and token counts existed lack them; score those runs again to add them (judgements are
+cached, so it makes no new judge calls).
 
 ## Live checks with the sandbox
 

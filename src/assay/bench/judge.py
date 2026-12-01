@@ -96,6 +96,9 @@ class Generated:
     has_fix: bool = False
     # Whether the PR page shows it by default: not speculative, and not below the strictness.
     shown: bool = True
+    # The diff side its lines are on, "left" or "right" as the dataset writes it; "" when not
+    # recorded (runs from before it was), which scoring reads as the right side, as posting does.
+    side: str = ""
 
     @property
     def lines(self) -> str:
@@ -114,6 +117,7 @@ class Generated:
             "verification": self.verification,
             "has_fix": self.has_fix,
             "shown": self.shown,
+            "side": self.side,
         }
 
     @classmethod
@@ -130,6 +134,7 @@ class Generated:
             verification=str(data.get("verification", "")),
             has_fix=bool(data.get("has_fix", False)),
             shown=bool(data.get("shown", True)),
+            side=str(data.get("side", "")),
         )
 
 
