@@ -32,6 +32,7 @@ from assay import pragent, secrets
 from assay.agent_registry import AgentConfig, agent_at_version, load_agents
 from assay.analysis.context_pack import (
     GROUP_REASON,
+    OVER_BUDGET,
     ContextPack,
     render_file_diff,
     skip_reason,
@@ -993,13 +994,26 @@ def _run_jobs(
             [partial(_run_agent, services, run_id, job, pack, tally=tally) for job in jobs]
         )
         return
-    # PR-Agent reviews the whole PR in its own way, as before.
+    # PR-Agent reviews the whole PR in its own way, as before. The contract agent checks this
+    # PR against the feature's other PRs once, on the whole PR's pack: asked per group, each
+    # call wrote the other PRs' diffs to the cache again, 43 calls on one 559-file PR.
+    alongside = (PR_AGENT_SLUG, CONTRACT_SLUG)
     whole: list[Callable[[Callable[[], None]], None]] = [
-        partial(_run_agent, services, run_id, job, pack, tally=tally)
+        partial(
+            _run_agent,
+            services,
+            run_id,
+            job,
+            _beside_groups(pack) if job.agent.slug == CONTRACT_SLUG else pack,
+            tally=tally,
+        )
         for job in jobs
-        if job.agent.slug == PR_AGENT_SLUG
+        if job.agent.slug in alongside
     ]
-    reviewers = [job for job in jobs if job.agent.slug != PR_AGENT_SLUG]
+    reviewers = [job for job in jobs if job.agent.slug not in alongside]
+    if not reviewers:
+        run_in_parallel(whole)
+        return
     lean = lean_groups(level)
     _run_grouped(
         services,
@@ -1061,8 +1075,23 @@ def _record_context(
         }
 
 
+# A file the contract agent's whole-PR pack of a large PR has no room for: the group reviewers
+# review it, so it does not count against the contract check's coverage.
+IN_THE_GROUPS = "reviewed by the group reviewers; the feature check reads the whole PR's pack"
+
+
+def _beside_groups(pack: ContextPack) -> ContextPack:
+    """The whole-PR pack for a check made once beside a large PR's groups."""
+    skipped = {
+        path: IN_THE_GROUPS if reason == OVER_BUDGET else reason
+        for path, reason in pack.files_skipped.items()
+    }
+    return dataclasses.replace(pack, files_skipped=skipped)
+
+
 def _reviews(jobs: list[_AgentJob]) -> bool:
-    return any(job.agent.slug != PR_AGENT_SLUG for job in jobs)
+    """Whether any job reviews in groups: PR-Agent and the contract agent review the whole PR."""
+    return any(job.agent.slug not in (PR_AGENT_SLUG, CONTRACT_SLUG) for job in jobs)
 
 
 def _batch(

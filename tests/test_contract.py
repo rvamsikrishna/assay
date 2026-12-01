@@ -9,17 +9,19 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 
+from assay.analysis.context_pack import OVER_BUDGET
 from assay.db.engine import session_scope
 from assay.db.models import AgentRun, AgentRunStatus, AnalysisRun, Finding
 from assay.github.urls import parse_pr_ref
 from assay.groups import link
 from assay.pipeline.analysis import get_or_create_pr, queue_analysis, run_analysis
+from assay.pipeline.specialists import IN_THE_GROUPS
 from assay.review.schema import CONTRACT_REVIEW_SCHEMA, RawFindingModel
 from assay.web.app import create_app
 from assay.web.security import SecurityConfig
 from tests.fakes import FakePull
 from tests.gitutil import WorkRepo
-from tests.harness import LEDGER_QUOTE, Harness, Scenario
+from tests.harness import LEDGER_QUOTE, Harness, Scenario, agent_slug, pack_text
 from tests.llm_fake import Reply
 
 SHOP = "https://github.com/acme/shop/pull/1"
@@ -236,3 +238,22 @@ def test_raw_finding_reads_the_other_side() -> None:
     )
     assert raw.other_side is not None
     assert (raw.other_side.repo, raw.fix_in) == ("acme/b", "both")
+
+
+class TestLargePr:
+    def test_a_grouped_pr_is_checked_against_the_others_once(self, tmp_path: Path) -> None:
+        # A budget this small puts each of the shop PR's files in a group of its own.
+        h = _harness(tmp_path, Scenario(max_context_chars=200))
+        _, _, run_id = _linked(h)
+        with h.sessions() as session:
+            run = session.get(AnalysisRun, run_id)
+            assert run is not None
+            assert len(run.config["groups"]) > 1
+        contract = [r for r in h.anthropic.requests if agent_slug(r) == "contract"]
+        assert len(contract) == 1
+        assert "<review_group>" not in pack_text(contract[0])
+        # Files the whole-PR pack has no room for are the group reviewers', not a gap.
+        row = _contract_run(h, run_id)
+        assert row.status is AgentRunStatus.DONE, row.error
+        assert IN_THE_GROUPS in {s["reason"] for s in row.files_skipped}
+        assert OVER_BUDGET not in {s["reason"] for s in row.files_skipped}
