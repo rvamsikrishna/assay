@@ -13,6 +13,7 @@ dependencies = [
     "keyring>=25.6,<26",
     "pydantic>=2.11",
     "sqlalchemy>=2.0.40",
+    "tzdata>=2025.2",
     "uvicorn>=0.38",
 ]
 

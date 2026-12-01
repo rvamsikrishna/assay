@@ -9,6 +9,7 @@ import {
   groupsSummary,
   orderAgents,
   runningStage,
+  isActive,
   runSummary,
   stageSteps,
   statusLabel,
@@ -78,6 +79,22 @@ describe("runSummary", () => {
   it("says queued, and nothing once the run is over", () => {
     expect(runSummary({ status: "queued", stage: "" })).toBe("Queued");
     expect(runSummary({ status: "done", stage: "verdict" })).toBe("");
+  });
+
+  it("says until when a paused run waits", () => {
+    const now = new Date(2026, 11, 1, 11, 30);
+    const until = new Date(2026, 11, 1, 15, 20).toISOString();
+    expect(runSummary({ status: "paused", stage: "plan", paused: { until } }, now)).toBe("Paused until 15:20");
+    expect(runSummary({ status: "paused", stage: "plan" }, now)).toBe("Paused");
+  });
+});
+
+describe("isActive", () => {
+  it("a paused run is not over", () => {
+    expect(isActive("paused")).toBe(true);
+    expect(isActive("running")).toBe(true);
+    expect(isActive("cancelled")).toBe(false);
+    expect(isActive(undefined)).toBe(false);
   });
 });
 

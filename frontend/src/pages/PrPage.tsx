@@ -19,6 +19,7 @@ import { TagEditor } from "../components/Tags";
 import { TokenBreakdown } from "../components/TokenBreakdown";
 import { Related } from "../components/Related";
 import { ReviewPanel } from "../components/ReviewPanel";
+import { PausedNotice } from "../components/PausedNotice";
 import { RunProgress } from "../components/RunProgress";
 import { UpdateNotice } from "../components/UpdateNotice";
 import { pageTitle, shownByDefault, verdictTone } from "../lib/format";
@@ -145,7 +146,7 @@ export function PrPage({ prId, version }: { prId: number; version: number }) {
   const data = detail.data;
   const { pr } = data;
   const latest = pr.run;
-  const working = latest?.status === "queued" || latest?.status === "running";
+  const working = latest?.status === "queued" || latest?.status === "running" || latest?.status === "paused";
   const openFindings = data.findings.filter(shownByDefault).length;
   const pendingDrafts = data.drafts.filter((d) => d.state !== "posted").length;
   const fileCount = data.snapshot?.paths.length ?? pr.changed_files;
@@ -155,6 +156,7 @@ export function PrPage({ prId, version }: { prId: number; version: number }) {
     Boolean(pr.check_error) ||
     latest?.status === "failed" ||
     latest?.status === "waiting" ||
+    latest?.status === "paused" ||
     latest?.status === "cancelled" ||
     Boolean(data.done_run?.cap_reached);
 
@@ -317,7 +319,7 @@ export function PrPage({ prId, version }: { prId: number; version: number }) {
                 <span className="btn-group">
                   <button type="button" className="btn" onClick={() => void reanalyse()} disabled={working}>
                     <Icon name="refresh" />
-                    {working ? "Analysing…" : "Re-analyse"}
+                    {latest?.status === "paused" ? "Paused" : working ? "Analysing…" : "Re-analyse"}
                   </button>
                   <button
                     type="button"
@@ -415,6 +417,9 @@ export function PrPage({ prId, version }: { prId: number; version: number }) {
               </div>
             )}
             {latest?.status === "waiting" && <EstimatePrompt prId={prId} run={latest} onDecided={detail.reload} />}
+            {latest?.status === "paused" && (
+              <PausedNotice prId={prId} runId={latest.id} until={latest.paused?.until ?? ""} onCancelled={detail.reload} />
+            )}
             {latest?.status === "cancelled" && <p className="notice notice-info">{latest.error}</p>}
             {data.done_run?.cap_reached && (
               <p className="notice notice-warn" data-testid="cap-reached">

@@ -72,12 +72,19 @@ class RunStatus(StrEnum):
     WAITING = "waiting"
     DONE = "done"
     FAILED = "failed"
-    # Skipped by the user at the estimate.
+    # Skipped by the user at the estimate, or stopped by the user while paused.
     CANCELLED = "cancelled"
+    # Stopped by the plan's usage limit; its job carries on after the reset (pipeline.pause).
+    PAUSED = "paused"
 
 
 # A run that is not over: at most one per PR (the index uq_analysis_runs_one_active).
-ACTIVE_RUN_STATUSES: Final = (RunStatus.QUEUED, RunStatus.RUNNING, RunStatus.WAITING)
+ACTIVE_RUN_STATUSES: Final = (
+    RunStatus.QUEUED,
+    RunStatus.RUNNING,
+    RunStatus.WAITING,
+    RunStatus.PAUSED,
+)
 
 
 class AgentRunStatus(StrEnum):
@@ -334,7 +341,7 @@ class AnalysisRun(Base):
             "uq_analysis_runs_one_active",
             "pr_id",
             unique=True,
-            sqlite_where=text("status IN ('queued', 'running', 'waiting')"),
+            sqlite_where=text("status IN ('queued', 'running', 'waiting', 'paused')"),
         ),
     )
 
@@ -954,3 +961,5 @@ class Job(Base):
     created_at: Mapped[datetime] = mapped_column(default=utcnow)
     started_at: Mapped[datetime | None]
     finished_at: Mapped[datetime | None]
+    # Not taken before this time: a paused analysis waits for the usage limit to reset.
+    not_before: Mapped[datetime | None]

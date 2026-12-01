@@ -7,7 +7,9 @@ events like `claude -p --output-format stream-json --verbose`.
 With an MCP config it acts as an MCP client: it initializes, lists the tools and calls the
 tool named in FAKE_CLAUDE_TOOL (JSON: {"name": ..., "arguments": ...}), returning the tool's
 text as the answer. FAKE_CLAUDE_MODE picks a failure: "error" (an error result), "silent" (no
-result event), "exit" (exit code 1 with a message on stderr) or "sleep" (hangs).
+result event), "exit" (exit code 1 with a message on stderr), "sleep" (hangs) or "limit" (the
+plan's usage limit, worded as FAKE_CLAUDE_LIMIT says, after a rate-limit event whose `resetsAt` is
+FAKE_CLAUDE_RESETS_AT when set).
 """
 
 from __future__ import annotations
@@ -107,7 +109,25 @@ def main() -> int:
     structured = (
         json.loads(os.environ["FAKE_CLAUDE_STRUCTURED"]) if "--json-schema" in args else None
     )
-    if mode == "error":
+    if mode == "limit":
+        resets_at = os.environ.get("FAKE_CLAUDE_RESETS_AT")
+        if resets_at:
+            events.append(
+                {
+                    "type": "rate_limit_event",
+                    "rate_limit_info": {"status": "rejected", "resetsAt": int(resets_at)},
+                }
+            )
+        events.append(
+            {
+                "type": "result",
+                "subtype": "success",
+                "is_error": True,
+                "api_error_status": 429,
+                "result": os.environ.get("FAKE_CLAUDE_LIMIT", "You've hit your limit"),
+            }
+        )
+    elif mode == "error":
         events.append(
             {
                 "type": "result",

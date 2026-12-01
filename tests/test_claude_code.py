@@ -5,6 +5,7 @@ import sys
 import urllib.error
 import urllib.request
 from dataclasses import replace
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -39,7 +40,7 @@ from assay.llm.claude_code import (
 from assay.llm.claude_code import Runner as ClaudeCodeRunner
 from assay.llm.gateway import (
     CLAUDE_CODE_SOURCE,
-    USAGE_LIMIT_HOLD_SECONDS,
+    LimitReachedError,
     LlmError,
     LlmGateway,
     LlmRequest,
@@ -247,6 +248,31 @@ class TestRunning:
         monkeypatch.setenv("FAKE_CLAUDE_MODE", "error")
         with pytest.raises(UsageLimitError, match="usage limit reached"):
             _fake(tmp_path)(ClaudeCodeCall(model="m", system="s", prompt="p"))
+
+    def test_a_usage_limit_with_its_reset_time(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        message = "You've hit your 5-hour limit · resets 3:20pm (Asia/Kolkata)"
+        monkeypatch.setenv("FAKE_CLAUDE_MODE", "limit")
+        monkeypatch.setenv("FAKE_CLAUDE_LIMIT", message)
+        with pytest.raises(UsageLimitError, match=r"HTTP 429.*5-hour limit") as plain:
+            _fake(tmp_path)(ClaudeCodeCall(model="m", system="s", prompt="p"))
+        assert plain.value.resets_at is None
+        # Newer Claude Code also says when in a rate-limit event.
+        monkeypatch.setenv("FAKE_CLAUDE_RESETS_AT", "1796120400")
+        with pytest.raises(UsageLimitError) as hinted:
+            _fake(tmp_path)(ClaudeCodeCall(model="m", system="s", prompt="p"))
+        assert hinted.value.resets_at == 1796120400
+
+    def test_the_reset_time_may_sit_on_the_event_itself(self) -> None:
+        lines = [
+            json.dumps({"type": "rate_limit_event", "resetsAt": 5}),
+            json.dumps({"type": "rate_limit_event", "rate_limit_info": "odd"}),
+            json.dumps(_result(is_error=True, api_error_status=429, result="limit")),
+        ]
+        with pytest.raises(UsageLimitError) as hit:
+            parse_output("\n".join(lines), 0, "", "m")
+        assert hit.value.resets_at == 5
 
     def test_the_start_of_the_answer_is_reported(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -493,30 +519,62 @@ class TestGateway:
         result = _gateway(h, runner).complete_json(_request(shared_schema=shared, repair=True))
         assert result.data == {"findings": [{"title": "a"}]}
 
-    def test_after_a_usage_limit_calls_wait(self, tmp_path: Path) -> None:
+    def test_after_a_usage_limit_calls_wait_for_the_reset(self, tmp_path: Path) -> None:
         h = Harness(tmp_path)
-        now = [100.0]
-        runner = FakeRunner(UsageLimitError("Claude Code failed (HTTP 429): limit hit"))
+        now = [datetime(2026, 12, 1, 8, 0, tzinfo=UTC)]
+        runner = FakeRunner(
+            UsageLimitError("Claude Code failed (HTTP 429): limit hit · resets 9:30am (UTC)")
+        )
         gateway = LlmGateway(
             h.anthropic.client(),
             h.sessions,
             source=lambda: CLAUDE_CODE_SOURCE,
             claude_code=runner,
-            clock=lambda: now[0],
+            now=lambda: now[0],
         )
-        with pytest.raises(LlmError, match="limit hit"):
-            gateway.complete_json(_request())
+        reset = datetime(2026, 12, 1, 9, 30, tzinfo=UTC)
+        with session_scope(h.sessions) as session:
+            pr = get_or_create_pr(session, h.services, parse_pr_ref(h.url))
+            runs = [AnalysisRun(pr_id=pr.id, status=RunStatus.DONE) for _ in range(2)]
+            session.add_all(runs)
+            session.flush()
+            first, second = (r.id for r in runs)
+        with pytest.raises(LimitReachedError, match=r"usage limit reached; .*limit hit") as hit:
+            gateway.complete_json(_request(run_id=first))
+        assert hit.value.resets_at == reset
+        assert gateway.usage_limit_until() == reset
         # Held back: refused at once, without starting Claude Code or logging a call.
-        with pytest.raises(LlmError, match="limit hit; not tried again yet"):
-            gateway.complete_json(_request())
+        with pytest.raises(LimitReachedError, match="not tried before it resets"):
+            gateway.complete_json(_request(run_id=second))
         assert len(runner.calls) == 1
         with h.sessions() as session:
             assert len(session.scalars(select(LlmCall)).all()) == 1
-        # Once the hold is over, the next call tries again.
-        now[0] += USAGE_LIMIT_HOLD_SECONDS
+        # Each run hears once that the limit stopped it.
+        assert gateway.usage_limit_met(first) == reset
+        assert gateway.usage_limit_met(first) is None
+        assert gateway.usage_limit_met(second) == reset
+        # Once it resets, the next call tries again.
+        now[0] = reset
+        assert gateway.usage_limit_until() is None
         runner.result = _cc_result()
         assert gateway.complete_json(_request()).data == {"ok": True}
         assert len(runner.calls) == 2
+
+    def test_the_hold_is_only_for_claude_code(self, tmp_path: Path) -> None:
+        h = Harness(tmp_path)
+        source = [CLAUDE_CODE_SOURCE]
+        runner = FakeRunner(UsageLimitError("Claude Code failed (HTTP 429): limit hit"))
+        gateway = LlmGateway(
+            h.anthropic.client(), h.sessions, source=lambda: source[0], claude_code=runner
+        )
+        with pytest.raises(LimitReachedError):
+            gateway.complete_json(_request())
+        until = gateway.usage_limit_until()
+        assert until is not None
+        # Half an hour when the message says nothing of the reset.
+        assert timedelta(minutes=29) < until - datetime.now(UTC) <= timedelta(minutes=30)
+        source[0] = "api"
+        assert gateway.usage_limit_until() is None
 
     def test_a_structured_call_is_logged_as_claude_code(self, tmp_path: Path) -> None:
         h = Harness(tmp_path)

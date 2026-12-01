@@ -36,6 +36,7 @@ from assay.app_settings import (
 from assay.chat.conversation import ChatError, ask
 from assay.db.engine import session_scope
 from assay.db.models import (
+    AnalysisRun,
     DraftComment,
     DraftOrigin,
     DraftState,
@@ -51,6 +52,7 @@ from assay.db.models import (
     PullRequest,
     Repo,
     ReviewEvent,
+    RunStatus,
     ServiceLink,
     Side,
 )
@@ -96,6 +98,7 @@ from assay.pipeline.common import (
 )
 from assay.pipeline.drafts import GENERATE_JOB
 from assay.pipeline.feature_context import NOTE_MAX_CHARS, kind_of, members_of
+from assay.pipeline.pause import cancel_paused
 from assay.review.anchor import split_lines
 from assay.review.categories import CATEGORY_SLUGS
 from assay.review.effort import AUTO_OPTION
@@ -341,6 +344,22 @@ def analyse(
     session.commit()
     _changed(services, notify)
     return {"run_id": run.id}
+
+
+@router.post("/prs/{pr_id}/runs/{run_id}/cancel")
+def cancel_run(
+    pr_id: int, run_id: int, session: SessionDep, services: ServicesDep, notify: NotifyDep
+) -> dict[str, Any]:
+    """Stop an analysis paused by the usage limit, so it does not carry on after the reset."""
+    run = session.get(AnalysisRun, run_id)
+    if run is None or run.pr_id != pr_id:
+        raise HTTPException(404, "analysis not found")
+    if run.status is not RunStatus.PAUSED:
+        raise HTTPException(409, "this analysis is not paused")
+    cancel_paused(session, run)
+    session.commit()
+    _changed(services, notify)
+    return {"status": run.status.value}
 
 
 def _with_mechanical(files: list[DiffFile]) -> list[dict[str, Any]]:

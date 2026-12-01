@@ -206,6 +206,7 @@ function PrRow({ pr, inFeature, selected, today, onTag, onRetry, onChanged }: Pr
           progress={pr.run?.progress}
           job={pr.job}
           queuePosition={pr.queue_position}
+          pausedUntil={pr.run?.paused?.until}
         />
       </td>
       <td>

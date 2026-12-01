@@ -9,8 +9,11 @@ export type ReviewEvent = "COMMENT" | "APPROVE" | "REQUEST_CHANGES";
 
 export interface RunView {
   id: number;
-  /** waiting: a large PR's analysis waits for a go-ahead; cancelled: skipped at that point. */
-  status: "queued" | "running" | "waiting" | "done" | "failed" | "cancelled";
+  /**
+   * waiting: a large PR's analysis waits for a go-ahead; cancelled: skipped at that point, or
+   * stopped while paused; paused: stopped by the plan's usage limit until it resets.
+   */
+  status: "queued" | "running" | "waiting" | "paused" | "done" | "failed" | "cancelled";
   stage: string;
   error: string | null;
   verdict: Verdict | null;
@@ -33,6 +36,8 @@ export interface RunView {
   cost_cap?: number | null;
   /** The run stopped calling models because it reached its cap. */
   cap_reached?: boolean;
+  /** While paused: when it carries on (ISO time) and the stage it stopped in. */
+  paused?: { until: string; stage: string } | null;
   /** A re-analysis that reviewed only what changed since an earlier run. */
   incremental?: {
     baseline_run_id: number;

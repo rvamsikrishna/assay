@@ -44,7 +44,15 @@ class ClaudeCodeError(Exception):
 
 
 class UsageLimitError(ClaudeCodeError):
-    """Claude said no for now (HTTP 429): the plan's usage limit, or too many requests."""
+    """Claude said no for now (HTTP 429): the plan's usage limit, or too many requests.
+
+    `resets_at` is the `resetsAt` of the run's last rate-limit event, if it had one: newer
+    Claude Code versions report the limit's reset that way (llm.usage_limit reads it).
+    """
+
+    def __init__(self, message: str, resets_at: object = None) -> None:
+        super().__init__(message)
+        self.resets_at = resets_at
 
 
 @dataclass(frozen=True)
@@ -270,8 +278,10 @@ def parse_output(stdout: str, returncode: int, stderr: str, model: str) -> Claud
         detail = str(final.get("result") or final.get("subtype") or "unknown error")
         status = final.get("api_error_status")
         prefix = f"Claude Code failed (HTTP {status})" if status else "Claude Code failed"
-        error = UsageLimitError if status == _TOO_MANY_REQUESTS else ClaudeCodeError
-        raise error(f"{prefix}: {detail[:_ERROR_CHARS]}")
+        message = f"{prefix}: {detail[:_ERROR_CHARS]}"
+        if status == _TOO_MANY_REQUESTS:
+            raise UsageLimitError(message, _resets_at(events))
+        raise ClaudeCodeError(message)
     usage = final.get("usage") or {}
     advisor_in, advisor_out = _advisor_tokens(usage)
     structured = final.get("structured_output")
@@ -288,6 +298,18 @@ def parse_output(stdout: str, returncode: int, stderr: str, model: str) -> Claud
         session_id=final.get("session_id"),
         events=events,
     )
+
+
+def _resets_at(events: list[dict[str, Any]]) -> object:
+    """The `resetsAt` of the last rate-limit event, as given; None without one."""
+    for event in reversed(events):
+        if event.get("type") != "rate_limit_event":
+            continue
+        info = event.get("rate_limit_info")
+        for source in (info if isinstance(info, dict) else {}, event):
+            if source.get("resetsAt") is not None:
+                return source["resetsAt"]
+    return None
 
 
 def _advisor_tokens(usage: dict[str, Any]) -> tuple[int, int]:

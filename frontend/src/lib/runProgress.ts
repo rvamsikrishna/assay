@@ -1,6 +1,7 @@
 // The live view of an analysis: stage steps, agent order, times and the summary line.
 
 import type { AgentView, LiveAgentView, RunProgress, StageState, StageView } from "../types";
+import { pausedLabel } from "./pause";
 
 /** The stages in order (src/assay/pipeline/analysis.py STAGES). */
 export const STAGES = [
@@ -93,11 +94,16 @@ interface RunLike {
   stage: string;
   stages?: StageView[] | undefined;
   progress?: RunProgress | null | undefined;
+  paused?: { until: string } | null | undefined;
 }
 
-/** One line on what a queued or running analysis is doing, such as "Reviewing: 3 of 6 agents done". */
-export function runSummary(run: RunLike): string {
+/**
+ * One line on what a queued, running or paused analysis is doing, such as "Reviewing: 3 of 6
+ * agents done" or "Paused until 15:20".
+ */
+export function runSummary(run: RunLike, now: Date = new Date()): string {
   if (run.status === "queued") return "Queued";
+  if (run.status === "paused") return pausedLabel(run.paused?.until, now);
   if (run.status !== "running") return "";
   const stage = runningStage(run);
   const progress = run.progress;
@@ -128,8 +134,9 @@ export function orderAgents<T extends Pick<AgentView, "status">>(agents: T[]): T
     .map(({ agent }) => agent);
 }
 
+/** Not over: queued, running, or paused until the usage limit resets. */
 export function isActive(status: string | undefined): boolean {
-  return status === "queued" || status === "running";
+  return status === "queued" || status === "running" || status === "paused";
 }
 
 const STATUS_LABELS: Record<AgentView["status"], string> = {

@@ -18,6 +18,7 @@ import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from typing import Any
 
 import anthropic
@@ -36,6 +37,7 @@ from assay.llm.claude_code import Runner as ClaudeCodeRunner
 from assay.llm.json_repair import repair_object
 from assay.llm.pricing import cost_usd
 from assay.llm.tool_server import SERVER_NAME, RunTool, ToolCall, ToolServer
+from assay.llm.usage_limit import reset_time
 from assay.review.untrusted import strip_invisible
 from assay.secrets import SecretError
 
@@ -60,13 +62,21 @@ CLAUDE_CODE_SOURCE = "claude_code"
 SHORT_CACHE_TTL = "5m"
 # Claude Code runs are whole processes on the user's plan: fewer at once than API calls.
 DEFAULT_CLAUDE_CODE_PARALLEL = 3
-# After Claude Code reports the usage limit, calls fail at once for this long instead of each
-# starting Claude Code only to be refused; the first call after it finds out whether it reset.
-USAGE_LIMIT_HOLD_SECONDS = 300.0
+# In the error of every call the usage limit stopped, so work it stopped can be told apart
+# from work that failed for other reasons, and done again once the limit resets.
+USAGE_LIMIT_NOTE = "usage limit reached"
 
 
 class LlmError(Exception):
     pass
+
+
+class LimitReachedError(LlmError):
+    """The plan's usage limit stopped a Claude Code call; no call starts before `resets_at`."""
+
+    def __init__(self, message: str, resets_at: datetime) -> None:
+        super().__init__(message)
+        self.resets_at = resets_at
 
 
 @dataclass(frozen=True)
@@ -357,7 +367,7 @@ def _final_text(content: list[Any]) -> str:
 
 
 class LlmGateway:
-    def __init__(
+    def __init__(  # noqa: PLR0913 - the clients, and clocks tests can set
         self,
         client: anthropic.Anthropic | Callable[[], anthropic.Anthropic],
         session_factory: sessionmaker[Session],
@@ -367,6 +377,7 @@ class LlmGateway:
         source: Callable[[], str] | None = None,
         claude_code: ClaudeCodeRunner | None = None,
         claude_code_parallel: int = DEFAULT_CLAUDE_CODE_PARALLEL,
+        now: Callable[[], datetime] = lambda: datetime.now(UTC),
     ) -> None:
         """`client` may be a factory, called on first use, so the app can start without a key.
 
@@ -386,9 +397,13 @@ class LlmGateway:
         self._claude_code_slots = threading.BoundedSemaphore(
             max(1, min(max_concurrent, claude_code_parallel))
         )
-        # The usage-limit refusal last seen and when (USAGE_LIMIT_HOLD_SECONDS).
+        # After Claude Code reports the usage limit, calls fail at once until it resets instead
+        # of each starting Claude Code only to be refused: when it resets, and the refusal.
+        self._now = now
         self._limit_lock = threading.Lock()
-        self._limited: tuple[float, str] | None = None
+        self._limited: tuple[datetime, str] | None = None
+        # The runs whose calls the limit stopped, with its reset time, until the run asks.
+        self._limited_runs: dict[int, datetime] = {}
 
     def uses_claude_code(self) -> bool:
         """Whether requests go through the user's Claude Code rather than the API."""
@@ -510,17 +525,12 @@ class LlmGateway:
         """One Claude Code run under its own concurrency cap, logged either way."""
         if self._claude_code is None:
             raise LlmError("Claude Code is not set up in this app")
-        held = self._usage_limit_held()
-        if held is not None:
-            raise LlmError(f"{meta.purpose}: {held}; not tried again yet")
+        self._raise_if_held(meta)
         started = self._clock()
         with self._claude_code_slots:
             try:
                 result = self._claude_code(call)
             except ClaudeCodeError as exc:
-                if isinstance(exc, UsageLimitError):
-                    with self._limit_lock:
-                        self._limited = (self._clock(), str(exc))
                 self._log(
                     meta,
                     meta.model,
@@ -532,6 +542,8 @@ class LlmGateway:
                     error=str(exc),
                     source=CLAUDE_CODE_SOURCE,
                 )
+                if isinstance(exc, UsageLimitError):
+                    raise self.meet_usage_limit(meta.purpose, meta.run_id, exc) from exc
                 raise LlmError(f"{meta.purpose}: {exc}") from exc
         usage = Usage(
             input_tokens=result.input_tokens,
@@ -551,16 +563,51 @@ class LlmGateway:
         )
         return result, call_id
 
-    def _usage_limit_held(self) -> str | None:
-        """The usage-limit refusal, while calls are held back after it; None otherwise."""
+    def meet_usage_limit(
+        self, purpose: str, run_id: int | None, exc: UsageLimitError
+    ) -> LimitReachedError:
+        """Hold calls back until the limit resets, note the run it stopped, and return the
+        error to raise."""
+        resets_at = reset_time(str(exc), exc.resets_at, now=self._now())
+        with self._limit_lock:
+            self._limited = (resets_at, str(exc))
+            if run_id is not None:
+                self._limited_runs[run_id] = resets_at
+        return LimitReachedError(f"{purpose}: {USAGE_LIMIT_NOTE}; {exc}", resets_at)
+
+    def _raise_if_held(self, meta: _CallMeta) -> None:
+        held = self._held()
+        if held is None:
+            return
+        resets_at, _message = held
+        if meta.run_id is not None:
+            with self._limit_lock:
+                self._limited_runs[meta.run_id] = resets_at
+        raise LimitReachedError(
+            f"{meta.purpose}: {USAGE_LIMIT_NOTE}; not tried before it resets", resets_at
+        )
+
+    def _held(self) -> tuple[datetime, str] | None:
+        """The reset time and refusal while calls are held back; None otherwise."""
         with self._limit_lock:
             if self._limited is None:
                 return None
-            seen, message = self._limited
-            if self._clock() - seen >= USAGE_LIMIT_HOLD_SECONDS:
+            if self._now() >= self._limited[0]:
                 self._limited = None
                 return None
-            return message
+            return self._limited
+
+    def usage_limit_until(self) -> datetime | None:
+        """When the usage limit resets, while it holds calls through Claude Code back."""
+        if not self.uses_claude_code():
+            return None
+        held = self._held()
+        return held[0] if held is not None else None
+
+    def usage_limit_met(self, run_id: int) -> datetime | None:
+        """When the limit resets, if it stopped one of this run's calls since the last ask."""
+        with self._limit_lock:
+            return self._limited_runs.pop(run_id, None)
 
     def _claude_code_json(self, request: LlmRequest, meta: _CallMeta) -> LlmResult:
         system, prompt = claude_code_prompt(request.system, request.user)

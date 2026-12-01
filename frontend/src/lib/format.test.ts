@@ -18,6 +18,7 @@ describe("pageTitle", () => {
     expect(pageTitle("acme/shop#1 Sort", "running")).toBe("Running · acme/shop#1 Sort · Assay");
     expect(pageTitle("acme/shop#1 Sort", "queued")).toBe("Queued · acme/shop#1 Sort · Assay");
     expect(pageTitle("acme/shop#1 Sort", "waiting")).toBe("Waiting · acme/shop#1 Sort · Assay");
+    expect(pageTitle("acme/shop#1 Sort", "paused")).toBe("Paused · acme/shop#1 Sort · Assay");
     expect(pageTitle("acme/shop#1 Sort", "done")).toBe("acme/shop#1 Sort · Assay");
     expect(pageTitle("acme/shop#1 Sort", null)).toBe("acme/shop#1 Sort · Assay");
   });

@@ -170,6 +170,8 @@ export const api = {
   /** After an earlier analysis, only what changed is reviewed unless `full`. */
   analyse: (id: number, full = false) =>
     request<{ run_id: number }>("POST", `/api/prs/${id}/analyse${full ? "?full=true" : ""}`),
+  /** Stop an analysis paused by the usage limit, so it does not carry on after the reset. */
+  cancelRun: (prId: number, runId: number) => request<{ status: string }>("POST", `/api/prs/${prId}/runs/${runId}/cancel`),
   checkPr: (id: number) => request<{ job_id: number }>("POST", `/api/prs/${id}/check`),
   checkAll: () => request<{ job_id: number }>("POST", "/api/prs/check"),
   /** The PR diff; or one commit's changes; or what changed since an earlier analysed head. */

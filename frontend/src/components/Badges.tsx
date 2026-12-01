@@ -2,6 +2,7 @@ import type { CSSProperties } from "react";
 
 import { capitalise, riskLevel, SEVERITY_ORDER, verdictTone } from "../lib/format";
 import { navigate } from "../lib/hooks";
+import { pausedLabel } from "../lib/pause";
 import { runSummary } from "../lib/runProgress";
 import type { Confidence, RunProgress, Severity, StageView, Verdict } from "../types";
 import { Icon, type IconName } from "./Icon";
@@ -142,9 +143,11 @@ interface RunStateProps {
   progress?: RunProgress | null | undefined;
   job: string | null;
   queuePosition?: number | null;
+  /** When a paused run carries on (RunView.paused). */
+  pausedUntil?: string | null | undefined;
 }
 
-export function RunState({ status, stage, stages, progress, job, queuePosition = null }: RunStateProps) {
+export function RunState({ status, stage, stages, progress, job, queuePosition = null, pausedUntil = null }: RunStateProps) {
   if (job === "generate_review") return <span className="run-state state-info">Writing review…</span>;
   if (status === "queued") {
     return <span className="run-state muted">{queuePosition ? `Queued (#${queuePosition})` : "Queued"}</span>;
@@ -153,6 +156,13 @@ export function RunState({ status, stage, stages, progress, job, queuePosition =
     return <span className="run-state state-info">{runSummary({ status, stage: stage ?? "", stages, progress })}…</span>;
   }
   if (status === "waiting") return <span className="run-state state-warn">Waiting for your go-ahead</span>;
+  if (status === "paused") {
+    return (
+      <span className="run-state state-warn" title="The usage limit was reached. It carries on by itself.">
+        {pausedLabel(pausedUntil)}
+      </span>
+    );
+  }
   if (status === "cancelled") return <span className="run-state muted">Skipped</span>;
   if (status === "failed") {
     return (

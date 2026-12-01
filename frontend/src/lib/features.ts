@@ -86,7 +86,7 @@ export function featureTotals(prs: readonly PrSummary[]): FeatureTotals {
     additions: prs.reduce((sum, pr) => sum + pr.additions, 0),
     deletions: prs.reduce((sum, pr) => sum + pr.deletions, 0),
     analysed: prs.filter((pr) => pr.verdict !== null).length,
-    running: prs.filter((pr) => pr.run !== null && ["queued", "running", "waiting"].includes(pr.run.status)).length,
+    running: prs.filter((pr) => pr.run !== null && ["queued", "running", "waiting", "paused"].includes(pr.run.status)).length,
     needsChanges: prs.filter((pr) => pr.verdict === "needs_changes").length,
   };
 }
