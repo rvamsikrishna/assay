@@ -113,7 +113,10 @@ def check_anchor(
     lookup_path = path
     if side is DiffSide.LEFT and diff_file is not None and diff_file.old_path is not None:
         lookup_path = diff_file.old_path
-    lines = read_lines(side, lookup_path)
+    # A path a model wrote with ".." or a leading slash is not a repository path; the mirror
+    # would refuse it, so it is unanchored without being read.
+    plain = ".." not in lookup_path.split("/") and not lookup_path.startswith("/")
+    lines = read_lines(side, lookup_path) if plain else None
     found = locate(lines, quote, start_line, end_line) if lines is not None else None
     if found is None:
         return Anchor(AnchorStatus.UNANCHORED, path, side, start_line, end_line, in_diff=False)
