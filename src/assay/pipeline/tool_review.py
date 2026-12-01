@@ -92,7 +92,9 @@ def _through_claude_code(
         system=request.system,
         prompt=prompt,
         tools=TOOL_DEFINITIONS,
-        max_turns=turns,
+        # Claude Code counts each of the model's messages as a turn, a round of several
+        # reads among them: twice the rounds the prompt allows leaves room to answer.
+        max_turns=turns * 2,
         schema=request.schema,
         effort=request.effort,
         run_id=request.run_id,

@@ -809,7 +809,9 @@ class TestPipeline:
         run_analysis(h.services, run_id)
         reviewers = [c for c in runner.calls if c.mcp and "rounds of tool calls" in c.prompt]
         assert reviewers
-        assert all(c.max_turns == h.services.settings.reviewer_tool_turns + 2 for c in reviewers)
+        assert all(
+            c.max_turns == h.services.settings.reviewer_tool_turns * 2 + 2 for c in reviewers
+        )
         with h.sessions() as session:
             run = session.get(AnalysisRun, run_id)
             assert run is not None

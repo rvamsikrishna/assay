@@ -51,7 +51,14 @@ from assay.db.types import utcnow
 from assay.git.diff_parse import DiffFile
 from assay.git.mirror import Mirror
 from assay.groups import analysed_members, chat_scope
-from assay.llm.gateway import LlmError, LlmRequest, LlmResult, SharedSchema, SystemBlock
+from assay.llm.gateway import (
+    LimitReachedError,
+    LlmError,
+    LlmRequest,
+    LlmResult,
+    SharedSchema,
+    SystemBlock,
+)
 from assay.llm.json_repair import repair_findings_field
 from assay.pipeline.budget import OVER_CAP, over_cap
 from assay.pipeline.common import (
@@ -1808,8 +1815,8 @@ def _ask_agent(
         agent_run_id=job.agent_run_id,
     )
     try:
-        result: LlmResult | ToolReview = (
-            review_with_tools(services, request, job.view, services.settings.reviewer_tool_turns)
+        result = (
+            _with_tools_or_diff(services, job, request)
             if job.tools
             else services.llm.complete_json(request)
         )
@@ -1841,6 +1848,24 @@ def _ask_agent(
         line = answer.cut_note() if cut_off else f"repaired the answer: {'; '.join(notes)}"
         add_activity(services, job.agent_run_id, line)
     return answer
+
+
+def _with_tools_or_diff(
+    services: Services, job: _AgentJob, request: LlmRequest
+) -> LlmResult | ToolReview:
+    """The review with the code tools; when reading code fails (the run used up its turns,
+    say), the same review from the diff alone, so the group is not lost. The usage limit is
+    not retried: the run pauses for it."""
+    try:
+        return review_with_tools(services, request, job.view, services.settings.reviewer_tool_turns)
+    except LimitReachedError:
+        raise
+    except LlmError as exc:
+        if job.agent_run_id is not None:
+            add_activity(
+                services, job.agent_run_id, f"reading code failed ({exc}); reviewing the diff alone"
+            )
+        return services.llm.complete_json(request)
 
 
 @dataclass(frozen=True)

@@ -460,6 +460,8 @@ class Scenario:
     # A reviewer that may read code (pipeline.tool_review) reads this file once before
     # it answers; None answers at once.
     reviewer_reads: str | None = None
+    # Such a reviewer that keeps reading and never answers, until its turns run out.
+    reviewer_loops: bool = False
     # Settings.reviewer_tools.
     reviewer_tools: str = "groups"
     # The answer to medium findings checked together (pipeline.verify.check_together).
@@ -819,7 +821,8 @@ class Harness:
         read = isinstance(last, list) and any(
             isinstance(b, dict) and b.get("type") == "tool_result" for b in last
         )
-        if answer.status != 200 or read or self.scenario.reviewer_reads is None:
+        loops = self.scenario.reviewer_loops
+        if answer.status != 200 or (read and not loops) or self.scenario.reviewer_reads is None:
             return answer
         call = {
             "id": f"toolu_review_{len(body['messages'])}",

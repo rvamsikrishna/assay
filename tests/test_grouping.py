@@ -535,6 +535,16 @@ class TestReviewersWithTools:
             ).all()
         assert len(found) == 2
 
+    def test_a_reviewer_that_never_answers_reviews_the_diff_alone(self, tmp_path: Path) -> None:
+        h = _harness(tmp_path, reviewer_reads="shop/orders.py", reviewer_loops=True)
+        run_id = _analyse(h)
+        security = _rows(h, run_id)["security"]
+        assert security.status is AgentRunStatus.DONE, security.error
+        lines = [line["text"] for line in security.activity]
+        assert any(t.endswith("reviewing the diff alone") for t in lines)
+        # The fallback asks without tools, so the group is reviewed after all.
+        assert any("tools" not in r for r in _reviews(h))
+
     def test_off_reviews_groups_without_tools(self, tmp_path: Path) -> None:
         h = _harness(tmp_path, reviewer_tools="off")
         _analyse(h)
