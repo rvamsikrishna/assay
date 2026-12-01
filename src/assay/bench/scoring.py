@@ -1,6 +1,10 @@
 """`assay bench score`: judge the generated comments and compute precision, recall and F1.
 
-The metric is AACR-Bench's current default, "file-level semantic coverage", adapted from
+Two metrics are reported from the same judgements: file-level (AACR-Bench's evaluator default)
+and line-level (the stricter "semantic" score of the AACR-Bench paper, arXiv 2601.19494, and of
+work compared with it). Both are described below.
+
+The file-level metric is AACR-Bench's current default, "file-level semantic coverage", adapted from
 `evaluate_file_level_semantics` in evaluation/judge.py and docs/metrics.md at
 github.com/alibaba/aacr-bench commit c99d126f17ada739d2b4d51d814b6c62a2aa4ab9 (Apache-2.0, see
 NOTICE):
@@ -19,6 +23,14 @@ are reported as missing and left out of every denominator. Rates are rounded to 
 
 The original walks generated comments grouped by file; as references never span files, the
 greedy count is the same as in plain generation order, which is what is used here.
+
+The line-level metric keeps, of the references the judge matched to a generated comment, only
+those whose line range overlaps the comment's (both inclusive), then applies the same greedy
+deduplication and formulas. It needs no judge call of its own. A missing line on either side
+(no line, or 0) means no overlap. Line numbers on the two diff sides count different files, so
+a comment on the old side (left) never overlaps a reference on the new side (right), as the
+paper's path, side and line filter has it; a comment whose side was not recorded is taken to be
+on the new side, where Assay posts a finding without one.
 
 Unanchored findings (the quote the agent gave was not found in the code) are left out by
 default: the app demotes them as possibly invented, and a reviewer would not post them.
@@ -56,7 +68,7 @@ from assay.bench.dataset import BenchPr, Reference, read_json, write_json
 from assay.bench.guard import BenchError
 from assay.bench.judge import Generated, JudgeError, Judgement, cache_key, judge
 from assay.bench.runner import SLICE_MANIFEST, run_file, run_usage, slice_dir
-from assay.bench.stats import PrCounts, half, intervals
+from assay.bench.stats import TOKEN_KINDS, PrCounts, half, intervals
 from assay.services import Services
 
 RESULTS: Final = "results.json"
@@ -157,6 +169,31 @@ def references_by_path(references: list[Reference]) -> dict[str, list[tuple[int,
     return grouped
 
 
+def lines_overlap(generated: Generated, reference: Reference) -> bool:
+    """Whether a generated comment's line range overlaps a reference's, on the same diff side."""
+    if (generated.side or "right") != reference.side:
+        return False
+    start = generated.start_line
+    end = generated.end_line or start
+    if not start or not end or start < 1 or reference.start_line < 1:
+        return False
+    low, high = sorted((start, end))
+    # The dataset's ranges are already in order (dataset.group_prs).
+    return low <= reference.end_line and reference.start_line <= high
+
+
+def line_matches(
+    generated: Sequence[Generated],
+    matches: Sequence[Sequence[int]],
+    references: Sequence[Reference],
+) -> list[list[int]]:
+    """Of the references each generated comment covers, those whose lines it overlaps."""
+    return [
+        [index for index in matched if lines_overlap(g, references[index])]
+        for g, matched in zip(generated, matches, strict=True)
+    ]
+
+
 class _Cache:
     """One PR's judgements on disk, written after each new one."""
 
@@ -230,6 +267,50 @@ def judge_pr(
     return PrJudged(matches, round(cost, 6), calls, failures)
 
 
+def _by_name(totals: dict[str, Counts]) -> dict[str, Any]:
+    return {k: v.to_json() for k, v in sorted(totals.items())}
+
+
+@dataclass
+class _Totals:
+    """One metric's sums over the slice: overall, as shown, and by half, language and agent."""
+
+    overall: Counts = field(default_factory=Counts)
+    shown: Counts = field(default_factory=Counts)
+    halves: dict[str, Counts] = field(default_factory=lambda: defaultdict(Counts))
+    languages: dict[str, Counts] = field(default_factory=lambda: defaultdict(Counts))
+    agents: dict[str, Counts] = field(default_factory=lambda: defaultdict(Counts))
+
+    def add(
+        self, pr: BenchPr, generated: Sequence[Generated], matches: Sequence[Sequence[int]]
+    ) -> tuple[PrScore, PrScore]:
+        """Add one PR; its score, and the score of only what the PR page shows."""
+        expected = len(pr.references)
+        score = score_pr(expected, matches)
+        shown = score_pr(expected, [m for g, m in zip(generated, matches, strict=True) if g.shown])
+        self.overall.add(score.counts)
+        self.shown.add(shown.counts)
+        self.halves[half(pr.key)].add(score.counts)
+        self.languages[pr.language].add(score.counts)
+        for agent, counts in by_agent(generated, matches, expected).items():
+            self.agents[agent].add(counts)
+        return score, shown
+
+    def to_json(
+        self, suffix: str, rows: Sequence[dict[str, Any]], shown_rows: Sequence[dict[str, Any]]
+    ) -> dict[str, Any]:
+        """The results.json keys, each name ending in `suffix`; `rows` are the PRs' counts."""
+        return {
+            f"overall{suffix}": self.overall.to_json(),
+            f"overall{suffix}_interval": intervals([PrCounts.from_json(r) for r in rows]),
+            f"shown{suffix}": self.shown.to_json(),
+            f"shown{suffix}_interval": intervals([PrCounts.from_json(r) for r in shown_rows]),
+            f"by_half{suffix}": _by_name(self.halves),
+            f"by_language{suffix}": _by_name(self.languages),
+            f"by_agent{suffix}": _by_name(self.agents),
+        }
+
+
 def score_slice(
     services: Services,
     data_dir: Path,
@@ -247,13 +328,9 @@ def score_slice(
         raise BenchError(f"no slice named {name!r} here; run: uv run assay bench run")
     manifest = read_json(manifest_path)
     by_key = {pr.key: pr for pr in prs}
-    overall = Counts()
-    shown = Counts()
-    halves: dict[str, Counts] = defaultdict(Counts)
+    file_level, line_level = _Totals(), _Totals()
     duplicates = 0
     unmatched: list[dict[str, Any]] = []
-    languages: dict[str, Counts] = defaultdict(Counts)
-    agents: dict[str, Counts] = defaultdict(Counts)
     rows: list[dict[str, Any]] = []
     missing: list[dict[str, str]] = []
     for key in manifest["prs"]:
@@ -274,18 +351,19 @@ def score_slice(
         if judged.failures:
             missing.append({"key": key, "reason": f"judge failed: {judged.failures[0]}"})
             continue
-        expected = len(pr.references)
-        score = score_pr(expected, judged.matches)
-        overall.add(score.counts)
-        halves[half(key)].add(score.counts)
-        shown_score = score_pr(
-            expected, [m for g, m in zip(generated, judged.matches, strict=True) if g.shown]
-        )
-        shown.add(shown_score.counts)
+        line_m = line_matches(generated, judged.matches, pr.references)
+        score, shown_score = file_level.add(pr, generated, judged.matches)
+        line_score, shown_line_score = line_level.add(pr, generated, line_m)
         referenced = references_by_path(pr.references)
         findings = [
-            finding_record(g, matched, new, bool(referenced.get(g.path)))
-            for g, matched, new in zip(generated, judged.matches, score.hit_new, strict=True)
+            {
+                **finding_record(g, matched, new, bool(referenced.get(g.path))),
+                "covered_line": bool(on_lines),
+                "hit_new_line": new_on_lines,
+            }
+            for g, matched, new, on_lines, new_on_lines in zip(
+                generated, judged.matches, score.hit_new, line_m, line_score.hit_new, strict=True
+            )
         ]
         pr_duplicates = sum(1 for f in findings if f["duplicate"])
         duplicates += pr_duplicates
@@ -294,9 +372,6 @@ def score_slice(
             for g, f in zip(generated, findings, strict=True)
             if not f["covered"]
         ]
-        languages[pr.language].add(score.counts)
-        for agent, counts in by_agent(generated, judged.matches, expected).items():
-            agents[agent].add(counts)
         usage = run_usage(services, int(record["run_id"]))
         rows.append(
             {
@@ -305,10 +380,12 @@ def score_slice(
                 "language": pr.language,
                 "change_lines": pr.change_lines,
                 **score.counts.to_json(),
+                "line": line_score.counts.to_json(),
                 "unanchored": unanchored,
                 "unanchored_excluded": len(everything) - len(generated),
                 "review_cost_usd": usage["cost_usd"],
                 "review_llm_calls": usage["llm_calls"],
+                "review_tokens": usage["tokens"],
                 "model_seconds": usage["model_seconds"],
                 "wall_seconds": record.get("wall_seconds"),
                 "judge_cost_usd": judged.judge_cost_usd,
@@ -316,6 +393,7 @@ def score_slice(
                 "half": half(key),
                 "duplicates": pr_duplicates,
                 "shown": shown_score.counts.to_json(),
+                "shown_line": shown_line_score.counts.to_json(),
                 "findings": findings,
             }
         )
@@ -329,16 +407,14 @@ def score_slice(
         "unanchored_excluded": sum(r["unanchored_excluded"] for r in rows),
         "evaluated": len(rows),
         "missing": missing,
-        "overall": overall.to_json(),
-        "overall_interval": intervals([PrCounts.from_json(r) for r in rows]),
-        "shown": shown.to_json(),
-        "shown_interval": intervals([PrCounts.from_json(r["shown"]) for r in rows]),
+        **file_level.to_json("", rows, [r["shown"] for r in rows]),
+        **line_level.to_json("_line", [r["line"] for r in rows], [r["shown_line"] for r in rows]),
         "duplicates": duplicates,
-        "by_half": {k: v.to_json() for k, v in sorted(halves.items())},
-        "by_language": {k: v.to_json() for k, v in sorted(languages.items())},
-        "by_agent": {k: v.to_json() for k, v in sorted(agents.items())},
         "prs": rows,
         "review_cost_usd": round(sum(r["review_cost_usd"] for r in rows), 4),
+        "review_tokens": {
+            kind: sum(r["review_tokens"][kind] for r in rows) for kind in TOKEN_KINDS
+        },
         "judge_cost_usd": round(sum(r["judge_cost_usd"] for r in rows), 4),
     }
     write_json(directory / RESULTS, results)
@@ -424,15 +500,26 @@ def _interval_row(label: str, m: dict[str, Any], ci: dict[str, list[float]] | No
     )
 
 
+def _both(results: dict[str, Any], key: str) -> list[str]:
+    """A breakdown's rows, file-level then line-level, each name marked with its metric."""
+    return [
+        *(_metric_row(f"{k}, file-level", v) for k, v in results[key].items()),
+        *(_metric_row(f"{k}, line-level", v) for k, v in results[f"{key}_line"].items()),
+    ]
+
+
 def render_report(results: dict[str, Any]) -> str:
     generated = results["overall"]["generated"]
-    duplicates = results.get("duplicates", 0)
+    duplicates = results["duplicates"]
+    tokens = results["review_tokens"]
     lines = [
         f"# Benchmark: {results['slice']}",
         "",
         f"AACR-Bench {results['dataset_version']}, {results['evaluated']} PR(s) evaluated, "
         f"{len(results['missing'])} missing. Judge: {results['judge_model']}. "
-        f"Review cost ${results['review_cost_usd']:.2f}, judging ${results['judge_cost_usd']:.2f}.",
+        f"Review cost ${results['review_cost_usd']:.2f}, judging ${results['judge_cost_usd']:.2f}. "
+        f"Review tokens: {tokens['input']:,} input, {tokens['cache_write']:,} cache write, "
+        f"{tokens['cache_read']:,} cache read, {tokens['output']:,} output.",
         "",
         (
             "Unanchored findings are counted."
@@ -440,20 +527,27 @@ def render_report(results: dict[str, Any]) -> str:
             else f"Unanchored findings are left out ({results['unanchored_excluded']} in all)."
         ),
         "",
+        "File-level: a finding matches a reference the judge found equivalent anywhere in the "
+        "same file (AACR-Bench's evaluator default). Line-level: it must also overlap the "
+        "reference's lines on the same diff side (the AACR-Bench paper's score), so its recall "
+        "is never higher.",
+        "",
         "In brackets: the 95% interval over the slice's PRs. Two runs whose intervals overlap "
         "may not differ at all; use `assay bench compare` for the change between them.",
         "",
         _METRIC_HEAD,
-        _interval_row("Overall", results["overall"], results.get("overall_interval")),
-        *(
-            [_interval_row("As shown", results["shown"], results.get("shown_interval"))]
-            if "shown" in results
-            else []
+        _interval_row("Overall, file-level", results["overall"], results["overall_interval"]),
+        _interval_row(
+            "Overall, line-level", results["overall_line"], results["overall_line_interval"]
+        ),
+        _interval_row("As shown, file-level", results["shown"], results["shown_interval"]),
+        _interval_row(
+            "As shown, line-level", results["shown_line"], results["shown_line_interval"]
         ),
         "",
         "As shown: only the findings the PR page shows by default (not speculative, not below "
         f"the strictness). Duplicates: {duplicates} of {generated} finding(s) covered only "
-        "references an earlier finding had covered; they count against precision.",
+        "references an earlier finding had covered (file-level); they count against precision.",
         "",
         "## By half",
         "",
@@ -461,28 +555,29 @@ def render_report(results: dict[str, Any]) -> str:
         "is partly luck.",
         "",
         _METRIC_HEAD,
-        *(_metric_row(k, v) for k, v in results.get("by_half", {}).items()),
+        *_both(results, "by_half"),
         "",
         "## By language",
         "",
         _METRIC_HEAD,
-        *(_metric_row(k, v) for k, v in results["by_language"].items()),
+        *_both(results, "by_language"),
         "",
         "## By agent",
         "",
         "Recall is against all references, so agents with a narrow brief score low on it.",
         "",
         _METRIC_HEAD,
-        *(_metric_row(k, v) for k, v in results["by_agent"].items()),
+        *_both(results, "by_agent"),
         "",
         "## By PR",
         "",
-        "| PR | Language | Lines | P | R | F1 | Unanchored left out | Review $ | Wall s |",
-        "|---|---|---:|---:|---:|---:|---:|---:|---:|",
+        "| PR | Language | Lines | P | R | F1 | Line-level F1 | Unanchored left out | "
+        "Review $ | Wall s |",
+        "|---|---|---:|---:|---:|---:|---:|---:|---:|---:|",
         *(
             f"| {r['url']} | {r['language']} | {r['change_lines']} | {r['precision']:.3f} | "
-            f"{r['recall']:.3f} | {r['f1']:.3f} | {r['unanchored_excluded']} | "
-            f"{r['review_cost_usd']:.2f} | "
+            f"{r['recall']:.3f} | {r['f1']:.3f} | {r['line']['f1']:.3f} | "
+            f"{r['unanchored_excluded']} | {r['review_cost_usd']:.2f} | "
             f"{r['wall_seconds'] or 0:.0f} |"
             for r in results["prs"]
         ),

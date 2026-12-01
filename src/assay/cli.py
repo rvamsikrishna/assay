@@ -148,6 +148,13 @@ def _add_bench_parser(commands: argparse._SubParsersAction[argparse.ArgumentPars
         "--github-owner",
         help="whose stored read token reads the public repositories (default: the only one)",
     )
+    run.add_argument(
+        "--same-prs-as",
+        type=Path,
+        metavar="FOLDER",
+        help="take the slice's PRs from another scratch folder, for a repeated run (a trial); "
+        "give each trial its own folder",
+    )
     _add_model_options(run)
     run.add_argument("--cap-usd", type=float, default=10.0, help="spending cap per PR (default 10)")
     run.set_defaults(handler=_cmd_bench_run)
@@ -165,10 +172,25 @@ def _add_bench_parser(commands: argparse._SubParsersAction[argparse.ArgumentPars
     score.set_defaults(handler=_cmd_bench_score)
 
     compare = bench_commands.add_parser(
-        "compare", help="the change between two scored runs, with how sure it is"
+        "compare",
+        help="the change between two scored runs, or two arms of repeated runs, with how sure "
+        "it is",
     )
-    compare.add_argument("before", type=Path, help="the earlier run's results.json")
-    compare.add_argument("after", type=Path, help="the later run's results.json")
+    compare.add_argument(
+        "runs", nargs="*", type=Path, metavar="RESULTS", help="two results.json: before, after"
+    )
+    compare.add_argument(
+        "--before", nargs="+", type=Path, default=[], help="each before trial's results.json"
+    )
+    compare.add_argument(
+        "--after", nargs="+", type=Path, default=[], help="each after trial's results.json"
+    )
+    compare.add_argument(
+        "--out",
+        type=Path,
+        help="where to write the comparison as markdown (default: comparison.md beside the "
+        "first after results.json)",
+    )
     compare.set_defaults(handler=_cmd_bench_compare)
 
 
@@ -262,6 +284,8 @@ def _cmd_bench_run(args: argparse.Namespace) -> int:
             models=runner.parse_models(args.model),
             cap_usd=args.cap_usd,
         )
+        if args.same_prs_as is not None:
+            runner.adopt_slice(data_dir, spec.name, args.same_prs_as)
         chosen, unknown = runner.prepare_slice(
             data_dir, spec, manifest, prs, runner.size_lookup(services, owner)
         )
@@ -307,29 +331,51 @@ def _cmd_bench_score(args: argparse.Namespace) -> int:
     except BenchError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
-    overall = results["overall"]
+    file_level, line_level = results["overall"], results["overall_line"]
     print(
-        f"{results['evaluated']} PR(s) scored, {len(results['missing'])} missing: "
-        f"precision {overall['precision']:.3f}, recall {overall['recall']:.3f}, "
-        f"F1 {overall['f1']:.3f}. Report: "
+        f"{results['evaluated']} PR(s) scored, {len(results['missing'])} missing. "
+        f"File-level: precision {file_level['precision']:.3f}, recall "
+        f"{file_level['recall']:.3f}, F1 {file_level['f1']:.3f}. Line-level: precision "
+        f"{line_level['precision']:.3f}, recall {line_level['recall']:.3f}, "
+        f"F1 {line_level['f1']:.3f}. Report: "
         f"{runner.slice_dir(data_dir, args.slice) / scoring.REPORT}"
     )
     return 0
 
 
 def _cmd_bench_compare(args: argparse.Namespace) -> int:
-    from assay.bench import stats  # noqa: PLC0415 - only this command needs it
+    from assay.bench import trials  # noqa: PLC0415 - only this command needs it
     from assay.bench.dataset import read_json  # noqa: PLC0415
 
-    for path in (args.before, args.after):
+    runs: list[Path] = args.runs
+    before: list[Path] = args.before
+    after: list[Path] = args.after
+    if runs and not before and not after and len(runs) == 2:
+        before, after = runs[:1], runs[1:]
+        runs = []
+    if runs or not before or not after:
+        print(
+            "error: give two results files (before, after), or --before and --after with each "
+            "trial's results file",
+            file=sys.stderr,
+        )
+        return 2
+    for path in (*before, *after):
         if not path.is_file():
             print(f"error: no results file at {path}; score the slice first", file=sys.stderr)
             return 1
-    comparison = stats.compare_results(read_json(args.before), read_json(args.after))
+    comparison = trials.compare_arms(
+        [read_json(path) for path in before], [read_json(path) for path in after]
+    )
     if not comparison["prs"]:
-        print("error: the two runs have no PR in common", file=sys.stderr)
+        print("error: no PR was scored in every run", file=sys.stderr)
         return 1
-    print(stats.render_comparison(comparison))
+    print(trials.render_text(comparison))
+    out = args.out or after[0].parent / "comparison.md"
+    sources = {"before": [str(p) for p in before], "after": [str(p) for p in after]}
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_bytes(trials.render_markdown(comparison, sources).encode("utf-8"))
+    print(f"Written to {out}")
     return 0
 
 
