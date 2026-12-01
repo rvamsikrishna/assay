@@ -21,6 +21,7 @@ from assay.analysis.context_pack import (
     render_file_diff,
 )
 from assay.app_settings import save_review_effort, save_reviews_test_files, save_spending
+from assay.config import Settings
 from assay.db.engine import session_scope
 from assay.db.models import (
     AgentRun,
@@ -541,7 +542,9 @@ class TestReviewersWithTools:
         assert not any("tools" in r for r in _reviews(h))
 
     def test_a_pr_that_fits_one_pack_reads_code_only_when_set_to_all(self, tmp_path: Path) -> None:
-        small = Harness(tmp_path / "groups", Scenario())
+        # The app's default gives every reviewer the tools; the harness keeps them to groups.
+        assert Settings(data_dir=tmp_path).reviewer_tools == "all"
+        small = Harness(tmp_path / "groups", Scenario(reviewer_tools="groups"))
         _analyse(small)
         assert "tools" not in small.agent_requests()["security"]
         everywhere = Harness(tmp_path / "all", Scenario(reviewer_tools="all"))
