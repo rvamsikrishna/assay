@@ -433,3 +433,16 @@ class TestCarried:
         assert record["not_asked"] == [
             "1 not asked again: an earlier analysis already asked; its answer was checked again"
         ]
+
+
+class TestPathsTheMirrorRefuses:
+    def test_a_path_with_dot_dot_reads_as_no_lines(self, analysed: tuple[Harness, int]) -> None:
+        h, run_id = analysed
+        with h.sessions() as session:
+            run = session.get(AnalysisRun, run_id)
+            assert run is not None
+            assert run.snapshot_id is not None
+            view = load_snapshot_view(session, run.snapshot_id)
+        read_lines = LineReader(local_mirror(h.services, view), view)
+        assert read_lines(DiffSide.RIGHT, "sub/../../api.py") is None
+        assert read_lines(DiffSide.RIGHT, "api.py")

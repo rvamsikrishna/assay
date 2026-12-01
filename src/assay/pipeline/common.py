@@ -23,7 +23,7 @@ from assay.analysis.paths import is_test_path
 from assay.app_settings import checklists_enabled, review_effort, review_instructions
 from assay.db.models import AnalysisRun, KnowledgeNote, PrSnapshot, PullRequest, Repo, RunStatus
 from assay.git.diff_parse import DiffFile, DiffSide
-from assay.git.mirror import Mirror
+from assay.git.mirror import Mirror, MirrorError
 from assay.github.urls import PrRef
 from assay.llm.gateway import SystemBlock
 from assay.pipeline.feature_context import focus_for, related_digest
@@ -149,7 +149,12 @@ class LineReader:
         key = (side, path)
         if key not in self._cache:
             sha = self._view.head_sha if side is DiffSide.RIGHT else self._view.merge_base_sha
-            content = self._mirror.read_file(sha, path)
+            try:
+                content = self._mirror.read_file(sha, path)
+            except MirrorError:
+                # A path a model wrote (with "..", say) that the mirror refuses: no lines, so
+                # the finding goes unanchored instead of failing the whole run.
+                content = None
             self._cache[key] = split_lines(content) if content is not None else None
         return self._cache[key]
 
