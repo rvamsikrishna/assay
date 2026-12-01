@@ -168,8 +168,12 @@ def _paused_in_review(
     assert {"security", "correctness", "maintainability"} <= reviewers
     for slug in reviewers:
         row = rows[slug]
-        assert row.status is AgentRunStatus.QUEUED, (slug, row.error)
         done = row.group_results["done"]
+        # An agent whose rules matched only the groups it finished (lean groups) is done; the
+        # others wait for the rest.
+        waits = len(done) < row.group_results["total"]
+        expected = AgentRunStatus.QUEUED if waits else AgentRunStatus.DONE
+        assert row.status is expected, (slug, row.error)
         assert {"0", "1"} <= set(done)
         assert all(result["status"] == "done" for result in done.values())
     # Calls under way when the limit was met finished; none started after it.
@@ -225,8 +229,10 @@ class TestLargePr:
         # not asked again.
         reviews = _reviews(runner.calls)
         assert Counter(reviews).most_common(1)[0][1] == 1
-        assert {(slug, group) for slug, group in reviews if slug in reviewers} == {
-            (slug, group) for slug in reviewers for group in (1, 2, 3, 4)
+        # Reviewers with file rules (API, database) review only the groups those match.
+        every = {"security", "correctness", "maintainability"} & reviewers
+        assert {(slug, group) for slug, group in reviews if slug in every} == {
+            (slug, group) for slug in every for group in (1, 2, 3, 4)
         }
         assert all(group >= 3 for _slug, group in _reviews(runner.calls[answered:]))
         assert len([c for c in _calls(h, "triage") if c.error is None]) == 1
