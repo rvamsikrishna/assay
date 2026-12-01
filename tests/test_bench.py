@@ -1114,7 +1114,7 @@ class TestRunnerCorners:
     ) -> None:
         h, _data_dir, chosen = _prepare(monkeypatch, tmp_path)
         services = runner.lock_down(h.services)
-        real = runner.run_analysis
+        real = run_analysis
         calls: list[int] = []
 
         def pausing(services_: Any, run_id: int) -> None:
