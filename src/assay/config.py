@@ -106,9 +106,11 @@ class Settings:
     review_max_tokens: int = 64000
     # Reviewers that read code with tools (pipeline.tool_review): "all" for every reviewer
     # call, "groups" only for a large PR reviewed in lean groups, "off" for none; and how many
-    # rounds of tool calls each may make. On AACR-Bench (20 PRs) tools at medium effort raised
-    # precision by 18% and cost 8% less (docs/research-2026-12-01-review-cost.md).
-    reviewer_tools: str = "all"
+    # rounds of tool calls each may make. In a group, reading code replaces the rest of the PR
+    # that is no longer sent. For a PR that fits one pack, two paired trials on AACR-Bench
+    # (24 PRs) found no saving and lower line-level recall, so those keep the plain review
+    # (docs/research-2026-12-01-review-cost.md).
+    reviewer_tools: str = "groups"
     reviewer_tool_turns: int = 8
     # The review effort of a repository whose effort the user has not chosen (review.effort).
     default_repo_effort: str = "medium"

@@ -552,8 +552,8 @@ class TestReviewersWithTools:
         assert not any("tools" in r for r in _reviews(h))
 
     def test_a_pr_that_fits_one_pack_reads_code_only_when_set_to_all(self, tmp_path: Path) -> None:
-        # The app's default gives every reviewer the tools; the harness keeps them to groups.
-        assert Settings(data_dir=tmp_path).reviewer_tools == "all"
+        # The app's default keeps the tools to a large PR's groups, as the harness does.
+        assert Settings(data_dir=tmp_path).reviewer_tools == "groups"
         small = Harness(tmp_path / "groups", Scenario(reviewer_tools="groups"))
         _analyse(small)
         assert "tools" not in small.agent_requests()["security"]
