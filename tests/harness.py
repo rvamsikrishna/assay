@@ -99,12 +99,25 @@ COUNT_QUOTE = 'return db.execute("SELECT count(*) FROM orders")'
 LEDGER_QUOTE = "return event['total']"
 
 
+def _pack_blocks(body: dict[str, Any]) -> list[dict[str, Any]]:
+    """The system blocks of a request that hold the pack: those marked for caching (a
+    group's pack is two, the part every group shares and its own), else the first."""
+    system: list[dict[str, Any]] = body["system"]
+    cached = [b for b in system if "cache_control" in b]
+    return cached or system[:1]
+
+
+def pack_text(body: dict[str, Any]) -> str:
+    """The whole pack a request carries, whether in one block or split in two."""
+    return "".join(str(b["text"]) for b in _pack_blocks(body))
+
+
 def contract_reply(body: dict[str, Any]) -> Reply:
     """The contract agent: the shop and the ledger disagree on the order total's name.
 
     Anchored on whichever side the request's own pack is for, pointing at the other.
     """
-    on_ledger = "Repository: acme/ledger" in body["system"][0]["text"]
+    on_ledger = "Repository: acme/ledger" in pack_text(body)
     shop = {"repo": "acme/shop", "path": "api.py", "start_line": 11, "end_line": 11}
     ledger = {"repo": "acme/ledger", "path": "ledger/consumer.py", "start_line": 2, "end_line": 2}
     here, there = (ledger, shop) if on_ledger else (shop, ledger)
@@ -727,7 +740,7 @@ class Harness:
 
     def plan(self, body: dict[str, Any]) -> Reply:
         """Risk points for the files in the pack, and one for a file the PR does not touch."""
-        pack = body["system"][0]["text"]
+        pack = pack_text(body)
         risks = [
             {"path": path, "risk": f"check the change in {path}", "severity": "medium"}
             for path in ("api.py", "config.py")
@@ -790,7 +803,10 @@ class Harness:
             return self.scenario.combined_reply
         findings: list[dict[str, Any]] = []
         for slug in members:
-            single = {**body, "system": [body["system"][0], {"text": f"(agent `{slug}`)"}]}
+            single = {
+                **body,
+                "system": [*_pack_blocks(body), {"text": f"(agent `{slug}`)"}],
+            }
             answer = json.loads("".join(t for kind, t in self.agent_reply(single).blocks))
             findings += answer["findings"]
         return Reply.json(

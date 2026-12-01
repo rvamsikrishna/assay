@@ -102,7 +102,7 @@ from assay.pipeline.tracking import stage_track
 from assay.pipeline.verify import stage_verify
 from assay.pragent import PR_AGENT_SLUG
 from assay.review.anchor import Anchor, check_anchor, fingerprint, split_lines
-from assay.review.effort import plan_decision, rounds_for
+from assay.review.effort import lean_groups, plan_decision, rounds_for
 from assay.review.prompts import EXPLAIN_TASK, EXPLAINER, SHARED_PREAMBLE, VERDICT_REASON
 from assay.review.schema import (
     EXPLANATION_SCHEMA,
@@ -295,19 +295,25 @@ def _waits_for_approval(services: Services, run_id: int) -> bool:
         f for f in reviewable_files(view.files) if plan is None or f.path in plan.review_only
     ]
     chosen = [a for a in agents if a.slug in slugs]
+    # A large PR at low or medium effort: one reviewer call per group, one pass, no plan.
+    lean = bool(group_chars) and lean_groups(level)
     guess = estimate(
         len(pack.text),
-        review_calls(services, level, chosen),
+        review_calls(services, level, chosen, grouped=bool(group_chars)),
         specialist_model=services.model("specialist", view.repo_id),
         verifier_model=services.model("verifier", view.repo_id),
         small_model=services.model("small"),
         max_verifications=settings.max_verifications,
         max_relocations=MAX_RELOCATIONS,
-        plan=plan_decision(level, under_review)[0],
-        second_rounds=sum(rounds_for(level, s) - 1 for s in slugs if s != PR_AGENT_SLUG),
+        plan=plan_decision(level, under_review)[0] and not lean,
+        second_rounds=0
+        if lean
+        else sum(rounds_for(level, s) - 1 for s in slugs if s != PR_AGENT_SLUG),
         group_chars=group_chars or None,
         grouping_call=grouping_call,
-        review_models=review_call_models(services, level, chosen, view.repo_id),
+        review_models=review_call_models(
+            services, level, chosen, view.repo_id, grouped=bool(group_chars)
+        ),
         advisor_model=(
             services.model("advisor", view.repo_id) if services.llm.uses_claude_code() else ""
         ),

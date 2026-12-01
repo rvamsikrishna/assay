@@ -22,7 +22,7 @@ from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import asdict, dataclass
 from functools import partial
 from posixpath import dirname
-from typing import Any
+from typing import Any, Final
 
 from pydantic import ValidationError
 from sqlalchemy import delete, select, update
@@ -63,6 +63,7 @@ from assay.pipeline.common import (
     load_run_view,
     load_snapshot_view,
     local_mirror,
+    pack_system,
     repo_of_run,
     run_effort,
     with_deep_model,
@@ -100,7 +101,7 @@ from assay.review.agents import (
     rule_reason,
 )
 from assay.review.categories import CATEGORIES
-from assay.review.effort import preset, rounds_for
+from assay.review.effort import lean_groups, preset, rounds_for
 from assay.review.prompts import (
     AGENT_FRAME,
     COMBINED_FOCUS,
@@ -108,7 +109,6 @@ from assay.review.prompts import (
     COMBINED_OTHERS,
     REVIEW_TASK,
     ROUND_TWO_TASK,
-    SHARED_PREAMBLE,
     TRIAGE,
 )
 from assay.review.schema import (
@@ -576,49 +576,75 @@ def asked_together(slug: str, extra_context: Sequence[str], combine: str) -> boo
     return combine == "all" or slug not in REQUIRED_SLUGS
 
 
-def combine_mode(services: Services, level: str) -> str:
-    """Which agents are asked together at this review effort (review.effort.Preset.combine);
-    none when combining is turned off (Settings.combine_reviewers)."""
-    return preset(level).combine if services.settings.combine_reviewers else "none"
+def combine_mode(services: Services, level: str, *, grouped: bool = False) -> str:
+    """Which agents are asked together at this review effort (review.effort.Preset.combine),
+    or every one for a large PR reviewed in groups (lean_groups); none when combining is
+    turned off (Settings.combine_reviewers)."""
+    if not services.settings.combine_reviewers:
+        return "none"
+    return "all" if grouped and lean_groups(level) else preset(level).combine
 
 
-def review_calls(services: Services, level: str, agents: list[AgentConfig]) -> int:
+def review_calls(
+    services: Services, level: str, agents: list[AgentConfig], *, grouped: bool = False
+) -> int:
     """How many reviewer calls these agents make at this review effort: one each, except the
     agents asked together, which make one between them."""
-    combine = combine_mode(services, level)
+    combine = combine_mode(services, level, grouped=grouped)
     together = sum(1 for agent in agents if joins_combined(agent, combine))
     return len(agents) - together + (1 if together > 1 else together)
 
 
 def review_call_models(
-    services: Services, level: str, agents: list[AgentConfig], repo_id: int | None = None
+    services: Services,
+    level: str,
+    agents: list[AgentConfig],
+    repo_id: int | None = None,
+    *,
+    grouped: bool = False,
 ) -> list[str]:
     """The model of each reviewer call at this review effort: the agents asked on their own
     first, each on its own model or the specialist one, then the combined call's."""
-    combine = combine_mode(services, level)
+    combine = combine_mode(services, level, grouped=grouped)
     together = [agent for agent in agents if joins_combined(agent, combine)]
     alone = [agent for agent in agents if agent not in together]
     specialist = services.model("specialist", repo_id)
     models = [agent.model_override or specialist for agent in alone]
     if len(together) > 1:
-        models.append(services.model("combined", repo_id))
+        models.append(combined_model(services, level, repo_id, grouped=grouped))
     elif together:
         models.append(together[0].model_override or specialist)
     return models
 
 
-def combine_jobs(services: Services, jobs: list[_AgentJob], level: str) -> list[_AgentJob]:
+def combined_model(
+    services: Services, level: str, repo_id: int | None, *, grouped: bool = False
+) -> str:
+    """The combined call's model. For a large PR's lean groups it is the only reviewer call,
+    so it uses the reviewers' model, which the database reviewer shares: calls on one model
+    read each other's cache entry, and calls on two models write the pack twice."""
+    role = "specialist" if grouped and lean_groups(level) else "combined"
+    return services.model(role, repo_id)
+
+
+def combine_jobs(
+    services: Services, jobs: list[_AgentJob], level: str, *, grouped: bool = False
+) -> list[_AgentJob]:
     """The jobs with the agents this review effort asks together replaced by one combined
-    job. Fewer than two such agents are asked on their own, as before."""
-    combine = combine_mode(services, level)
+    job. Fewer than two such agents are asked on their own, as before. In lean groups every
+    job gets one round."""
+    combine = combine_mode(services, level, grouped=grouped)
     members = [job for job in jobs if joins_combined(job.agent, combine)]
-    if len(members) < 2:
-        return jobs
-    rest = [job for job in jobs if job not in members]
-    return [*rest, combined_job(services, members)]
+    if len(members) > 1:
+        rest = [job for job in jobs if job not in members]
+        model = combined_model(services, level, members[0].view.repo_id, grouped=grouped)
+        jobs = [*rest, combined_job(members, model)]
+    if grouped and lean_groups(level):
+        jobs = [dataclasses.replace(job, rounds=1) for job in jobs]
+    return jobs
 
 
-def combined_job(services: Services, members: list[_AgentJob]) -> _AgentJob:
+def combined_job(members: list[_AgentJob], model: str) -> _AgentJob:
     agents = [job.agent for job in members]
     first = members[0]
     names = ", ".join(a.slug for a in agents)
@@ -631,7 +657,7 @@ def combined_job(services: Services, members: list[_AgentJob]) -> _AgentJob:
         rules=(),
         extra_context=(),
         enabled=True,
-        model_override=services.model("combined", first.view.repo_id),
+        model_override=model,
         version=0,
         prompt=combined_system(agents),
     )
@@ -829,9 +855,12 @@ def stage_review(services: Services, run_id: int) -> None:
     # One group per pack, so each group's first agent writes the cache the others read. The
     # agents this review effort asks together become one combined job per pack.
     try:
-        _run_jobs(services, run_id, full_jobs, basis.full_pack, full_batch, tally, level)
-        _run_jobs(services, run_id, scoped_jobs, basis.scoped_pack, scoped_batch, tally, level)
-        _run_jobs(services, run_id, resume_jobs, basis.resume_pack, resume_batch, tally, level)
+        for jobs, pack, batch in (
+            (full_jobs, basis.full_pack, full_batch),
+            (scoped_jobs, basis.scoped_pack, scoped_batch),
+            (resume_jobs, basis.resume_pack, resume_batch),
+        ):
+            _run_jobs(services, run_id, jobs, pack, batch, tally, level)
     finally:
         tally.save(services, run_id)
 
@@ -944,7 +973,7 @@ def _run_jobs(
     review effort (`level`) asks together run as one combined job."""
     if not jobs:
         return
-    jobs = combine_jobs(services, jobs, level)
+    jobs = combine_jobs(services, jobs, level, grouped=batch is not None)
     if batch is None:
         run_in_parallel(
             [partial(_run_agent, services, run_id, job, pack, tally=tally) for job in jobs]
@@ -957,7 +986,16 @@ def _run_jobs(
         if job.agent.slug == PR_AGENT_SLUG
     ]
     reviewers = [job for job in jobs if job.agent.slug != PR_AGENT_SLUG]
-    _run_grouped(services, run_id, reviewers, batch, tally=tally, alongside=whole)
+    lean = lean_groups(level)
+    _run_grouped(
+        services,
+        run_id,
+        reviewers,
+        batch,
+        tally=tally,
+        alongside=whole,
+        lean=lean,
+    )
 
 
 def _batches(
@@ -1150,7 +1188,7 @@ def agent_request(  # noqa: PLR0913 - one request, built from many parts
     """What an agent is sent: the cached shared pack, the run's plan (the same for every
     agent), its own prompt, and any extra context. `raised` makes it a later round: the
     findings already raised, so it looks only for what it missed."""
-    system = [SystemBlock(SHARED_PREAMBLE + "\n" + pack.text, cache=True)]
+    system = pack_system(pack)
     if plan:
         system.append(SystemBlock(plan))
     system.append(SystemBlock(agent_system(agent)))
@@ -1433,13 +1471,16 @@ def _run_grouped(
     *,
     tally: _Tally,
     alongside: list[Callable[[Callable[[], None]], None]],
+    lean: bool = False,
 ) -> None:
     """Each agent reviews every group it has not finished, group by group, so the agents of a
     group share its cache entry. `alongside` (PR-Agent, which reviews the whole PR) starts with
-    the first group. Then each agent's group results become its one result."""
+    the first group. Then each agent's group results become its one result. In lean groups
+    an agent reviewing on its own skips the groups its rules do not match."""
     with services.sessions() as session:
         run = _get_run(session, run_id)
         config = dict(run.config)
+        signals = _signals(session, run.snapshot_id) if lean and run.snapshot_id else None
     total = len(batch.groups)
     results = {job.selection.slug: _group_results(services, job, batch.key, total) for job in jobs}
     for job in jobs:
@@ -1456,6 +1497,11 @@ def _run_grouped(
     tasks = list(alongside)
     for index, (group, pack) in enumerate(zip(batch.groups, batch.packs, strict=True)):
         todo = [job for job in jobs if index not in results[job.selection.slug]]
+        if signals is not None:
+            for job in [j for j in todo if not for_group(j, group, signals)]:
+                _skip_group(services, run_id, job, _GroupSlot(group, index, total, batch.key))
+                results[job.selection.slug][index] = NOTHING_FOR_IT
+                todo.remove(job)
         plan = plan_text(config, index) if batch.plans else None
         group_tasks: list[Callable[[Callable[[], None]], None]] = [
             partial(
@@ -1486,6 +1532,44 @@ class _GroupSlot:
     index: int
     total: int
     key: str
+
+
+# A group an agent's rules do not match: reviewed, with nothing in it for that agent.
+NOTHING_FOR_IT: Final[dict[str, Any]] = {
+    "status": AgentRunStatus.DONE.value,
+    "error": None,
+    "findings": [],
+    "categories_checked": [],
+    "cost": 0.0,
+}
+
+
+def for_group(job: _AgentJob, group: ReviewGroup, signals: dict[str, Any]) -> bool:
+    """Whether an agent reviewing on its own has anything in this group. Its rules decide
+    (the database reviewer's: migrations, models, SQL), on the group's files only; an agent
+    with no rules, one that always runs, a combined call and PR-Agent review every group."""
+    agent = job.agent
+    if (
+        job.members
+        or agent.always_run
+        or agent.required_by_code
+        or not agent.rules
+        or agent.slug in (CONTRACT_SLUG, PR_AGENT_SLUG)
+    ):
+        return True
+    files = [f for f in job.view.files if f.path in group.files]
+    sensitive = {
+        area: [p for p in paths if p in group.files]
+        for area, paths in dict(signals.get("sensitive") or {}).items()
+    }
+    return rule_reason(agent.rules, files, {"sensitive": sensitive}) is not None
+
+
+def _skip_group(services: Services, run_id: int, job: _AgentJob, slot: _GroupSlot) -> None:
+    if job.agent_run_id is not None:
+        line = slot.group.describe(slot.index + 1, slot.total)
+        add_activity(services, job.agent_run_id, f"{line}: nothing here for this reviewer")
+    _save_group(services, run_id, job, slot, dict(NOTHING_FOR_IT))
 
 
 def _group_results(

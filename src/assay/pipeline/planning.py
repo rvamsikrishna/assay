@@ -32,13 +32,14 @@ from assay.pipeline.common import (
     deep_review_for,
     effort_choice,
     load_run_view,
+    pack_system,
 )
 from assay.pipeline.grouping import ReviewGroup, ensure_groups
 from assay.pipeline.incremental import IncrementalPlan
 from assay.pipeline.progress import notify
 from assay.pragent import PR_AGENT_SLUG
-from assay.review.effort import plan_decision
-from assay.review.prompts import PLAN_TASK, PLANNER, SHARED_PREAMBLE
+from assay.review.effort import lean_groups, plan_decision
+from assay.review.prompts import PLAN_TASK, PLANNER
 from assay.review.schema import PLAN_SCHEMA, SHARED_PACK_SCHEMA, PlanOutput, PlanRisk, parse_items
 from assay.services import Services
 
@@ -79,6 +80,13 @@ def plan_text(config: dict[str, Any], group: int | None = None) -> str | None:
     return text if isinstance(text, str) and text else None
 
 
+# Why a large PR reviewed in lean groups (review.effort.lean_groups) gets no plan.
+LEAN_NO_PLAN = (
+    "not written: a large PR is reviewed in groups, one reviewer call per group, and a plan "
+    "for every group cost more than it found"
+)
+
+
 def stage_plan(services: Services, run_id: int) -> None:
     with session_scope(services.sessions) as session:
         run = session.get(AnalysisRun, run_id)
@@ -99,6 +107,8 @@ def stage_plan(services: Services, run_id: int) -> None:
     if any(slug != PR_AGENT_SLUG for slug in running):
         groups = ensure_groups(services, run_id, view, scope)
         needed, reason = plan_decision(level, files)
+        if needed and groups and lean_groups(level):
+            needed, reason = False, LEAN_NO_PLAN
     else:
         needed, reason = False, "no reviewer runs"
     if needed and over_cap(services, run_id):
@@ -160,7 +170,7 @@ def _ask_plan(services: Services, run_id: int, pack: ContextPack, repo_id: int) 
         model=services.model("specialist", repo_id),
         # The same first block as every reviewer's request, so this call writes their cache.
         system=[
-            SystemBlock(SHARED_PREAMBLE + "\n" + pack.text, cache=True),
+            *pack_system(pack),
             SystemBlock(PLANNER),
         ],
         user=PLAN_TASK,

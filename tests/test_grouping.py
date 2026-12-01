@@ -4,6 +4,7 @@ group packs, and a large PR through the whole pipeline (every file reviewed, per
 from __future__ import annotations
 
 import itertools
+from collections import Counter
 from pathlib import Path
 from typing import Any, ClassVar
 
@@ -11,10 +12,11 @@ import pytest
 from sqlalchemy import select
 
 from assay.analysis.context_pack import (
-    OTHER_GROUP,
     OVER_BUDGET,
+    PackExtras,
     PrDescription,
     build_context_pack,
+    elsewhere_summary,
     reduces_coverage,
     render_file_diff,
 )
@@ -47,11 +49,11 @@ from assay.pipeline.grouping import (
     subject_of,
     windows,
 )
-from assay.pipeline.planning import PLAN_KEY, plan_text
+from assay.pipeline.planning import LEAN_NO_PLAN, PLAN_KEY, plan_text
 from assay.pipeline.specialists import across_groups
 from assay.review.verdict import compute_verdict
 from assay.web.views import live_agents, run_view
-from tests.harness import NUMBER, Harness, Scenario, agent_slug
+from tests.harness import NUMBER, Harness, Scenario, agent_slug, combined_slugs, pack_text
 from tests.llm_fake import Reply
 
 PR = PrDescription("Big change", "Many files.", "dev", "main", "feature", "acme/shop")
@@ -305,10 +307,43 @@ class TestGroupPack:
         assert pack.files_included == ["api/a.py", "api/b.py"]
         assert OVER_BUDGET not in pack.files_skipped.values()
         assert pack.complete
-        assert f"- web/c.ts (added, +30 -0) [{OTHER_GROUP}]" in pack.text
+        # Other groups' files are counted by folder, not listed one by one.
+        assert "- web/c.ts" not in pack.text
+        assert "1 other changed file(s), reviewed in other groups:" in pack.text
+        assert "- web/: 1 file(s)" in pack.text
         assert "### web/c.ts" not in pack.text
         assert "This is group 1 of 2: api/." in pack.text
         assert "<review_group>" in pack.text
+
+    def test_other_groups_files_are_counted_by_folder(self) -> None:
+        paths = [f"src/api/f{n}.py" for n in range(3)] + ["src/web/x.ts", "README.md"]
+        assert elsewhere_summary(paths).splitlines() == [
+            "- src/api/: 3 file(s)",
+            "- (top level): 1 file(s)",
+            "- src/web/: 1 file(s)",
+        ]
+        many = [f"d{n}/f.py" for n in range(30)]
+        summary = elsewhere_summary(many).splitlines()
+        assert len(summary) == 26
+        assert summary[-1] == "- other folders: 5 file(s)"
+
+    def test_a_group_carries_only_its_own_call_sites(self) -> None:
+        files = _files({"api/a.py": 3, "web/c.ts": 3})
+        sites = [
+            {"symbol": s, "defined_in": p, "total": 0, "too_common": False, "hits": []}
+            for s, p in (("handler", "api/a.py"), ("paint_widget", "web/c.ts"))
+        ]
+        group = ReviewGroup("api/", ("api/a.py",)).pack_group(1, 2)
+        extras = PackExtras(call_sites=sites)
+        pack = build_context_pack(PR, files, lambda _p: None, extras, group=group)
+        assert "### handler (changed in api/a.py)" in pack.own
+        assert "paint_widget" not in pack.text
+        # The PR-wide part comes first and holds nothing of the group's.
+        assert pack.text == pack.shared + pack.own
+        assert "<review_group>" not in pack.shared
+        whole = build_context_pack(PR, files, lambda _p: None, extras)
+        assert whole.shared_chars == 0
+        assert "paint_widget" in whole.text
 
     def test_no_group_no_change(self) -> None:
         files = _files({"api/a.py": 3})
@@ -432,7 +467,7 @@ def _reviews(h: Harness, start: int = 0) -> list[dict[str, Any]]:
 
 
 def _group_of(request: dict[str, Any]) -> int:
-    text = request["system"][0]["text"]
+    text = request["system"][1]["text"]
     marker = "This is group "
     return int(text[text.index(marker) + len(marker) :].split(" ", 1)[0])
 
@@ -440,6 +475,42 @@ def _group_of(request: dict[str, Any]) -> int:
 def _purposes(h: Harness) -> list[str]:
     with h.sessions() as session:
         return list(session.scalars(select(LlmCall.purpose).order_by(LlmCall.id)))
+
+
+class TestLeanGroups:
+    def test_one_pass_and_rules_pick_the_groups(self, tmp_path: Path) -> None:
+        # Medium effort: each agent once per group, no second round and no plan. An agent
+        # with file rules (the API and database reviewers, asked on their own as combining is
+        # off here) reviews only the groups its rules match.
+        h = _harness(tmp_path, effort="medium")
+        run_id = _analyse(h)
+        per_agent = Counter(agent_slug(r) for r in _reviews(h))
+        assert {per_agent[s] for s in ("security", "correctness", "maintainability")} == {4}
+        assert 0 < per_agent["api"] < 4
+        assert 0 < per_agent["database"] < 4
+        assert not any("<already_raised>" in str(r["messages"]) for r in _reviews(h))
+        assert "plan" not in _purposes(h)
+        assert _run(h, run_id).config[PLAN_KEY]["reason"] == LEAN_NO_PLAN
+        rows = _rows(h, run_id)
+        database = [line["text"] for line in rows["database"].activity]
+        assert any(t.endswith(": nothing here for this reviewer") for t in database)
+        assert len(rows["database"].group_results["done"]) == 4
+
+    def test_combined_groups_ask_everyone_at_once_on_the_reviewers_model(
+        self, tmp_path: Path
+    ) -> None:
+        h = _harness(tmp_path, combine=True)
+        _analyse(h)
+        combined = [r for r in h.anthropic.requests if combined_slugs(r)]
+        assert len(combined) == 4
+        assert {"security", "correctness"} <= set(combined_slugs(combined[0]))
+        assert {r["model"] for r in combined} == {h.services.model("specialist")}
+        alone = Counter(agent_slug(r) for r in _reviews(h))
+        assert alone["security"] == alone["correctness"] == 0
+        # The database reviewer, which has the schema, still reviews on its own: only the
+        # groups its rules match, on the same model, so it reads the combined call's cache.
+        assert 0 < alone["database"] < 4
+        assert {r["model"] for r in _reviews(h)} == {h.services.model("specialist")}
 
 
 class TestLargePr:
@@ -467,18 +538,23 @@ class TestLargePr:
             assert row.group_results["total"] == 4
             assert len(row.group_results["done"]) == 4
 
-        # Each agent once per group; within a group, every agent sends the same cached pack.
+        # Within a group, every agent sends the same cached pack.
         requests = _reviews(h)
-        assert len(requests) == len(reviewers) * 4
+        # The PR-wide part of every group's pack is the same bytes, cached as its own block,
+        # so each group reads it from the cache instead of writing it again.
         by_group: dict[int, set[str]] = {}
+        shared: set[str] = set()
         for request in requests:
-            assert request["system"][0]["cache_control"]["type"] == "ephemeral"
-            by_group.setdefault(_group_of(request), set()).add(request["system"][0]["text"])
+            assert all(b["cache_control"]["type"] == "ephemeral" for b in request["system"][:2])
+            shared.add(request["system"][0]["text"])
+            by_group.setdefault(_group_of(request), set()).add(request["system"][1]["text"])
+        assert len(shared) == 1
+        assert "<review_group>" not in next(iter(shared))
         assert sorted(by_group) == [1, 2, 3, 4]
         assert all(len(texts) == 1 for texts in by_group.values())
         assert len({next(iter(t)) for t in by_group.values()}) == 4
         for texts in by_group.values():
-            assert f"[{OTHER_GROUP}]" in next(iter(texts))
+            assert "reviewed in other groups:" in next(iter(texts))
 
         # The fake repeats its findings in every group; each agent keeps them once.
         with h.sessions() as session:
@@ -511,7 +587,7 @@ class TestLargePr:
         for request in h.anthropic.requests:
             schema = request.get("output_config", {}).get("format", {}).get("schema", {})
             if "reading_order" in schema.get("properties", {}):
-                assert "<review_group>" not in request["system"][0]["text"]
+                assert "<review_group>" not in pack_text(request)
 
     def test_a_small_pr_is_not_grouped(self, tmp_path: Path) -> None:
         h = Harness(tmp_path)
@@ -520,7 +596,7 @@ class TestLargePr:
         assert run.config[GROUPS_KEY] == []
         assert GROUPING_KEY not in run.config
         assert all(not row.group_results for row in _rows(h, run_id).values())
-        assert all("<review_group>" not in r["system"][0]["text"] for r in _reviews(h))
+        assert all("<review_group>" not in pack_text(r) for r in _reviews(h))
 
     def test_the_model_groups_when_the_rules_mix_folders(self, tmp_path: Path) -> None:
         h = _harness(tmp_path, MIXED_BUDGET)
@@ -571,7 +647,7 @@ class TestLargePr:
         run_id = _analyse(h)
         plans = [r for r in h.anthropic.requests if "risks" in str(r.get("output_config"))]
         assert len(plans) == 4
-        plan_packs = {_group_of(p): p["system"][0]["text"] for p in plans}
+        plan_packs = {_group_of(p): pack_text(p) for p in plans}
         config = _run(h, run_id).config
         record = config[PLAN_KEY]
         assert record["written"] is True
@@ -583,8 +659,8 @@ class TestLargePr:
                 continue
             number = _group_of(request)
             # The plan's call wrote the group's cache entry; its plan follows the pack.
-            assert request["system"][0]["text"] == plan_packs[number]
-            assert request["system"][1]["text"] == plan_text(config, number - 1)
+            assert pack_text(request) == plan_packs[number]
+            assert request["system"][2]["text"] == plan_text(config, number - 1)
         assert plan_text(config) is None
 
     def test_resume_reviews_only_unfinished_groups(self, tmp_path: Path) -> None:
@@ -655,10 +731,7 @@ class TestLargePr:
         normal = h.agent_reply
 
         def reply(body: dict[str, Any]) -> Reply:
-            if (
-                agent_slug(body) == "correctness"
-                and "This is group 2 of" in body["system"][0]["text"]
-            ):
+            if agent_slug(body) == "correctness" and "This is group 2 of" in pack_text(body):
                 return failing
             return normal(body)
 
@@ -703,7 +776,7 @@ class TestLargePr:
         # Only api.py changed: it fits one pack, so the re-check is not grouped.
         assert run.config[GROUPS_KEY] == []
         for request in _reviews(h, before):
-            assert "<review_group>" not in request["system"][0]["text"]
+            assert "<review_group>" not in pack_text(request)
 
 
 class TestGroupOutcomes:
@@ -805,9 +878,7 @@ class TestGroupOutcomes:
         added = [_group_of(r) for r in again if agent_slug(r) == "maintainability"]
         assert sorted(added) == [1, 2, 3, 4]
         assert all(
-            "<review_group>" not in r["system"][0]["text"]
-            for r in again
-            if agent_slug(r) == "security"
+            "<review_group>" not in pack_text(r) for r in again if agent_slug(r) == "security"
         )
         maintainability = _rows(h, run_id)["maintainability"]
         assert sorted(maintainability.files_examined) == REVIEWABLE
@@ -818,7 +889,7 @@ class TestGroupOutcomes:
 
 def _shown(request: dict[str, Any]) -> set[str]:
     """The files whose diff a review request showed."""
-    pack = request["system"][0]["text"]
+    pack = pack_text(request)
     start = pack.index("<diff>" + chr(10) + "Columns:")
     diff = pack[start : pack.index("</diff>", start)]
     return {
@@ -832,7 +903,7 @@ def _fail_group_two(h: Harness, monkeypatch: pytest.MonkeyPatch, slug: str) -> N
     normal = h.agent_reply
 
     def reply(body: dict[str, Any]) -> Reply:
-        if agent_slug(body) == slug and "This is group 2 of" in body["system"][0]["text"]:
+        if agent_slug(body) == slug and "This is group 2 of" in pack_text(body):
             return Reply.error(400, "invalid_request_error")
         return normal(body)
 

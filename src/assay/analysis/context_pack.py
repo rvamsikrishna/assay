@@ -73,6 +73,18 @@ class ContextPack:
     # Re-review after new commits: reviewable files left out because their change in the PR
     # is the same as at the last analysis, whose results for them are carried forward.
     files_carried: list[str] = field(default_factory=list)
+    # How much of `text` is the same in every pack of the PR: the reviewer's rules, the
+    # checklists, the conventions and the PR's own text. The groups of a large PR share it, so
+    # it is cached once (`shared` and `own`); what follows is the group's own.
+    shared_chars: int = 0
+
+    @property
+    def shared(self) -> str:
+        return self.text[: self.shared_chars]
+
+    @property
+    def own(self) -> str:
+        return self.text[self.shared_chars :]
 
     @property
     def complete(self) -> bool:
@@ -364,14 +376,36 @@ def _part_note(group: PackGroup, path: str) -> str:
     return f" [shown in part: part {part} of {parts}]"
 
 
+# A group's pack lists the other groups' files by folder only: listing all 559 files of one
+# PR in each of its 55 groups made up a quarter of every group's pack.
+ELSEWHERE_FOLDERS = 25
+_FOLDER_DEPTH = 2
+
+
+def elsewhere_summary(paths: list[str]) -> str:
+    """The files reviewed in other groups, counted by folder (two levels deep), largest
+    first."""
+    counts: dict[str, int] = {}
+    for path in paths:
+        parts = path.split("/")[:-1][:_FOLDER_DEPTH]
+        folder = "/".join(parts) + "/" if parts else "(top level)"
+        counts[folder] = counts.get(folder, 0) + 1
+    ranked = sorted(counts.items(), key=lambda item: (-item[1], item[0]))
+    lines = [f"- {folder}: {count} file(s)" for folder, count in ranked[:ELSEWHERE_FOLDERS]]
+    rest = sum(count for _folder, count in ranked[ELSEWHERE_FOLDERS:])
+    if rest:
+        lines.append(f"- other folders: {rest} file(s)")
+    return "\n".join(lines)
+
+
 def _group_section(group: PackGroup) -> list[str]:
     label = " ".join(group.label.split())[:120] or "related files"
     lines = [
         "<review_group>",
         f"This PR is too large to review in one pass, so it is reviewed in {group.total} groups "
         f"of related files. This is group {group.number} of {group.total}: {label}. Review only "
-        f'the files whose diff is shown below. Files marked "[{OTHER_GROUP}]" are reviewed '
-        "separately: use their names for context, but do not report on them.",
+        "the files whose diff is shown below. The other changed files are reviewed in other "
+        "groups: they are counted by folder below; do not report on them.",
     ]
     if group.windows:
         lines.append(
@@ -487,8 +521,12 @@ def build_context_pack(  # noqa: PLR0913 - one pack, narrowed in several ways
     rules = extras.conventions
     call_sites = extras.call_sites
     reviewable, skipped, carried = _sort_files(files, review_only)
+    all_reviewable = reviewable
     reviewable, elsewhere, elsewhere_note = _narrow(reviewable, group, only)
 
+    # The checklists of a group's pack are those of the whole PR's reviewable files, so the
+    # trusted part every group starts with is the same and is cached once.
+    guided = [f.path for f in (all_reviewable if group is not None else [])]
     diffs, included, used = _render_diffs(reviewable, skipped, max_chars if group is None else None)
 
     surrounding: list[str] = []
@@ -502,16 +540,17 @@ def build_context_pack(  # noqa: PLR0913 - one pack, narrowed in several ways
         surrounding.append(rendered_context)
         used += len(rendered_context)
 
+    listed = [f for f in files if group is None or f.path not in elsewhere]
     file_list = [
         f"- {f.path} ({f.status.value}, +{f.additions} -{f.deletions})"
         + (f" [not reviewed: {skipped[f.path]}]" if f.path in skipped else "")
         + (f" [{CARRIED}]" if f.path in carried else "")
         + (f" [{elsewhere_note}]" if f.path in elsewhere else "")
         + (_part_note(group, f.path) if group is not None else "")
-        for f in files
+        for f in listed
     ]
     guidance = assign(
-        [f.path for f in included],
+        guided or [f.path for f in included],
         read_head_file,
         extras.project_rules,
         use_checklists=extras.checklists,
@@ -543,6 +582,9 @@ def build_context_pack(  # noqa: PLR0913 - one pack, narrowed in several ways
         )
         if section is not None
     ]
+    # Only a group's pack is split: the other packs go whole to every request, so the
+    # explanation, the chat and the checks read the reviewers' cache entry as before.
+    shared_chars = len("\n".join(sections)) + 1 if group is not None and sections else 0
     if review_only is not None:
         sections += [
             "<re_review>",
@@ -557,6 +599,14 @@ def build_context_pack(  # noqa: PLR0913 - one pack, narrowed in several ways
     sections += [
         "<changed_files>",
         *(neutralise_tags(line) for line in file_list),
+        *(
+            [
+                f"{len(elsewhere)} other changed file(s), reviewed in other groups:",
+                neutralise_tags(elsewhere_summary(sorted(elsewhere))),
+            ]
+            if group is not None and elsewhere
+            else []
+        ),
         "</changed_files>",
         "<diff>",
         "Columns: old line number, new line number, marker, text.",
@@ -568,18 +618,23 @@ def build_context_pack(  # noqa: PLR0913 - one pack, narrowed in several ways
         *(neutralise_tags(s) for s in surrounding or ["(none)"]),
         "</surrounding_code>",
     ]
+    # A group's pack carries only what concerns its own files.
+    shown = {f.path for f in included}
+    if group is not None:
+        call_sites = [c for c in call_sites if c.get("defined_in") in shown]
+    co_change = [e for e in extras.co_change if group is None or str(e.get("with", "")) in shown]
     if call_sites and only is None:
         sections += [
             "<call_sites>",
             neutralise_tags(render_call_sites(call_sites)),
             "</call_sites>",
         ]
-    if extras.co_change and only is None:
+    if co_change and only is None:
         sections += [
             "<usually_changed_together>",
             "Files that changed together with this PR's files in earlier commits, but are not "
             "in this PR. A missing companion edit can be a bug; often it is fine.",
-            neutralise_tags(render_co_change(extras.co_change)),
+            neutralise_tags(render_co_change(co_change)),
             "</usually_changed_together>",
         ]
     return ContextPack(
@@ -591,4 +646,5 @@ def build_context_pack(  # noqa: PLR0913 - one pack, narrowed in several ways
         notes_used=len(notes),
         checklists_used=list(guidance.checklists),
         files_carried=carried,
+        shared_chars=shared_chars,
     )

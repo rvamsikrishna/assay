@@ -25,11 +25,13 @@ from assay.db.models import AnalysisRun, KnowledgeNote, PrSnapshot, PullRequest,
 from assay.git.diff_parse import DiffFile, DiffSide
 from assay.git.mirror import Mirror
 from assay.github.urls import PrRef
+from assay.llm.gateway import SystemBlock
 from assay.pipeline.feature_context import focus_for, related_digest
 from assay.review.agents import REQUIRED_SLUGS
 from assay.review.anchor import split_lines
 from assay.review.checklists import read_project_rules
 from assay.review.effort import AUTO, DEFAULT_LEVEL, auto_level, deep_review
+from assay.review.prompts import SHARED_PREAMBLE
 from assay.services import Services
 
 
@@ -209,6 +211,18 @@ def context_pack_for(
         group=group,
         only=only,
     )
+
+
+def pack_system(pack: ContextPack) -> list[SystemBlock]:
+    """A pack as cached system blocks: the part every pack of the PR shares, then its own part
+    (a group's files). Each group's request then reads the shared part from the cache another
+    group wrote, through the API; Claude Code caches its system prompt as one piece."""
+    if not pack.shared_chars or not pack.own:
+        return [SystemBlock(SHARED_PREAMBLE + "\n" + pack.text, cache=True)]
+    return [
+        SystemBlock(SHARED_PREAMBLE + "\n" + pack.shared, cache=True),
+        SystemBlock(pack.own, cache=True),
+    ]
 
 
 def run_effort(session: Session, services: Services, run: AnalysisRun) -> str:

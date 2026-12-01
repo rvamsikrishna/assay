@@ -173,6 +173,23 @@ def deep_review(level: str, files: list[DiffFile], sensitive: Iterable[str]) -> 
     return None
 
 
+# A PR too large for one pack is reviewed in groups (pipeline.grouping). At low and medium
+# effort each group then gets one reviewer call that asks every agent at once, on the
+# reviewers' model, in one pass, and no plan (pipeline.specialists, pipeline.planning). At
+# medium the agents asked on their own cost a
+# call per group each, their second rounds another, and the plan a third: a 559-file PR made
+# 385 calls and used up a 5-hour Claude limit, while research on review agents finds one
+# generalist call as good as a panel of specialists (docs/research-2026-12-01-review-cost.md).
+# An agent that still reviews on its own (the database reviewer, which has the schema)
+# reviews only the groups its rules match. High effort keeps every agent on its own.
+LEAN_GROUP_LEVELS: Final = ("low", "medium")
+
+
+def lean_groups(level: str) -> bool:
+    """Whether a PR reviewed in groups at this effort gets one combined call per group."""
+    return level in LEAN_GROUP_LEVELS
+
+
 def preset(level: str | None) -> Preset:
     return PRESETS.get(level or DEFAULT_LEVEL, PRESETS[DEFAULT_LEVEL])
 
