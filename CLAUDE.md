@@ -10,8 +10,8 @@ review comments, and posts one batched review only when you press Post. Design a
 
 This is a personal project. For every GitHub operation (git push and fetch, `gh` commands, the
 GitHub API, sandbox PRs), always use the personal account **`rvamsikrishna`**, never the work
-account (`gh`'s active account on this machine). Don't switch the
-active account; pass the personal token per command:
+account, which is `gh`'s active account on this machine. Don't switch the active account; pass
+the personal token per command:
 
 ```bash
 # gh and the GitHub API
@@ -23,7 +23,10 @@ GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.https://github.com/.extraheader \
   GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $AUTH" git push
 ```
 
-- Repository: `rvamsikrishna/assay` (private); `main` tracks `origin/main`. Push only when asked.
+- Repository: `rvamsikrishna/assay`, **public** since 2026-12-09; `main` tracks `origin/main`.
+  Push only when asked. Nothing from work may be committed: no work organisation, repository,
+  account, email or PR link, in code, tests, docs or screenshots. Tests use `acme/...`; README
+  media come from public PRs (`scripts/demo_server.py`).
 - Sandbox for live checks: `rvamsikrishna/prwb-sandbox` (private; keeps its old name), fixture
   PRs from `scripts/seed_sandbox.py`. Post test reviews only there, never on real repos.
 
