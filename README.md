@@ -1,28 +1,112 @@
 # Assay
 
-A local, single-user pull request review assistant. See [PLAN.md](PLAN.md) for the design and
-[docs/PHASE0.md](docs/PHASE0.md) for what was verified against real GitHub.
+A pull request review assistant that runs on your own machine. Paste a PR link and Assay
+reviews it with Claude: an assessment under nine headings with a rule-based verdict and risk
+score, the diff with findings under the lines they point at, a chat that reads the code, a
+diagram of the change, and draft review comments. You choose the comments, see exactly what
+will be sent, and post one batched review. **Nothing reaches GitHub until you press Post.**
 
-Phase 1 is built: add a PR, get an assessment under nine headings with a rule-based verdict,
-read the diff with findings inline, generate draft comments, edit and select them, preview
-exactly what will be sent, and post one batched review.
+https://github.com/user-attachments/assets/9f7d7270-85d0-48f8-80bb-b441480a2195
+
+*The walkthrough reviews public pull requests from Django, Celery, FastAPI, Pydantic, httpx,
+requests and pytest. Every finding, answer and draft in it is real model output, unedited.*
+
+## What it does
+
+**A queue of pull requests, worst first.** Paste one or several links (add a note on what to
+focus on). Each PR gets a verdict, a risk score and its findings by severity; open PRs are
+checked for new commits while the app runs.
+
+![The pull request list, sorted by risk](docs/images/dashboard.png)
+
+**A verdict you can trace.** The verdict comes from rules over the findings (severity, whether
+the verifier confirmed them, what the PR touches), not from the model's mood, and it says why.
+The overview explains why the change exists, how it works, and the order to read the files in.
+
+![A PR's overview: verdict, risk score and summary](docs/images/overview.png)
+
+**Findings that were checked.** Several reviewers (security, correctness, tests, breaking
+changes and more, chosen per PR) look at the change. A verifier then reads the code with tools
+and confirms or refutes each serious finding, quoting the lines. Here it confirms that the PR's
+new "encryption" of password-reset ids is a fixed XOR keystream anyone can reverse.
+
+![A security finding confirmed by the verifier, with the code it quoted](docs/images/assessment.png)
+
+**Findings in the diff.** Each finding sits under the lines it points at, next to existing
+review comments from GitHub and its drafted comment. Shortlist or dismiss it where you read it.
+
+![The diff with findings and a draft comment inline](docs/images/diff.png)
+
+**Ask about the code.** Select lines and ask; the answer cites lines you can click back into
+the diff, and can be kept as a note that later reviews of the repository read.
+
+![A chat answer about the selected lines](docs/images/chat.png)
+
+**The change as a diagram.** Drawn from the diff and checked against it: what was added or
+modified, how the parts call each other, and which parts carry findings. Click a part to see
+its findings and open its code.
+
+![The flow diagram with a part selected](docs/images/diagram.png)
+
+**Draft comments, then exactly what will be sent.** Drafts are written from the findings in
+your repository's strictness; edit them, pick the ones to send, and choose the verdict. The
+preview is the request itself: posting is refused if it differs from what you saw or the PR has
+new commits since.
+
+![Draft comments chosen for the review](docs/images/drafts.png)
+
+![The preview of the review as it will be posted](docs/images/preview.png)
+
+**Watch an analysis run.** Each stage and each reviewer as it works: why it was chosen, the
+model, the time, the tokens and the cost, against a spending cap per PR.
+
+![An analysis in progress](docs/images/live-run.png)
+
+**Costs and reviewers you control.** Every model call is logged with its cost. Reviewers'
+prompts can be edited (as new versions), turned off, or added; findings you keep dismissing
+can become rules.
+
+![The costs page](docs/images/costs.png)
+
+Also: [features and batches across several PRs](#a-focus-note-and-features-or-batches-across-several-prs),
+follow-up reviews that track the comments you posted and the replies to them,
+[language checklists and repository rules](#language-checklists-and-repository-rules),
+[large PRs reviewed in groups](#large-prs-review-in-groups), and
+[probing](#probing-run-a-function-from-the-pr): running one changed function in a locked-down
+Docker sandbox.
+
+## How it stays safe
+
+- **Local and single-user.** A web app on `127.0.0.1` with a per-session token; requests from
+  other origins are refused. Data lives in a local SQLite database.
+- **Read-only until you post.** Analysis uses a read-only GitHub token (or a client that refuses
+  writes); only the Post button uses write access, and only for the review you previewed.
+- **Secrets stay in the OS credential store** (Windows Credential Manager or the macOS
+  Keychain), never in the database, config files or logs. Text sent to the model is masked for
+  secrets first.
+- **PR text and model output are untrusted.** They are rendered sanitised, without raw HTML or
+  remote images, so a prompt-injected PR cannot leak data through the page.
+- **PR code never runs**, except in probing: off per repository until you allow it, and then
+  only in a container with no network, no secrets and a read-only copy of the code.
 
 ## Requirements
 
 - Python 3.12 and [uv](https://docs.astral.sh/uv/)
-- Node 22 for building the frontend. On this machine it is installed with nvm-windows at
-  `C:\ProgramData\nvm\v22.23.5` and used by path, so the global Node version is unchanged.
+- Node 22, to build the frontend
 - git 2.31 or newer
-- Docker Desktop, for probing only (see below)
+- Claude: an [Anthropic API key](https://console.anthropic.com/), or your own
+  [Claude Code](https://claude.com/claude-code) signed in to your Claude plan
+- Docker Desktop, for probing only
 - Microsoft Edge, for the browser tests only
 
 ## First run
 
-```powershell
+```bash
+git clone https://github.com/rvamsikrishna/assay.git
+cd assay
 uv sync
-$env:PATH = "C:\ProgramData\nvm\v22.23.5;$env:PATH"
-cd frontend; npm ci; npm run build; cd ..
-uv run assay secrets setup --owner rvamsikrishna
+cd frontend && npm ci && npm run build && cd ..
+uv run assay secrets setup --owner <github-owner>   # or link your GitHub CLI; see Secrets
 uv run assay secrets check
 uv run assay serve
 ```
@@ -30,12 +114,10 @@ uv run assay serve
 `serve` opens `http://127.0.0.1:8765/`. Data (database, git mirrors, logs) lives in
 `%LOCALAPPDATA%\assay` on Windows, `~/Library/Application Support/assay` on macOS and
 `$XDG_DATA_HOME/assay` (by default `~/.local/share/assay`) on Linux; set `ASSAY_DATA_DIR` to
-use another folder.
+use another folder. Repositories are read from bare git mirrors in that folder; nothing is
+checked out.
 
-The app used to be called `prwb`. The first `assay` command moves `%LOCALAPPDATA%\prwb` to the
-new folder (renaming `prwb.sqlite3` to `assay.sqlite3`), and secrets stored under the old
-service name are copied to the new one the first time they are read. Stop any running
-`prwb serve` first.
+The design and its reasons are in [PLAN.md](PLAN.md).
 
 ## Secrets
 
@@ -263,7 +345,7 @@ default slice skips repositories over 500 MB on GitHub (`--max-repo-mb`).
 $scratch = "D:\scratch\assay-bench"
 uv run assay bench fetch --data $scratch            # the pinned dataset (v2 by default)
 uv run assay bench run --data $scratch --slice small-20 `
-  --languages python,typescript,go,java --max-prs 20 --github-owner rvamsikrishna
+  --languages python,typescript,go,java --max-prs 20 --github-owner <owner>
 uv run assay bench score --data $scratch --slice small-20
 ```
 
@@ -295,7 +377,7 @@ one's PRs (each folder fetches the dataset and mirrors the repositories again):
 foreach ($n in 2, 3) {
   uv run assay bench fetch --data "$scratch-$n"
   uv run assay bench run --data "$scratch-$n" --slice small-20 --same-prs-as $scratch `
-    --languages python,typescript,go,java --max-prs 20 --github-owner rvamsikrishna
+    --languages python,typescript,go,java --max-prs 20 --github-owner <owner>
   uv run assay bench score --data "$scratch-$n" --slice small-20
 }
 uv run assay bench compare `
@@ -312,38 +394,43 @@ default `comparison.md` beside the first after results). Results scored before t
 metric and token counts existed lack them; score those runs again to add them (judgements are
 cached, so it makes no new judge calls).
 
-## Live checks with the sandbox
+## Live checks with a sandbox repository
 
-`rvamsikrishna/prwb-sandbox` has four fixture PRs (created by `scripts/seed_sandbox.py`):
+`scripts/seed_sandbox.py` opens fixture PRs in a repository of your own, to try the whole flow
+on GitHub, posting included, without touching real code:
+
+```bash
+uv run python scripts/seed_sandbox.py --repo <you>/<sandbox> --gh-user <your gh login>
+```
 
 | PR | What it exercises |
 |---|---|
-| #1 Sort orders by a query parameter | SQL injection and a hard-coded password |
-| #2 Add customer to orders | An unsafe migration and an N+1 query |
-| #3 Rename helpers module | A rename-only change |
-| #4 Add reporting metrics | A 12-file change |
+| Sort orders by a query parameter | SQL injection and a hard-coded password |
+| Add customer to orders | An unsafe migration and an N+1 query |
+| Rename helpers module | A rename-only change |
+| Add reporting metrics | A 12-file change |
+| Show order totals in pounds | A failing CI run and the issue it fixes |
 
 After `secrets check` passes:
 
-1. Paste `https://github.com/rvamsikrishna/prwb-sandbox/pull/1` on the dashboard and wait for
-   the verdict. Confirm on GitHub that nothing appeared on the PR.
+1. Paste the first PR's link on the dashboard and wait for the verdict. Confirm on GitHub that
+   nothing appeared on the PR.
 2. Open the PR, read the assessment, open Changes, generate a review, select comments,
    preview, and post. Confirm the review on GitHub matches the preview.
-3. Push a commit to `fixture/sql-injection`, then try to post again without re-analysing: the
-   app must refuse because the PR has new commits.
+3. Push a commit to the PR's branch, then try to post again without re-analysing: the app must
+   refuse because the PR has new commits.
 
 ## Working on the frontend: hot reload
 
 `serve` uses the built frontend, so edits show only after `npm run build`. For hot reload, run
 the server in dev mode and the Vite dev server beside it, in two terminals:
 
-```powershell
+```bash
 uv run assay serve --dev
 ```
 
-```powershell
-$env:PATH = "C:\ProgramData\nvm\v22.23.5;$env:PATH"
-cd frontend; npm run dev
+```bash
+cd frontend && npm run dev
 ```
 
 Open `http://127.0.0.1:5173/`; it updates as you save. The dev server forwards `/api` to the
@@ -354,7 +441,7 @@ port.
 
 ## Sharing a release
 
-Colleagues install Assay from one wheel file, on Windows, macOS or Linux, without access to
+Others can install Assay from one wheel file, on Windows, macOS or Linux, without access to
 this repository and without code signing (uv installs it; nothing is an executable download):
 
 ```powershell
@@ -364,7 +451,7 @@ uv run python scripts/build_release.py
 This builds the frontend, packs it into the wheel (`assay/frontend_dist`, which git ignores),
 checks the wheel holds the frontend, migrations, probe harnesses, checklists and NOTICE, and
 writes the wheel and [docs/INSTALL.md](docs/INSTALL.md) to `dist/release/`. Send both files;
-INSTALL.md is the colleague's guide. Raise `version` in `pyproject.toml` before each release so
+INSTALL.md is the install guide. Raise `version` in `pyproject.toml` before each release so
 `uv tool install --force` upgrades are easy to tell apart. The wheel holds the Python source,
 so anyone who installs it can read the code.
 
@@ -378,14 +465,40 @@ the tests** to run the backend and frontend tests there too (about 25 minutes pe
 ticked systems start a runner; on a private repo a minute counts 1× on Linux, 2× on Windows and
 10× on macOS. A `v*` tag runs Linux only, with the tests.
 
+## Screenshots and the walkthrough video
+
+The pictures above are recorded, not mocked up: the real app reviewing public pull requests,
+with your own Claude Code and read-only GitHub access. To record them again:
+
+```bash
+# 1. The app with a scratch data folder, secrets kept in memory, and read-only access to the
+#    public owners through your GitHub CLI login. No write access exists, so nothing can post.
+uv run python scripts/demo_server.py --data <empty folder> --gh-user <your gh login> \
+  --owner django --owner celery --owner fastapi --owner pydantic --owner encode --owner psf
+# 2. Paste the PRs on http://127.0.0.1:8792/ and wait for their analyses, then:
+cd frontend
+npx playwright install ffmpeg          # once: Playwright's video encoder
+DEMO_PASTE=<a public PR not in the list yet> npx playwright test -c playwright.demo.config.ts
+```
+
+The screenshots go to `docs/images/`; the video is `frontend/demo-results/*/video.webm`
+(GitHub plays a video inline only when it is uploaded through its web editor, so it is not kept
+in the repository).
+
 ## Quality checks
 
 One command runs everything: ruff, mypy (strict), pytest with coverage, TypeScript,
 ESLint (strict, no warnings), Vitest, the production build, and Playwright in Edge.
 
-```powershell
-.\scripts\check.ps1
+```bash
+bash scripts/check.sh      # or .\scripts\check.ps1 in PowerShell
 ```
 
 The browser tests start the real app against a fake GitHub and a fake Anthropic API
 (`tests/e2e_server.py`); nothing leaves the machine.
+
+## License
+
+MIT; see [LICENSE](LICENSE). The language checklists and the repository rule format come from
+[alibaba/open-code-review](https://github.com/alibaba/open-code-review) under Apache-2.0; see
+[NOTICE](NOTICE).

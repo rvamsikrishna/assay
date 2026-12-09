@@ -26,3 +26,6 @@ data/
 dev-autogen.sqlite3
 frontend/playwright-report/
 frontend/test-results/
+frontend/demo-results/
+# The README's walkthrough video is uploaded to GitHub, not kept here.
+docs/images/*.mp4
