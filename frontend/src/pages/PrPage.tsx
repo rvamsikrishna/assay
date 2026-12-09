@@ -11,6 +11,7 @@ import { FeatureSwitcher, SwitcherWhileLoading } from "../components/FeatureSwit
 import { FocusNote } from "../components/FocusNote";
 import { FollowUpPanel } from "../components/FollowUpPanel";
 import { Icon } from "../components/Icon";
+import { InlineText } from "../components/InlineText";
 import { Markdown } from "../components/Markdown";
 import { Overview } from "../components/Overview";
 import { PriorityFields } from "../components/Priority";
@@ -347,7 +348,11 @@ export function PrPage({ prId, version }: { prId: number; version: number }) {
               <RiskBadge score={pr.risk_score} large />
               <div className="row wrap">
                 <VerdictBadge verdict={verdict} />
-                {data.done_run?.verdict_reason && <span className="small verdict-reason">{data.done_run.verdict_reason}</span>}
+                {data.done_run?.verdict_reason && (
+                  <span className="small verdict-reason">
+                    <InlineText text={data.done_run.verdict_reason} />
+                  </span>
+                )}
               </div>
               {data.risk.length > 0 && (
                 <ul className="row wrap xs sub risk-parts" aria-label="Risk ranking">

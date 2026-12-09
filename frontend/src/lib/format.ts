@@ -129,3 +129,20 @@ export function suggestedEvent(detail: PrDetail): { event: ReviewEvent; why: str
   const { event, label } = FROM_VERDICT[verdict];
   return { event, why: `Assay's verdict, ${label},` };
 }
+
+/**
+ * Model prose split into plain text and `code` spans, so a short line can show code without
+ * a Markdown block around it. A backtick with no partner stays as typed; nothing else is read.
+ */
+export function codeSpans(text: string): { code: boolean; text: string }[] {
+  const parts: { code: boolean; text: string }[] = [];
+  const pattern = /`([^`\n]+)`/g;
+  let last = 0;
+  for (const match of text.matchAll(pattern)) {
+    if (match.index > last) parts.push({ code: false, text: text.slice(last, match.index) });
+    parts.push({ code: true, text: match[1] ?? "" });
+    last = match.index + match[0].length;
+  }
+  if (last < text.length) parts.push({ code: false, text: text.slice(last) });
+  return parts;
+}

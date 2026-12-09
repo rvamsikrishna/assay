@@ -2,7 +2,7 @@ import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 
-import { anchorLabel, kindLabel, layoutDiagram, NODE_WIDTH, worstSeverity } from "../lib/diagram";
+import { anchorLabel, kindLabel, layoutDiagram, NODE_HEIGHT, NODE_WIDTH, nodeHeight, worstSeverity } from "../lib/diagram";
 import { toFlow } from "../lib/flow";
 import { makeProbeResult, makeProbeRun } from "../test-fixtures";
 import type { DiagramEdge, DiagramNode, DiagramView } from "../types";
@@ -65,6 +65,29 @@ describe("diagram helpers", () => {
     expect(x("route")).toBeLessThan(x("query"));
     expect(x("query") - x("route")).toBeGreaterThanOrEqual(NODE_WIDTH);
     expect(x("query")).toBeLessThan(x("table"));
+  });
+
+  it("leaves room for a card whose long label wraps", () => {
+    const long = node("generator", {
+      label: "PasswordResetTokenGenerator",
+      anchors: [{ path: "django/contrib/auth/tokens.py", start_line: 152, end_line: 157 }],
+      findings: [{ id: 1, severity: "medium", title: "Static keystream" }],
+    });
+    // A one-line label keeps about the usual height; a wrapped one gets a line more.
+    expect(nodeHeight(node("x"))).toBeLessThan(NODE_HEIGHT + 10);
+    expect(nodeHeight(long)).toBeGreaterThan(nodeHeight(node("x")) + 15);
+
+    // Two callers of one function share a column; the taller one must not reach the other.
+    const nodes = [long, node("view", { label: "PasswordResetConfirmView.get_user" }), node("table")];
+    const edges: DiagramEdge[] = [
+      { from: "generator", to: "table", kind: "reads", status: "unchanged", evidence: [], inferred: false },
+      { from: "view", to: "table", kind: "reads", status: "unchanged", evidence: [], inferred: false },
+    ];
+    const placed = layoutDiagram(nodes, edges);
+    const [first, second] = placed.filter((p) => p.id !== "table").sort((a, b) => a.y - b.y);
+    if (!first || !second) throw new Error("both callers should be placed");
+    expect(first.x).toBe(second.x);
+    expect(first.y + first.height).toBeLessThanOrEqual(second.y);
   });
 
   it("names, places and ranks", () => {

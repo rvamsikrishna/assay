@@ -10,6 +10,7 @@ import { SeverityBadge } from "./Badges";
 import { DismissedNotice } from "./DismissedNotice";
 import { FindingCard } from "./FindingCard";
 import { Icon } from "./Icon";
+import { InlineText } from "./InlineText";
 import { ReviewPlan } from "./ReviewPlan";
 import { RunGroupList } from "./RunGroups";
 
@@ -254,7 +255,7 @@ export function Assessment({ detail, onChanged, onShowInDiff, jumpTo = null, jum
       <div className="stack rail-main">
         <div className="row wrap assessment-head">
           <p className="assessment-summary">
-            {detail.done_run.summary}{" "}
+            <InlineText text={detail.done_run.summary ?? ""} />{" "}
             <span className="sub">
               {visible.length} finding{visible.length === 1 ? "" : "s"}
               {confirmed > 0 && `, ${confirmed} confirmed by the verifier`}.

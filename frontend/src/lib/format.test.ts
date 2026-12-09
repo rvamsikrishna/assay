@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { makeDetail, makeFinding } from "../test-fixtures";
-import { pageTitle, shownByDefault, suggestedEvent } from "./format";
+import { codeSpans, pageTitle, shownByDefault, suggestedEvent } from "./format";
 
 describe("shownByDefault", () => {
   it("counts what the Assessment lists without a click", () => {
@@ -45,5 +45,24 @@ describe("suggestedEvent", () => {
     expect(suggestedEvent(followed)).toEqual({ event: "APPROVE", why: "The follow-up" });
     const bare = makeDetail({ done_run: null, follow_up: { ...base.follow_up, readiness: null } });
     expect(suggestedEvent(bare)).toBeNull();
+  });
+});
+
+describe("codeSpans", () => {
+  it("splits code spans out of model prose", () => {
+    expect(codeSpans("Read `tokens.py` and `views.py` first.")).toEqual([
+      { code: false, text: "Read " },
+      { code: true, text: "tokens.py" },
+      { code: false, text: " and " },
+      { code: true, text: "views.py" },
+      { code: false, text: " first." },
+    ]);
+  });
+
+  it("keeps a lone backtick and plain text as they are", () => {
+    expect(codeSpans("no code here")).toEqual([{ code: false, text: "no code here" }]);
+    expect(codeSpans("a ` b")).toEqual([{ code: false, text: "a ` b" }]);
+    expect(codeSpans("``")).toEqual([{ code: false, text: "``" }]);
+    expect(codeSpans("")).toEqual([]);
   });
 });

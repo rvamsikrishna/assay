@@ -5,6 +5,7 @@ import type { PrDetail, Severity } from "../types";
 import { SeverityBadge } from "./Badges";
 import { CiAndIssues } from "./CiAndIssues";
 import { Icon } from "./Icon";
+import { InlineText } from "./InlineText";
 
 interface Props {
   detail: PrDetail;
@@ -51,7 +52,9 @@ export function Overview({ detail, onOpenFile, related }: Props) {
           {summary && (
             <div className="stack">
               <div className="label">Summary</div>
-              <p className="summary-lead">{summary}</p>
+              <p className="summary-lead">
+                <InlineText text={summary} />
+              </p>
             </div>
           )}
           {explanation === null ? (
@@ -62,11 +65,11 @@ export function Overview({ detail, onOpenFile, related }: Props) {
             <div className="why-how">
               <div className="stack">
                 <h3>Why</h3>
-                <p className="sub prose">{explanation.why || "—"}</p>
+                <p className="sub prose">{explanation.why ? <InlineText text={explanation.why} /> : "—"}</p>
               </div>
               <div className="stack">
                 <h3>How</h3>
-                <p className="sub prose">{explanation.how || "—"}</p>
+                <p className="sub prose">{explanation.how ? <InlineText text={explanation.how} /> : "—"}</p>
               </div>
             </div>
           )}
@@ -126,7 +129,9 @@ export function Overview({ detail, onOpenFile, related }: Props) {
                   >
                     {item.path}
                   </button>
-                  <span className="sub small">{item.summary}</span>
+                  <span className="sub small">
+                    <InlineText text={item.summary} />
+                  </span>
                   <FileBadges counts={byFile.get(item.path)} />
                 </li>
               ))}

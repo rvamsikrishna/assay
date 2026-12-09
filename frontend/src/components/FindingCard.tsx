@@ -6,6 +6,7 @@ import { navigate } from "../lib/hooks";
 import type { Finding, RelatedSide } from "../types";
 import { ConfidenceBadge, SeverityBadge } from "./Badges";
 import { Icon } from "./Icon";
+import { InlineText } from "./InlineText";
 import { Markdown } from "./Markdown";
 import { RuleForm } from "./RuleForm";
 
@@ -132,7 +133,7 @@ export function FindingCard({ finding, onChanged, onShowInDiff, onDismissed, com
                 setOpen(!open);
               }}
             >
-              {finding.title}
+              <InlineText text={finding.title} />
             </button>
           </h3>
           <div className="finding-meta">
@@ -187,7 +188,11 @@ export function FindingCard({ finding, onChanged, onShowInDiff, onDismissed, com
         </div>
         {open && (
           <>
-            {finding.why_it_matters && <p className="finding-impact">{finding.why_it_matters}</p>}
+            {finding.why_it_matters && (
+              <p className="finding-impact">
+                <InlineText text={finding.why_it_matters} />
+              </p>
+            )}
             {finding.detail && (
               <div className="finding-detail">
                 <Markdown text={finding.detail} />
@@ -204,7 +209,9 @@ export function FindingCard({ finding, onChanged, onShowInDiff, onDismissed, com
                         className={verification.status === "confirmed" ? "state-ok" : verification.status === "refuted" ? "state-error" : ""}
                       />
                       <b>{verifierHeading(verification)}</b>
-                      <span className="sub">{verifierText}</span>
+                      <span className="sub">
+                        <InlineText text={verifierText} />
+                      </span>
                     </div>
                     {evidence.map((e) => (
                       <div key={`${e.path}:${e.start_line}`} className="evidence-quote">
@@ -235,7 +242,9 @@ export function FindingCard({ finding, onChanged, onShowInDiff, onDismissed, com
                 </summary>
                 <ul className="small sub">
                   {finding.assumptions.map((a) => (
-                    <li key={a}>{a}</li>
+                    <li key={a}>
+                      <InlineText text={a} />
+                    </li>
                   ))}
                 </ul>
               </details>
@@ -363,7 +372,9 @@ export function FindingAnnotation({ finding, onChanged, onDismissedHere }: Annot
     return (
       <div className="annot is-dismissed" data-testid={`finding-${finding.id}`}>
         <span className="xs muted">Dismissed</span>
-        <span className="small annot-title muted">{finding.title}</span>
+        <span className="small annot-title muted">
+          <InlineText text={finding.title} />
+        </span>
         <button
           type="button"
           className="linkbtn xs"
@@ -400,7 +411,9 @@ export function FindingAnnotation({ finding, onChanged, onDismissedHere }: Annot
     >
       <SeverityBadge severity={finding.severity} />
       <span className="xs sub">{capitalise(finding.confidence)}</span>
-      <span className="small annot-title">{finding.title}</span>
+      <span className="small annot-title">
+        <InlineText text={finding.title} />
+      </span>
       <span className="xs muted">{[...new Set(finding.sources.map((s) => s.agent))].join(", ")}</span>
       <button
         type="button"

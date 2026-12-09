@@ -4,7 +4,7 @@
 
 import { MarkerType, type Edge, type Node } from "@xyflow/react";
 
-import { layoutDiagram, NODE_HEIGHT, NODE_WIDTH } from "./diagram";
+import { layoutDiagram, NODE_WIDTH } from "./diagram";
 import type { CardData } from "./flow";
 import type { DiagramNode, FeatureDiagram, FeatureDiagramLink } from "../types";
 
@@ -71,7 +71,7 @@ export function joinFlow(diagram: FeatureDiagram, changedOnly: boolean): JoinedF
     const ids = new Set(shown.map((n) => n.id));
     const inside = (lane.diagram?.edges ?? []).filter((e) => ids.has(e.from) && ids.has(e.to));
     const placed = new Map(layoutDiagram(shown, inside).map((p) => [p.id, p]));
-    const bottom = Math.max(0, ...[...placed.values()].map((p) => p.y + NODE_HEIGHT));
+    const bottom = Math.max(0, ...[...placed.values()].map((p) => p.y + p.height));
     const right = Math.max(0, ...[...placed.values()].map((p) => p.x + NODE_WIDTH));
     width = Math.max(width, right + 2 * LANE_PAD);
     const height = shown.length > 0 ? LANE_HEADER + bottom + LANE_PAD : LANE_HEADER + EMPTY_LANE_HEIGHT;

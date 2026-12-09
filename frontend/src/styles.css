@@ -526,6 +526,8 @@ label.block { display: flex; flex-direction: column; gap: var(--sp-3); margin: v
 .markdown pre { margin: var(--sp-4) 0; padding: var(--sp-4) var(--sp-5); border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface-2); overflow-x: auto; }
 .markdown code { font-size: .9em; }
 .markdown :not(pre) > code { padding: 1px 4px; border-radius: var(--radius-sm); background: var(--surface-2); }
+/* A code span in a line of model prose (InlineText). */
+.inline-code { font-size: .9em; padding: 0 3px; border-radius: var(--radius-sm); background: var(--surface-2); overflow-wrap: anywhere; }
 .md-image { color: var(--text-3); font-style: italic; }
 /* A shields.io badge, drawn locally (Markdown.tsx); flat-square, as GitHub shows it. */
 .shield { display: inline-flex; vertical-align: middle; height: 20px; margin-right: 4px; font: 600 11px/20px var(--font-ui); white-space: nowrap; }

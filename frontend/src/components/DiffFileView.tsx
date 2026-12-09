@@ -7,6 +7,7 @@ import { highlightLines, languageForPath, type Token } from "../lib/highlight";
 import type { ChatContext, DiffFileData, DiffHunk, Draft, Finding, Side, Thread } from "../types";
 import { FindingAnnotation, FindingCard } from "./FindingCard";
 import { Icon } from "./Icon";
+import { InlineText } from "./InlineText";
 import { Markdown } from "./Markdown";
 
 export type DiffMode = "unified" | "split";
@@ -567,7 +568,7 @@ export function DiffFileView({
           <span className="state-ok">+{file.additions}</span> <span className="state-error">−{file.deletions}</span>
         </span>
         <span className="xs muted file-head-note">
-          {note}
+          <InlineText text={note} />
           {generatedReason && `Not reviewed: ${generatedReason}`}
           {file.binary && " · binary"}
           {file.old_mode !== file.new_mode && file.old_mode && file.new_mode && ` · mode ${file.old_mode} → ${file.new_mode}`}
